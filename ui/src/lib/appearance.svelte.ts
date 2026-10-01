@@ -14,7 +14,6 @@ import {
 
 const LIGHT_QUERY = '(prefers-color-scheme: light)';
 
-/** Reactive appearance settings, saved per device. */
 export class AppearanceStore {
   style = $state<Style>('graphite');
   theme = $state<ThemePreference>('dark');
@@ -79,9 +78,7 @@ export class AppearanceStore {
   #save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.#current()));
-    } catch {
-      // Storage unavailable: the choice still applies for this session.
-    }
+    } catch {}
     this.#apply();
   }
 

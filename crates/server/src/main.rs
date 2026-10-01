@@ -1,5 +1,3 @@
-//! Self-hosted Folio sync server. Built in Phase 7.
-
 use folio_protocol::{API_PREFIX, PROTOCOL_VERSION};
 
 fn main() {

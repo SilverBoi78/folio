@@ -7,9 +7,7 @@
 
   const backend = createBackend();
   const appearance = new AppearanceStore((theme) => {
-    backend.setWindowTheme(theme).catch(() => {
-      // Not every platform lets us theme the native title bar; the app still themes itself.
-    });
+    backend.setWindowTheme(theme).catch(() => {});
   });
 
   let workspace = $state.raw<Workspace | null>(null);

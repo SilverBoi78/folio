@@ -306,7 +306,6 @@
     opacity: 0;
   }
 
-  /* Visible on hover, on keyboard focus, for the open page, and always on touch screens. */
   .row:hover .actions,
   .row:focus-within .actions,
   .row.active .actions {

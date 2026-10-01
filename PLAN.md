@@ -199,14 +199,21 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 
 ### Phase 3: Links, backlinks & search
 **Goal:** finding and connecting notes.
-- [ ] Indexer in core: on each doc change (debounced), extract plain text, links, tags and tasks into the derived tables. Add a "rebuild index" command.
-- [ ] `[[` autocomplete inserts a **link node that stores the pageId**, so renaming a page never breaks links. Typing an unknown name offers "create page".
-- [ ] Backlinks panel at the bottom of each page ("Linked from…", with a context snippet).
-- [ ] `#tags`: an inline tag mark, plus a tag list in the sidebar that filters pages.
-- [ ] Full-text search with SQLite FTS5: a search view with highlighted snippets.
-- [ ] **Ctrl+K quick switcher** (fuzzy match on titles, recent pages first) and a **Ctrl+Shift+P command palette** that lists every action, so the shortcuts can be discovered.
+- [x] Indexer in core: on each doc change (debounced), extract plain text, links, tags and tasks into the derived tables. Add a "rebuild index" command.
+- [x] `[[` autocomplete inserts a **link node that stores the pageId**, so renaming a page never breaks links. Typing an unknown name offers "create page".
+- [x] Backlinks panel at the bottom of each page ("Linked from…", with a context snippet).
+- [x] `#tags`: highlighted inline, plus a tag list in the sidebar that filters pages.
+- [x] Full-text search with SQLite FTS5: a search view with highlighted snippets.
+- [x] **Ctrl+K quick switcher** (fuzzy match on titles, recent pages first) and a **Ctrl+Shift+P command palette** that lists every action, so the shortcuts can be discovered.
 
 **Exit:** with 1,000 generated pages, search results appear in under 50ms, and links survive renames and moves (tested in core).
+
+**Status (2026-10-01):**
+- ✅ Search over 1,000 generated pages (about 500 words each) takes about 6ms per query in a debug build and 3ms in release (`search_over_a_thousand_pages_is_fast` in `crates/core/src/index.rs`).
+- ✅ Links and backlinks survive renames and moves (`links_survive_renames_and_moves`), and trashed or deleted pages leave results, backlinks and tags.
+- ✅ The editor and the Rust indexer read the same golden fixture (`crates/core/fixtures/`), so they agree on text, links, tags and tasks.
+- ✅ Playwright (`ui/e2e/links.spec.ts`): `[[` linking and creating, live titles after a rename, backlinks, tags and the tag filter, the quick switcher, the command palette, and full-text search.
+- ⏳ Manual check in the desktop app: link pages, rename one, search, and restart to see the index survive.
 
 ### Phase 4: Markdown mirror, import & export
 **Goal:** no lock-in.
@@ -337,3 +344,12 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-10-01 | Whether a toggle is open is not saved in the document | Opening a toggle shouldn't open it for every collaborator |
 | 2026-10-01 | Ctrl+click opens links (Tauri opener plugin); a plain click edits | Links stay editable like any other text, and they open in the system browser, not inside Folio |
 | 2026-10-01 | Playwright runs against a production build (`vite preview`), not the dev server | The dev server can reload the page while it optimizes new dependencies, which made the first CI run flaky |
+| 2026-10-01 | No code comments anywhere in the repo. Explanations live in this file, `docs/`, tests and commit messages | Your preference. Compiler directives that look like comments (`svelte-ignore`, `/// <reference>`) stay |
+| 2026-10-01 | Tags are plain `#name` text that the editor highlights with a decoration, not a stored `tag` mark | The text is the only source of truth, so nothing can drift out of sync when a tag is edited, typed by a collaborator, or exported to Markdown. The editor and indexer share one written rule (docs/schema.md) |
+| 2026-10-01 | `pageLink` is an inline atom node holding only `pageId`; titles are looked up live. A plain click opens the page | A rename shows up in every link instantly and needs no rewrite of other pages. There is no text inside the link to edit, so clicking can navigate, unlike external links |
+| 2026-10-01 | A page made from the `[[` menu is created inside the current page | It keeps new pages next to where they came from instead of piling up at the top level |
+| 2026-10-01 | Indexing is queued in SQLite (`index_queue`) in the same transaction as each update, and runs 400ms after a doc goes quiet. Queries index whatever is still queued first | A crash can't leave the index silently stale, typing never waits on indexing, and search, backlinks and tags always reflect everything already saved. The UI hears about changes through an `index-changed` event |
+| 2026-10-01 | Search is FTS5 with one prefix term per word (`"word"*`, all required), ranked by bm25 with titles weighted 8× body text. Link titles are not part of a page's searchable text | Search-as-you-type needs prefixes. Leaving link titles out means renaming a page never leaves old titles in other pages' index entries |
+| 2026-10-01 | The index has a version number in `settings`; a mismatch clears it and re-queues every doc on startup | Changing what the indexer extracts only needs a version bump, never a hand-written migration |
+| 2026-10-01 | The command palette and quick switcher are one dialog: typing `>` switches to commands, as in VS Code | One thing to learn. The footer always shows how to switch |
+| 2026-10-01 | `libsqlite3-sys` is built with `opt-level = 3` in dev builds | Debug builds of SQLite's C code are several times slower, which made dev builds a poor guide to search speed |

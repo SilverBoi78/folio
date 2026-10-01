@@ -1,19 +1,16 @@
-//! Folio desktop app. Keep this crate thin: business logic belongs in
-//! `folio-core` and `folio-sync` so the Android app can reuse it later.
-
 mod commands;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use folio_core::hub::DEFAULT_IDLE_COMPACTION;
-use folio_core::{AttachmentStore, DocHub, DocStore};
+use folio_core::hub::{DEFAULT_IDLE_COMPACTION, DEFAULT_INDEX_DELAY};
+use folio_core::{AttachmentStore, DocHub, DocStore, IndexRun};
 use tauri::http::{Response, StatusCode, header};
-use tauri::{Builder, Manager, RunEvent, Runtime};
+use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime};
 
-/// The URI scheme images are served from: `attachment://localhost/<id>`
-/// (`http://attachment.localhost/<id>` on Windows).
 const ATTACHMENT_SCHEME: &str = "attachment";
+const INDEX_CHANGED_EVENT: &str = "index-changed";
+const TICK: Duration = Duration::from_millis(250);
 
 pub struct AppState {
     pub hub: Mutex<DocHub>,
@@ -37,23 +34,38 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             app.manage(AppState::open(&data_dir)?);
-            spawn_compactor(app.handle().clone());
+            spawn_background(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("Folio failed to start");
 
     app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            // Fold every update log into its snapshot so the next start is fast.
-            if let Some(state) = app.try_state::<AppState>()
-                && let Ok(mut hub) = state.hub.lock()
-                && let Err(e) = hub.compact_all()
-            {
+        if let RunEvent::Exit = event
+            && let Some(state) = app.try_state::<AppState>()
+            && let Ok(mut hub) = state.hub.lock()
+        {
+            log_index_errors(&hub.index_pending());
+            if let Err(e) = hub.compact_all() {
                 eprintln!("folio: compaction on exit failed: {e}");
             }
         }
     });
+}
+
+pub(crate) fn report_index_run<R: Runtime>(app: &AppHandle<R>, run: &IndexRun) {
+    log_index_errors(run);
+    if run.indexed > 0
+        && let Err(e) = app.emit(INDEX_CHANGED_EVENT, ())
+    {
+        eprintln!("folio: couldn't announce index changes: {e}");
+    }
+}
+
+fn log_index_errors(run: &IndexRun) {
+    for (doc_id, e) in &run.errors {
+        eprintln!("folio: indexing {doc_id} failed: {e}");
+    }
 }
 
 fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
@@ -67,10 +79,14 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::apply_update,
             commands::delete_doc,
             commands::put_attachment,
+            commands::search,
+            commands::backlinks,
+            commands::tags,
+            commands::pages_with_tag,
+            commands::rebuild_index,
         ])
         .register_asynchronous_uri_scheme_protocol(ATTACHMENT_SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
-            // Reading files off the main thread keeps the window responsive.
             std::thread::spawn(move || {
                 let response = match app.try_state::<AppState>() {
                     Some(state) => attachment_response(&state.attachments, request.uri().path()),
@@ -81,18 +97,22 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         })
 }
 
-/// Debounced compaction: folds the logs of documents that have gone quiet.
-fn spawn_compactor<R: Runtime>(app: tauri::AppHandle<R>) {
+fn spawn_background<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(TICK);
             let state = app.state::<AppState>();
-            let Ok(mut hub) = state.hub.lock() else {
-                return; // A panic poisoned the store; commands report it to the UI.
+            let run = {
+                let Ok(mut hub) = state.hub.lock() else {
+                    return;
+                };
+                let now = Instant::now();
+                if let Err(e) = hub.compact_idle(now, DEFAULT_IDLE_COMPACTION) {
+                    eprintln!("folio: compaction failed: {e}");
+                }
+                hub.index_idle(now, DEFAULT_INDEX_DELAY)
             };
-            if let Err(e) = hub.compact_idle(Instant::now(), DEFAULT_IDLE_COMPACTION) {
-                eprintln!("folio: compaction failed: {e}");
-            }
+            report_index_run(&app, &run);
         }
     });
 }
@@ -101,7 +121,6 @@ fn attachment_response(store: &AttachmentStore, path: &str) -> Response<Vec<u8>>
     match store.get(path.trim_start_matches('/')) {
         Ok(Some((bytes, mime))) => Response::builder()
             .header(header::CONTENT_TYPE, mime)
-            // Content-addressed: the bytes behind an id never change.
             .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
             .header("X-Content-Type-Options", "nosniff")
             .body(bytes)
@@ -133,7 +152,10 @@ mod tests {
     use tauri::webview::InvokeRequest;
     use tauri::{App, WebviewWindow, WebviewWindowBuilder};
     use yrs::updates::decoder::Decode;
-    use yrs::{GetString, ReadTxn, StateVector, Text, Transact, Update};
+    use yrs::{
+        Any, GetString, Map, MapPrelim, ReadTxn, StateVector, Text, Transact, Update, Xml,
+        XmlElementPrelim, XmlFragment, XmlTextPrelim,
+    };
 
     const DOC: &str = "0199a0c4-0000-7000-8000-0000000000aa";
 
@@ -228,6 +250,114 @@ mod tests {
             panic!("load_doc should return raw bytes, got {loaded:?}");
         };
         assert_eq!(text_of(&bytes), "hello from the editor");
+    }
+
+    fn meta_update(pages: &[(&str, &str)]) -> Vec<u8> {
+        let doc = yrs::Doc::new();
+        let map = doc.get_or_insert_map("pages");
+        let mut txn = doc.transact_mut();
+        for (id, title) in pages {
+            map.insert(
+                &mut txn,
+                *id,
+                MapPrelim::from([
+                    ("title".to_owned(), Any::from(*title)),
+                    ("parentId".to_owned(), Any::Null),
+                    ("trashedAt".to_owned(), Any::Null),
+                ]),
+            );
+        }
+        txn.encode_state_as_update_v1(&StateVector::default())
+    }
+
+    fn page_update(text: &str, link_to: Option<&str>) -> Vec<u8> {
+        let doc = yrs::Doc::new();
+        let root = doc.get_or_insert_xml_fragment("content");
+        let mut txn = doc.transact_mut();
+        let p = root.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+        p.push_back(&mut txn, XmlTextPrelim::new(text));
+        if let Some(target) = link_to {
+            let link = p.push_back(&mut txn, XmlElementPrelim::empty("pageLink"));
+            link.insert_attribute(&mut txn, "pageId", target);
+        }
+        txn.encode_state_as_update_v1(&StateVector::default())
+    }
+
+    fn json(
+        window: &WebviewWindow<MockRuntime>,
+        cmd: &str,
+        args: serde_json::Value,
+    ) -> serde_json::Value {
+        invoke(window, cmd, InvokeBody::Json(args), HeaderMap::new())
+            .unwrap()
+            .deserialize()
+            .unwrap()
+    }
+
+    #[test]
+    fn search_backlinks_and_tags_over_ipc() {
+        let TestApp { window, .. } = app();
+        let send = |doc: &str, update: Vec<u8>| {
+            invoke(
+                &window,
+                "apply_update",
+                InvokeBody::Raw(update),
+                doc_header(doc),
+            )
+            .unwrap();
+        };
+        send("ws", meta_update(&[("a", "Camping"), ("b", "Gear list")]));
+        send(
+            "a",
+            page_update("Pack the stove for #trip, see ", Some("b")),
+        );
+        send("b", page_update("Tent and stove", None));
+
+        let hits = json(&window, "search", serde_json::json!({ "query": "stove" }));
+        let ids: Vec<&str> = hits
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["pageId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert!(
+            hits[0]["snippet"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["hit"].is_string())
+        );
+
+        let backlinks = json(&window, "backlinks", serde_json::json!({ "pageId": "b" }));
+        assert_eq!(backlinks[0]["pageId"], "a");
+        assert_eq!(
+            backlinks[0]["contexts"][0][1],
+            serde_json::json!({ "link": "b" })
+        );
+
+        let tags = json(&window, "tags", serde_json::json!({}));
+        assert_eq!(tags, serde_json::json!([{ "name": "trip", "count": 1 }]));
+        let tagged = json(
+            &window,
+            "pages_with_tag",
+            serde_json::json!({ "tag": "trip" }),
+        );
+        assert_eq!(tagged, serde_json::json!(["a"]));
+
+        invoke(
+            &window,
+            "rebuild_index",
+            InvokeBody::default(),
+            HeaderMap::new(),
+        )
+        .unwrap();
+        let again = json(
+            &window,
+            "search",
+            serde_json::json!({ "query": "tent", "limit": 5 }),
+        );
+        assert_eq!(again[0]["pageId"], "b");
     }
 
     #[test]

@@ -6,7 +6,6 @@
 
   interface Props {
     anchor: HTMLElement;
-    /** Called with the chosen emoji, or '' to remove the icon. */
     onPick: (emoji: string) => void;
     onClose: () => void;
   }

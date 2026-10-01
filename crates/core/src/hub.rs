@@ -1,32 +1,27 @@
-//! The local document hub (PLAN.md, "How Rust and the UI share a doc").
-//!
-//! Every open editor is a Yjs peer that subscribes to a document. Updates from
-//! one peer are persisted and then forwarded to every other peer of that
-//! document. The sync engine (Phase 8) plugs in as one more subscriber.
-//!
-//! Persisting appends to the update log right away, so nothing typed is lost.
-//! Folding the log into a snapshot is debounced: a document is compacted once
-//! it has been quiet for a moment (see [`DocHub::compact_idle`]), or straight
-//! away if its log grows past [`DEFAULT_COMPACT_THRESHOLD`].
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::store::DEFAULT_COMPACT_THRESHOLD;
-use crate::{DocStore, Result};
+use crate::{DocStore, Error, Result};
 
-/// Receives updates for one subscribed document. Returns `false` once the
-/// receiving end is gone, which drops the subscription.
 pub type Listener = Box<dyn Fn(&[u8]) -> bool + Send>;
 
-/// How long a document must go without writes before it is compacted.
 pub const DEFAULT_IDLE_COMPACTION: Duration = Duration::from_secs(3);
+
+pub const DEFAULT_INDEX_DELAY: Duration = Duration::from_millis(400);
+
+#[derive(Debug, Default)]
+pub struct IndexRun {
+    pub indexed: usize,
+    pub errors: Vec<(String, Error)>,
+}
 
 pub struct DocHub {
     store: DocStore,
     subscribers: HashMap<String, Vec<(String, Listener)>>,
-    /// Documents with log entries written since their last compaction, and when.
     dirty: HashMap<String, Instant>,
+    unindexed: HashMap<String, Instant>,
+    queue_loaded: bool,
 }
 
 impl DocHub {
@@ -35,6 +30,8 @@ impl DocHub {
             store,
             subscribers: HashMap::new(),
             dirty: HashMap::new(),
+            unindexed: HashMap::new(),
+            queue_loaded: false,
         }
     }
 
@@ -42,9 +39,6 @@ impl DocHub {
         &self.store
     }
 
-    /// Subscribes `subscriber` to `doc_id` and returns the document's full
-    /// state as a Yjs v1 update. Opening again with the same subscriber id
-    /// replaces its listener.
     pub fn open(&mut self, doc_id: &str, subscriber: &str, listener: Listener) -> Result<Vec<u8>> {
         let state = self.store.encode_state(doc_id)?;
         let subs = self.subscribers.entry(doc_id.to_owned()).or_default();
@@ -62,13 +56,10 @@ impl DocHub {
         }
     }
 
-    /// Number of live subscribers of `doc_id`.
     pub fn subscriber_count(&self, doc_id: &str) -> usize {
         self.subscribers.get(doc_id).map_or(0, Vec::len)
     }
 
-    /// Persists an update and forwards it to every subscriber except `origin`
-    /// (the peer that produced it, which already has it).
     pub fn apply_update(
         &mut self,
         doc_id: &str,
@@ -94,6 +85,7 @@ impl DocHub {
         } else {
             self.dirty.insert(doc_id.to_owned(), now);
         }
+        self.unindexed.insert(doc_id.to_owned(), now);
 
         if let Some(subs) = self.subscribers.get_mut(doc_id) {
             subs.retain(|(id, listener)| Some(id.as_str()) == origin || listener(update));
@@ -104,16 +96,70 @@ impl DocHub {
         Ok(())
     }
 
-    /// Deletes a document for good. Its subscribers are dropped.
     pub fn delete(&mut self, doc_id: &str) -> Result<()> {
         self.store.delete(doc_id)?;
         self.subscribers.remove(doc_id);
         self.dirty.remove(doc_id);
+        self.unindexed.remove(doc_id);
         Ok(())
     }
 
-    /// Compacts every document that has had no writes for at least `idle`.
-    /// Returns how many were compacted. Call it periodically.
+    pub fn index_idle(&mut self, now: Instant, delay: Duration) -> IndexRun {
+        if let Err(e) = self.load_index_queue(now.checked_sub(delay).unwrap_or(now)) {
+            return IndexRun {
+                indexed: 0,
+                errors: vec![(String::new(), e)],
+            };
+        }
+        let due: Vec<String> = self
+            .unindexed
+            .iter()
+            .filter(|(_, last)| now.saturating_duration_since(**last) >= delay)
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.index_ids(due)
+    }
+
+    pub fn index_pending(&mut self) -> IndexRun {
+        if let Err(e) = self.load_index_queue(Instant::now()) {
+            return IndexRun {
+                indexed: 0,
+                errors: vec![(String::new(), e)],
+            };
+        }
+        let all: Vec<String> = self.unindexed.keys().cloned().collect();
+        self.index_ids(all)
+    }
+
+    pub fn rebuild_index(&mut self) -> Result<IndexRun> {
+        self.store.reset_index()?;
+        self.queue_loaded = false;
+        Ok(self.index_pending())
+    }
+
+    fn load_index_queue(&mut self, at: Instant) -> Result<()> {
+        if self.queue_loaded {
+            return Ok(());
+        }
+        for id in self.store.index_queue()? {
+            self.unindexed.entry(id).or_insert(at);
+        }
+        self.queue_loaded = true;
+        Ok(())
+    }
+
+    fn index_ids(&mut self, ids: Vec<String>) -> IndexRun {
+        let mut run = IndexRun::default();
+        for id in ids {
+            self.unindexed.remove(&id);
+            match self.store.index_doc(&id) {
+                Ok(()) => run.indexed += 1,
+                Err(e) => run.errors.push((id, e)),
+            }
+        }
+        run
+    }
+
     pub fn compact_idle(&mut self, now: Instant, idle: Duration) -> Result<usize> {
         let due: Vec<String> = self
             .dirty
@@ -128,7 +174,6 @@ impl DocHub {
         Ok(due.len())
     }
 
-    /// Compacts every document with pending writes, e.g. when the app quits.
     pub fn compact_all(&mut self) -> Result<usize> {
         let ids: Vec<String> = self.dirty.drain().map(|(id, _)| id).collect();
         for doc_id in &ids {
@@ -164,7 +209,6 @@ mod tests {
             .get_string(&doc.transact())
     }
 
-    /// A listener that records what it receives.
     fn recorder() -> (Listener, Arc<Mutex<Vec<Vec<u8>>>>) {
         let got = Arc::new(Mutex::new(Vec::new()));
         let sink = got.clone();
@@ -257,7 +301,6 @@ mod tests {
         )
         .unwrap();
 
-        // Still being edited: the last write was only 2s ago.
         assert_eq!(
             hub.compact_idle(t0 + Duration::from_secs(4), idle).unwrap(),
             0
@@ -269,7 +312,6 @@ mod tests {
             1
         );
         assert_eq!(hub.store().pending_updates(ID).unwrap(), 0);
-        // Nothing new was written, so there is nothing to do next time.
         assert_eq!(
             hub.compact_idle(t0 + Duration::from_secs(60), idle)
                 .unwrap(),
@@ -327,7 +369,6 @@ mod tests {
             hub.apply_update(ID, &type_text(0, "folded"), Some("editor"))
                 .unwrap();
             hub.compact_all().unwrap();
-            // Typed after the last compaction, then the app quits without one.
             hub.apply_update(ID, &type_text(6, " and logged"), Some("editor"))
                 .unwrap();
         }

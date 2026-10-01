@@ -1,11 +1,5 @@
-// Appearance: which built-in style is used, dark or light, the accent color
-// and the editor's width and text size. public/appearance-init.js mirrors
-// parseAppearance/resolveTheme/applyAppearance to apply the saved choice
-// before first paint; keep the two in sync.
-
 export const STYLES = ['graphite', 'paper', 'soft'] as const;
 export const THEMES = ['dark', 'light', 'system'] as const;
-/** 'default' keeps each style's own accent. */
 export const ACCENTS = ['default', 'blue', 'violet', 'green', 'teal', 'orange', 'rose'] as const;
 export const WIDTHS = ['narrow', 'wide'] as const;
 export const TEXT_SIZES = ['small', 'default', 'large'] as const;
@@ -34,15 +28,12 @@ export const DEFAULT_APPEARANCE: Appearance = {
   textSize: 'default',
 };
 
-/** Reads a saved appearance, falling back to the defaults for anything missing or unknown. */
 export function parseAppearance(raw: string | null): Appearance {
   let saved: Partial<Record<keyof Appearance, unknown>> = {};
   try {
     const parsed: unknown = JSON.parse(raw ?? '{}');
     if (parsed && typeof parsed === 'object') saved = parsed;
-  } catch {
-    // Corrupt value: use the defaults.
-  }
+  } catch {}
   const pick = <T extends string>(options: readonly T[], value: unknown, fallback: T): T =>
     options.includes(value as T) ? (value as T) : fallback;
   return {
@@ -54,13 +45,11 @@ export function parseAppearance(raw: string | null): Appearance {
   };
 }
 
-/** "System" follows the OS; when the OS states no preference Folio stays dark. */
 export function resolveTheme(preference: ThemePreference, systemPrefersLight: boolean): ResolvedTheme {
   if (preference === 'system') return systemPrefersLight ? 'light' : 'dark';
   return preference;
 }
 
-/** Writes the data attributes tokens.css keys off. Defaults are left off the element. */
 export function applyAppearance(root: HTMLElement, a: Omit<Appearance, 'theme'>, theme: ResolvedTheme): void {
   root.setAttribute('data-style', a.style);
   root.setAttribute('data-theme', theme);

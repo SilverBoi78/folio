@@ -1,6 +1,3 @@
-//! Identifiers. Everything uses UUIDv7: sortable by creation time and unique across devices.
-
-/// A new UUIDv7 in its standard hyphenated form.
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }

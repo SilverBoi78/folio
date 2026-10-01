@@ -1,10 +1,3 @@
-// The page tree, stored in the workspace meta doc (PLAN.md, "Data model").
-//
-// `pages` is a Y.Map from page id to a Y.Map of that page's fields. Each page
-// keeps its own parent id and a fractional-index `order` key instead of living
-// in nested arrays, so concurrent moves can never duplicate a page. Each field
-// is its own map entry, so a rename and a move made at the same time both win.
-
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import * as Y from 'yjs';
 
@@ -13,13 +6,11 @@ export type PageKind = 'page' | 'database' | 'template';
 export interface PageMeta {
   id: string;
   title: string;
-  /** An emoji, or '' for the default page icon. */
   icon: string;
   parentId: string | null;
   order: string;
   kind: PageKind;
   createdAt: number;
-  /** When the page itself was moved to the trash (its children go with it). */
   trashedAt: number | null;
 }
 
@@ -32,7 +23,6 @@ export function pagesMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap('pages');
 }
 
-/** A plain snapshot of every page, including trashed ones. */
 export function readPages(doc: Y.Doc): PageMeta[] {
   const pages: PageMeta[] = [];
   for (const [id, entry] of pagesMap(doc)) {
@@ -51,16 +41,11 @@ export function readPages(doc: Y.Doc): PageMeta[] {
   return pages;
 }
 
-/** Siblings are sorted by order key; ties (from concurrent inserts) by id. */
 export function compareSiblings(a: PageMeta, b: PageMeta): number {
   if (a.order !== b.order) return a.order < b.order ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-/**
- * The live (not trashed) pages as a tree. Pages whose parent no longer exists
- * show at the top level, so nothing is ever unreachable.
- */
 export function buildTree(pages: PageMeta[]): TreeNode[] {
   const byId = new Map(pages.map((p) => [p.id, p]));
   const nodes = new Map<string, TreeNode>();
@@ -79,7 +64,6 @@ export function buildTree(pages: PageMeta[]): TreeNode[] {
   return roots;
 }
 
-/** Whether a page is in the trash, directly or because an ancestor is. */
 export function isTrashed(byId: Map<string, PageMeta>, id: string): boolean {
   const seen = new Set<string>();
   for (let p = byId.get(id); p && !seen.has(p.id); p = p.parentId ? byId.get(p.parentId) : undefined) {
@@ -89,7 +73,6 @@ export function isTrashed(byId: Map<string, PageMeta>, id: string): boolean {
   return false;
 }
 
-/** Ancestors of a page, root first (not including the page itself). */
 export function ancestors(byId: Map<string, PageMeta>, id: string): PageMeta[] {
   const chain: PageMeta[] = [];
   const seen = new Set([id]);
@@ -100,7 +83,6 @@ export function ancestors(byId: Map<string, PageMeta>, id: string): PageMeta[] {
   return chain;
 }
 
-/** The ids of a page and everything below it. */
 export function subtreeIds(pages: PageMeta[], id: string): string[] {
   const children = new Map<string, string[]>();
   for (const p of pages) {
@@ -119,7 +101,6 @@ export function subtreeIds(pages: PageMeta[], id: string): string[] {
 export interface NewPage {
   id: string;
   parentId?: string | null;
-  /** Position among the parent's live children; defaults to the end. */
   index?: number;
   title?: string;
   icon?: string;
@@ -150,11 +131,6 @@ export function setIcon(doc: Y.Doc, id: string, icon: string) {
   pagesMap(doc).get(id)?.set('icon', icon);
 }
 
-/**
- * Moves a page under `parentId` (null for the top level) at `index` among
- * that parent's live children. Returns false, changing nothing, when the move
- * would put a page inside itself.
- */
 export function movePage(doc: Y.Doc, id: string, parentId: string | null, index: number): boolean {
   const entry = pagesMap(doc).get(id);
   if (!entry) return false;
@@ -171,10 +147,6 @@ export function trashPage(doc: Y.Doc, id: string, now = Date.now()) {
   pagesMap(doc).get(id)?.set('trashedAt', now);
 }
 
-/**
- * Takes a page out of the trash. If its old parent is gone or still in the
- * trash, it comes back at the top level instead of staying hidden.
- */
 export function restorePage(doc: Y.Doc, id: string) {
   const entry = pagesMap(doc).get(id);
   if (!entry) return;
@@ -190,23 +162,16 @@ export function restorePage(doc: Y.Doc, id: string) {
   });
 }
 
-/** Removes a page and everything below it from the tree. Returns the removed ids. */
 export function deletePageForever(doc: Y.Doc, id: string): string[] {
   const ids = subtreeIds(readPages(doc), id);
   doc.transact(() => ids.forEach((pid) => pagesMap(doc).delete(pid)));
   return ids;
 }
 
-/** The pages placed in the trash directly, newest first. */
 export function trashedPages(pages: PageMeta[]): PageMeta[] {
   return pages.filter((p) => p.trashedAt !== null).sort((a, b) => (b.trashedAt ?? 0) - (a.trashedAt ?? 0));
 }
 
-/**
- * An order key for position `index` among the live children of `parentId`
- * (ignoring `movingId` itself). If the neighbors' keys collide, which only
- * happens after concurrent inserts, the siblings are renumbered first.
- */
 function orderAt(doc: Y.Doc, parentId: string | null, index: number, movingId: string): string {
   const pages = readPages(doc);
   const byId = new Map(pages.map((p) => [p.id, p]));

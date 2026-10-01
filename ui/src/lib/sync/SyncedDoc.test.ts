@@ -51,7 +51,6 @@ describe('SyncedDoc', () => {
     for (const ch of 'typing') t.insert(t.length, ch);
     await doc.flush();
 
-    // One send for the first keystroke, one merged send for the rest.
     expect(spy).toHaveBeenCalledTimes(2);
     const stored = new Y.Doc();
     Y.applyUpdate(stored, await backend.loadDoc('page'));
@@ -69,7 +68,7 @@ describe('SyncedDoc', () => {
     await doc.flush();
     expect(doc.saveState).toBe('error');
 
-    await doc.flush(); // flushing (or the next edit) retries
+    await doc.flush();
     expect(doc.saveState).toBe('saved');
     expect(states).toEqual(['saving', 'error', 'saving', 'saved']);
     expect(spy).toHaveBeenCalledTimes(2);

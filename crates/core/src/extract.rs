@@ -1,0 +1,544 @@
+use std::collections::BTreeSet;
+
+use yrs::types::text::YChange;
+use yrs::{
+    Any, Doc, Map, MapRef, Out, ReadTxn, Text, Transact, Xml, XmlElementRef, XmlFragment, XmlOut,
+    XmlTextRef,
+};
+
+pub const LINK_OPEN: char = '\u{E000}';
+pub const LINK_CLOSE: char = '\u{E001}';
+
+const TAG_PREFIXES: &[char] = &['(', '[', '{', '"', '\''];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageEntry {
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+    pub parent_id: Option<String>,
+    pub kind: String,
+    pub created_at: i64,
+    pub trashed_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageContent {
+    pub body: String,
+    pub links: Vec<LinkRef>,
+    pub tags: Vec<String>,
+    pub tasks: Vec<TaskRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkRef {
+    pub target: String,
+    pub context: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRef {
+    pub text: String,
+    pub checked: bool,
+}
+
+pub fn page_entries(doc: &Doc) -> Option<Vec<PageEntry>> {
+    let txn = doc.transact();
+    let pages = txn.get_map("pages")?;
+    let mut entries = Vec::new();
+    for (id, value) in pages.iter(&txn) {
+        let Out::YMap(entry) = value else {
+            continue;
+        };
+        entries.push(PageEntry {
+            id: id.to_owned(),
+            title: map_string(&txn, &entry, "title").unwrap_or_default(),
+            icon: map_string(&txn, &entry, "icon").unwrap_or_default(),
+            parent_id: map_string(&txn, &entry, "parentId"),
+            kind: map_string(&txn, &entry, "kind").unwrap_or_else(|| "page".into()),
+            created_at: map_number(&txn, &entry, "createdAt").unwrap_or(0),
+            trashed_at: map_number(&txn, &entry, "trashedAt"),
+        });
+    }
+    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    Some(entries)
+}
+
+pub fn page_content(doc: &Doc) -> Option<PageContent> {
+    let txn = doc.transact();
+    let root = txn.get_xml_fragment("content")?;
+    let mut walker = Walker::default();
+    for child in root.children(&txn) {
+        walker.node(&txn, child, false);
+    }
+    Some(walker.finish())
+}
+
+pub fn scan_tags(text: &str) -> Vec<(usize, usize, String)> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let (start, c) = chars[i];
+        let starts_tag = c == '#'
+            && (i == 0 || {
+                let prev = chars[i - 1].1;
+                prev.is_whitespace() || TAG_PREFIXES.contains(&prev)
+            });
+        if !starts_tag {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < chars.len() && is_tag_char(chars[j].1) {
+            j += 1;
+        }
+        let end = chars.get(j).map_or(text.len(), |&(at, _)| at);
+        let name = &text[start + 1..end];
+        if name.chars().any(char::is_alphabetic) {
+            found.push((start, end, name.to_lowercase()));
+        }
+        i = j.max(i + 1);
+    }
+    found
+}
+
+pub fn is_tag_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
+}
+
+pub fn strip_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_link = false;
+    for c in text.chars() {
+        match c {
+            LINK_OPEN => in_link = true,
+            LINK_CLOSE => in_link = false,
+            _ if !in_link => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct Walker {
+    lines: Vec<String>,
+    links: Vec<LinkRef>,
+    tags: BTreeSet<String>,
+    tasks: Vec<TaskRef>,
+}
+
+impl Walker {
+    fn node<T: ReadTxn>(&mut self, txn: &T, node: XmlOut, code: bool) {
+        match node {
+            XmlOut::Element(el) => self.element(txn, &el, code),
+            XmlOut::Fragment(fragment) => {
+                for child in fragment.children(txn) {
+                    self.node(txn, child, code);
+                }
+            }
+            XmlOut::Text(text) => {
+                let mut line = Line::default();
+                line.text(txn, &text, code);
+                self.push_line(line);
+            }
+        }
+    }
+
+    fn element<T: ReadTxn>(&mut self, txn: &T, el: &XmlElementRef, code: bool) {
+        let code = code || el.tag().as_ref() == "codeBlock";
+        if el.tag().as_ref() == "taskItem" {
+            let checked = matches!(
+                el.get_attribute(txn, "checked"),
+                Some(Out::Any(Any::Bool(true)))
+            ) || matches!(el.get_attribute(txn, "checked"), Some(Out::Any(Any::String(s))) if s.as_ref() == "true");
+            let text = match el.children(txn).next() {
+                Some(XmlOut::Element(first)) => inline_line(txn, &first, code).text,
+                _ => String::new(),
+            };
+            self.tasks.push(TaskRef {
+                text: text.trim().to_owned(),
+                checked,
+            });
+        }
+        let mut line = Line::default();
+        for child in el.children(txn) {
+            match child {
+                XmlOut::Text(text) => line.text(txn, &text, code),
+                XmlOut::Element(inner) if is_inline(&inner) => line.inline(txn, &inner),
+                other => {
+                    self.push_line(std::mem::take(&mut line));
+                    self.node(txn, other, code);
+                }
+            }
+        }
+        self.push_line(line);
+    }
+
+    fn push_line(&mut self, line: Line) {
+        if line.targets.is_empty() && line.text.trim().is_empty() {
+            return;
+        }
+        for (_, _, name) in scan_tags(&line.scan) {
+            self.tags.insert(name);
+        }
+        let context = line.text.trim().to_owned();
+        for target in line.targets {
+            self.links.push(LinkRef {
+                target,
+                context: context.clone(),
+            });
+        }
+        let plain = strip_links(&context).trim().to_owned();
+        if !plain.is_empty() {
+            self.lines.push(plain);
+        }
+    }
+
+    fn finish(self) -> PageContent {
+        PageContent {
+            body: self.lines.join("\n"),
+            links: self.links,
+            tags: self.tags.into_iter().collect(),
+            tasks: self.tasks,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Line {
+    text: String,
+    scan: String,
+    targets: Vec<String>,
+}
+
+impl Line {
+    fn text<T: ReadTxn>(&mut self, txn: &T, text: &XmlTextRef, code: bool) {
+        for chunk in text.diff(txn, YChange::identity) {
+            let Out::Any(Any::String(s)) = chunk.insert else {
+                continue;
+            };
+            let in_code = code
+                || chunk
+                    .attributes
+                    .as_ref()
+                    .is_some_and(|attrs| attrs.contains_key("code"));
+            self.text.push_str(&s);
+            if in_code {
+                self.scan.extend(s.chars().map(|_| ' '));
+            } else {
+                self.scan.push_str(&s);
+            }
+        }
+    }
+
+    fn inline<T: ReadTxn>(&mut self, txn: &T, el: &XmlElementRef) {
+        match el.tag().as_ref() {
+            "pageLink" => {
+                if let Some(Out::Any(Any::String(id))) = el.get_attribute(txn, "pageId") {
+                    self.text.push(LINK_OPEN);
+                    self.text.push_str(&id);
+                    self.text.push(LINK_CLOSE);
+                    self.targets.push(id.to_string());
+                }
+            }
+            "hardBreak" => self.text.push(' '),
+            _ => {}
+        }
+        self.scan.push(' ');
+    }
+}
+
+fn inline_line<T: ReadTxn>(txn: &T, el: &XmlElementRef, code: bool) -> Line {
+    let mut line = Line::default();
+    for child in el.children(txn) {
+        match child {
+            XmlOut::Text(text) => line.text(txn, &text, code),
+            XmlOut::Element(inner) if is_inline(&inner) => line.inline(txn, &inner),
+            _ => {}
+        }
+    }
+    line
+}
+
+fn is_inline(el: &XmlElementRef) -> bool {
+    matches!(el.tag().as_ref(), "pageLink" | "hardBreak")
+}
+
+fn map_string<T: ReadTxn>(txn: &T, map: &MapRef, key: &str) -> Option<String> {
+    match map.get(txn, key) {
+        Some(Out::Any(Any::String(s))) => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+fn map_number<T: ReadTxn>(txn: &T, map: &MapRef, key: &str) -> Option<i64> {
+    match map.get(txn, key) {
+        Some(Out::Any(Any::Number(n))) => n.as_f64().map(|f| f as i64),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testdocs {
+    use yrs::{
+        Any, Doc, Map, MapPrelim, Transact, Xml, XmlElementPrelim, XmlElementRef, XmlFragment,
+        XmlTextPrelim, XmlTextRef,
+    };
+
+    pub enum Inline<'a> {
+        Text(&'a str),
+        Code(&'a str),
+        Link(&'a str),
+    }
+
+    pub enum Block<'a> {
+        Paragraph(Vec<Inline<'a>>),
+        Code(&'a str),
+        Task(bool, Vec<Inline<'a>>),
+    }
+
+    pub fn text(s: &str) -> Block<'_> {
+        Block::Paragraph(vec![Inline::Text(s)])
+    }
+
+    pub fn page_doc(blocks: &[Block<'_>]) -> Doc {
+        let doc = Doc::new();
+        let root = doc.get_or_insert_xml_fragment("content");
+        let mut txn = doc.transact_mut();
+        for block in blocks {
+            match block {
+                Block::Paragraph(inlines) => {
+                    let p = root.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+                    push_inlines(&mut txn, &p, inlines);
+                }
+                Block::Code(code) => {
+                    let el = root.push_back(&mut txn, XmlElementPrelim::empty("codeBlock"));
+                    el.push_back(&mut txn, XmlTextPrelim::new(*code));
+                }
+                Block::Task(checked, inlines) => {
+                    let list = root.push_back(&mut txn, XmlElementPrelim::empty("taskList"));
+                    let item = list.push_back(&mut txn, XmlElementPrelim::empty("taskItem"));
+                    item.insert_attribute(&mut txn, "checked", Any::Bool(*checked));
+                    let p = item.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+                    push_inlines(&mut txn, &p, inlines);
+                }
+            }
+        }
+        drop(txn);
+        doc
+    }
+
+    fn push_inlines(txn: &mut yrs::TransactionMut, p: &XmlElementRef, inlines: &[Inline<'_>]) {
+        for inline in inlines {
+            match inline {
+                Inline::Text(s) => {
+                    p.push_back(txn, XmlTextPrelim::new(*s));
+                }
+                Inline::Code(s) => {
+                    let t: XmlTextRef = p.push_back(txn, XmlTextPrelim::new(""));
+                    let attrs = [("code".into(), Any::Map(Default::default()))]
+                        .into_iter()
+                        .collect();
+                    yrs::Text::insert_with_attributes(&t, txn, 0, s, attrs);
+                }
+                Inline::Link(id) => {
+                    let el = p.push_back(txn, XmlElementPrelim::empty("pageLink"));
+                    el.insert_attribute(txn, "pageId", *id);
+                }
+            }
+        }
+    }
+
+    pub struct Entry<'a> {
+        pub id: &'a str,
+        pub title: &'a str,
+        pub parent: Option<&'a str>,
+        pub trashed: bool,
+    }
+
+    pub fn entry<'a>(id: &'a str, title: &'a str) -> Entry<'a> {
+        Entry {
+            id,
+            title,
+            parent: None,
+            trashed: false,
+        }
+    }
+
+    pub fn meta_doc(entries: &[Entry<'_>]) -> Doc {
+        let doc = Doc::new();
+        set_entries(&doc, entries);
+        doc
+    }
+
+    pub fn set_entries(doc: &Doc, entries: &[Entry<'_>]) {
+        let pages = doc.get_or_insert_map("pages");
+        let mut txn = doc.transact_mut();
+        for e in entries {
+            let parent: Any = e.parent.map_or(Any::Null, Any::from);
+            let trashed: Any = if e.trashed {
+                Any::from(1_790_000_000_000.0)
+            } else {
+                Any::Null
+            };
+            pages.insert(
+                &mut txn,
+                e.id,
+                MapPrelim::from([
+                    ("title".to_owned(), Any::from(e.title)),
+                    ("icon".to_owned(), Any::from("")),
+                    ("parentId".to_owned(), parent),
+                    ("order".to_owned(), Any::from("a0")),
+                    ("kind".to_owned(), Any::from("page")),
+                    ("createdAt".to_owned(), Any::from(1_790_000_000_000.0)),
+                    ("trashedAt".to_owned(), trashed),
+                ]),
+            );
+        }
+    }
+
+    pub fn remove_entry(doc: &Doc, id: &str) {
+        let pages = doc.get_or_insert_map("pages");
+        pages.remove(&mut doc.transact_mut(), id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testdocs::*;
+    use super::*;
+    use yrs::updates::decoder::Decode;
+
+    fn tags(s: &str) -> Vec<String> {
+        scan_tags(s).into_iter().map(|(_, _, n)| n).collect()
+    }
+
+    #[test]
+    fn finds_tags_at_word_starts_only() {
+        assert_eq!(tags("#todo and #Ideas/Later"), ["todo", "ideas/later"]);
+        assert_eq!(tags("(#wrapped) [#x]"), ["wrapped", "x"]);
+        assert!(tags("issue #42, a#b, https://x.com/#frag, ##").is_empty());
+        assert_eq!(tags("#2026-plans"), ["2026-plans"]);
+        assert_eq!(tags("#café_ok"), ["café_ok"]);
+        assert_eq!(scan_tags("é #ü"), vec![(3, 6, "ü".to_owned())]);
+    }
+
+    #[test]
+    fn extracts_text_links_tags_and_tasks() {
+        let doc = page_doc(&[
+            text("Plain words #Alpha"),
+            Block::Paragraph(vec![
+                Inline::Text("See "),
+                Inline::Link("target-1"),
+                Inline::Text(" for #beta, not "),
+                Inline::Code("#gamma"),
+            ]),
+            Block::Code("let x = 1; #delta"),
+            Block::Task(true, vec![Inline::Text("Done thing")]),
+            Block::Task(false, vec![Inline::Text("Open "), Inline::Link("target-2")]),
+        ]);
+        let content = page_content(&doc).unwrap();
+        assert_eq!(
+            content.body,
+            "Plain words #Alpha\nSee  for #beta, not #gamma\nlet x = 1; #delta\nDone thing\nOpen"
+        );
+        assert_eq!(content.tags, ["alpha", "beta"]);
+        assert_eq!(
+            content.links,
+            vec![
+                LinkRef {
+                    target: "target-1".into(),
+                    context: format!("See {LINK_OPEN}target-1{LINK_CLOSE} for #beta, not #gamma"),
+                },
+                LinkRef {
+                    target: "target-2".into(),
+                    context: format!("Open {LINK_OPEN}target-2{LINK_CLOSE}"),
+                },
+            ]
+        );
+        assert_eq!(
+            content.tasks,
+            vec![
+                TaskRef {
+                    text: "Done thing".into(),
+                    checked: true
+                },
+                TaskRef {
+                    text: format!("Open {LINK_OPEN}target-2{LINK_CLOSE}"),
+                    checked: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn docs_without_the_root_are_not_pages_or_workspaces() {
+        let page = page_doc(&[text("hi")]);
+        assert!(page_entries(&page).is_none());
+        let meta = meta_doc(&[entry("a", "A")]);
+        assert!(page_content(&meta).is_none());
+        let entries = page_entries(&meta).unwrap();
+        assert_eq!(entries[0].title, "A");
+        assert_eq!(entries[0].created_at, 1_790_000_000_000);
+        assert_eq!(entries[0].trashed_at, None);
+    }
+
+    #[test]
+    fn reads_the_editor_fixture() {
+        let bytes = include_bytes!("../fixtures/page.ydoc");
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/page.json")).unwrap();
+        let doc = Doc::new();
+        doc.transact_mut()
+            .apply_update(yrs::Update::decode_v1(bytes).unwrap())
+            .unwrap();
+        let content = page_content(&doc).unwrap();
+        let open = LINK_OPEN.to_string();
+        let close = LINK_CLOSE.to_string();
+        let unmark = |s: &str| s.replace(&open, "[[").replace(&close, "]]");
+        assert_eq!(content.body, expected["body"].as_str().unwrap());
+        let tags: Vec<&str> = expected["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap())
+            .collect();
+        assert_eq!(content.tags, tags);
+        let links: Vec<(String, String)> = content
+            .links
+            .iter()
+            .map(|l| (l.target.clone(), unmark(&l.context)))
+            .collect();
+        let expected_links: Vec<(String, String)> = expected["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                (
+                    l["target"].as_str().unwrap().to_owned(),
+                    l["context"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(links, expected_links);
+        let tasks: Vec<(String, bool)> = content
+            .tasks
+            .iter()
+            .map(|t| (unmark(&t.text), t.checked))
+            .collect();
+        let expected_tasks: Vec<(String, bool)> = expected["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                (
+                    t["text"].as_str().unwrap().to_owned(),
+                    t["checked"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(tasks, expected_tasks);
+    }
+}

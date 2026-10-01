@@ -1,5 +1,3 @@
-// Runs before first paint. Mirrors parseAppearance/resolveTheme/applyAppearance in
-// src/lib/appearance.ts; keep the storage key, options and defaults in sync with that file.
 (function () {
   var a = { style: 'graphite', theme: 'dark', accent: 'default', width: 'narrow', textSize: 'default' };
   var options = {

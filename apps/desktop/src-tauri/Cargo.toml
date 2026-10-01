@@ -7,7 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# The lib target lets the same code run as the Android app later.
 [lib]
 name = "folio_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

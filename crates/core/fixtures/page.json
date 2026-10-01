@@ -1,0 +1,13 @@
+{
+  "body": "Trip plan #Travel\nSee  and #camping gear #gear-2026\nBring the stove\nBook the site\nAsk\nconst tag = '#notatag';\nLine one line two #quote\nTip: (#wrapped) works\nMore\nHidden #inside\nHead\nCell #cell\nissue #42 isn't a tag",
+  "tags": ["cell", "gear-2026", "inside", "quote", "travel", "wrapped"],
+  "links": [
+    { "target": "p-guide", "context": "See [[p-guide]] and #camping gear #gear-2026" },
+    { "target": "p-stove", "context": "Bring the stove [[p-stove]]" },
+    { "target": "p-guide", "context": "Ask [[p-guide]]" }
+  ],
+  "tasks": [
+    { "text": "Book the site", "checked": true },
+    { "text": "Ask [[p-guide]]", "checked": false }
+  ]
+}

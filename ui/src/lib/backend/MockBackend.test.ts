@@ -67,4 +67,48 @@ describe('MockBackend', () => {
     await backend.deleteDoc('page-1');
     expect(textOf(await backend.loadDoc('page-1'))).toBe('');
   });
+
+  it('indexes pages for search, backlinks and tags', async () => {
+    const backend = new MockBackend();
+    const meta = new Y.Doc();
+    const pages = meta.getMap<Y.Map<unknown>>('pages');
+    meta.transact(() => {
+      for (const [id, title] of [
+        ['a', 'Camping'],
+        ['b', 'Gear list'],
+      ]) {
+        const entry = new Y.Map<unknown>();
+        pages.set(id, entry);
+        entry.set('title', title);
+        entry.set('parentId', null);
+        entry.set('trashedAt', null);
+      }
+    });
+    await backend.applyUpdate('ws', Y.encodeStateAsUpdate(meta));
+
+    const page = new Y.Doc();
+    const p = new Y.XmlElement('paragraph');
+    const link = new Y.XmlElement('pageLink');
+    link.setAttribute('pageId', 'b');
+    page.getXmlFragment('content').insert(0, [p]);
+    p.insert(0, [new Y.XmlText('Pack the stove for #trip, see '), link]);
+    await backend.applyUpdate('a', Y.encodeStateAsUpdate(page));
+
+    const changed = new Promise<void>((resolve) => backend.onIndexChanged(resolve));
+    const hits = await backend.search('stov');
+    expect(hits.map((h) => h.pageId)).toEqual(['a']);
+    expect(hits[0].snippet).toContainEqual({ hit: 'stove' });
+    await changed;
+
+    expect(await backend.backlinks('b')).toEqual([
+      { pageId: 'a', contexts: [[{ text: 'Pack the stove for #trip, see ' }, { link: 'b' }]] },
+    ]);
+    expect(await backend.tags()).toEqual([{ name: 'trip', count: 1 }]);
+    expect(await backend.pagesWithTag('#Trip')).toEqual(['a']);
+
+    pages.get('a')!.set('trashedAt', 1);
+    await backend.applyUpdate('ws', Y.encodeStateAsUpdate(meta));
+    expect(await backend.search('stove')).toEqual([]);
+    expect(await backend.backlinks('b')).toEqual([]);
+  });
 });

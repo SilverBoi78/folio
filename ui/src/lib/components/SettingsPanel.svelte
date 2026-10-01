@@ -24,7 +24,6 @@
     { id: 'system', name: 'System' },
   ];
 
-  // Swatch colors per theme, copied from the accent blocks in tokens.css.
   const accents: { id: Accent; name: string; dark: string; light: string }[] = [
     { id: 'blue', name: 'Blue', dark: '#7b98ff', light: '#3157d5' },
     { id: 'violet', name: 'Violet', dark: '#b3a1ff', light: '#6d4fd8' },
@@ -43,8 +42,6 @@
     { id: 'large', name: 'Large' },
   ];
 
-  // Preview colors (page, sidebar, accent) copied from tokens.css so each card
-  // shows its own style while the rest of the app keeps the current one.
   const previews: Record<Style, Record<'dark' | 'light', [string, string, string]>> = {
     graphite: { dark: ['#121418', '#0d0f12', '#7b98ff'], light: ['#ffffff', '#f5f6f8', '#3157d5'] },
     paper: { dark: ['#1e1c19', '#191714', '#8cc0ae'], light: ['#fbf9f4', '#f3f0e8', '#2f5d50'] },

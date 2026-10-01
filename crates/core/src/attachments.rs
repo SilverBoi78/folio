@@ -1,24 +1,12 @@
-//! Content-addressed attachments (images pasted or dropped into pages).
-//!
-//! Each file is stored once, named by the BLAKE3 hash of its bytes, under
-//! `<dir>/<first two hex chars>/<hash>`. Pages refer to attachments by that
-//! hash, so the same image pasted twice takes the space of one.
-//!
-//! Only common raster image formats are accepted. The type is detected from
-//! the file's own bytes rather than trusting a name or a declared MIME type,
-//! so the store never serves something it did not check.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::{Error, Result};
 
-/// The largest attachment accepted, in bytes.
 pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
-    /// Lowercase hex BLAKE3 hash of the content. Also the attachment's id.
     pub id: String,
     pub mime: &'static str,
     pub size: usize,
@@ -29,14 +17,12 @@ pub struct AttachmentStore {
 }
 
 impl AttachmentStore {
-    /// Uses (and creates if needed) `dir` for attachment files.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
         Ok(Self { dir })
     }
 
-    /// Stores `bytes` and returns its id. Storing the same bytes again is a no-op.
     pub fn put(&self, bytes: &[u8]) -> Result<Attachment> {
         if bytes.len() > MAX_ATTACHMENT_BYTES {
             return Err(Error::AttachmentTooLarge(MAX_ATTACHMENT_BYTES));
@@ -47,8 +33,6 @@ impl AttachmentStore {
         if !path.exists() {
             let parent = path.parent().expect("attachment paths have a parent");
             fs::create_dir_all(parent)?;
-            // Write to a temporary name first so a crash never leaves a half
-            // file under the final, trusted name.
             let tmp = parent.join(format!("{id}.{}.tmp", crate::ids::new_id()));
             fs::write(&tmp, bytes)?;
             fs::rename(&tmp, &path)?;
@@ -60,7 +44,6 @@ impl AttachmentStore {
         })
     }
 
-    /// The bytes and MIME type of an attachment, or `None` if it isn't stored.
     pub fn get(&self, id: &str) -> Result<Option<(Vec<u8>, &'static str)>> {
         check_id(id)?;
         let bytes = match fs::read(self.path_of(id)) {
@@ -81,8 +64,6 @@ impl AttachmentStore {
     }
 }
 
-/// Ids are 64 lowercase hex characters, which also keeps them from ever
-/// naming a path outside the attachments folder.
 fn check_id(id: &str) -> Result<()> {
     let ok = id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     if ok {
@@ -92,7 +73,6 @@ fn check_id(id: &str) -> Result<()> {
     }
 }
 
-/// Detects PNG, JPEG, GIF, WebP and AVIF from their leading bytes.
 pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")

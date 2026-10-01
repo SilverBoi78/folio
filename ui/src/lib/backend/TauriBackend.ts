@@ -1,9 +1,9 @@
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import type { AppInfo, AttachmentInfo, Backend, WorkspaceInfo } from './Backend';
+import type { AppInfo, AttachmentInfo, Backend, Backlink, SearchHit, TagCount, WorkspaceInfo } from './Backend';
 
-/** Talks to the Rust core over Tauri IPC. Command names match apps/desktop/src-tauri/src/commands.rs. */
 export class TauriBackend implements Backend {
   readonly kind = 'tauri';
 
@@ -20,7 +20,6 @@ export class TauriBackend implements Backend {
   }
 
   async openDoc(docId: string, subscriber: string, onUpdate: (update: Uint8Array) => void): Promise<Uint8Array> {
-    // Raw bytes sent from Rust arrive as ArrayBuffers, in order.
     const onUpdateChannel = new Channel<ArrayBuffer>((buffer) => onUpdate(new Uint8Array(buffer)));
     const state = await invoke<ArrayBuffer>('open_doc', { docId, subscriber, onUpdate: onUpdateChannel });
     return new Uint8Array(state);
@@ -45,8 +44,42 @@ export class TauriBackend implements Backend {
   }
 
   attachmentUrl(id: string): string {
-    // attachment://localhost/<id>, or http://attachment.localhost/<id> on Windows.
     return convertFileSrc(id, 'attachment');
+  }
+
+  search(query: string, limit?: number): Promise<SearchHit[]> {
+    return invoke<SearchHit[]>('search', { query, limit });
+  }
+
+  backlinks(pageId: string): Promise<Backlink[]> {
+    return invoke<Backlink[]>('backlinks', { pageId });
+  }
+
+  tags(): Promise<TagCount[]> {
+    return invoke<TagCount[]>('tags');
+  }
+
+  pagesWithTag(tag: string): Promise<string[]> {
+    return invoke<string[]>('pages_with_tag', { tag });
+  }
+
+  async rebuildIndex(): Promise<void> {
+    await invoke('rebuild_index');
+  }
+
+  onIndexChanged(listener: () => void): () => void {
+    let stopped = false;
+    let unlisten: (() => void) | null = null;
+    listen('index-changed', () => listener())
+      .then((off) => {
+        if (stopped) off();
+        else unlisten = off;
+      })
+      .catch(() => {});
+    return () => {
+      stopped = true;
+      unlisten?.();
+    };
   }
 
   async openExternal(url: string): Promise<void> {

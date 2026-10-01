@@ -1,6 +1,3 @@
-// Every node and mark here is listed, with its attributes, in docs/schema.md.
-// The Rust Markdown serializer (Phase 4) follows that file, so keep them in step.
-
 import type { AnyExtension, Editor } from '@tiptap/core';
 import BubbleMenu from '@tiptap/extension-bubble-menu';
 import Collaboration from '@tiptap/extension-collaboration';
@@ -18,30 +15,37 @@ import { BlockShortcuts } from './blockActions';
 import { Callout } from './callout';
 import { CodeBlock } from './codeBlock';
 import { Image, IMAGE_TYPES } from './image';
+import { PageLink, PageLinkSuggestion, type LinkSuggestionOptions, type PageDirectory } from './pageLink';
 import { SlashCommand, type SlashOptions } from './slash';
+import { Tags } from './tags';
 
 export interface EditorSetup {
-  /** The page doc; content lives in its `content` XML fragment. */
   doc: Y.Doc;
   resolveImageUrl: (attachment: string) => string;
-  /** Stores dropped or pasted images and inserts them (at `pos` when dropped). */
   onImageFiles: (editor: Editor, files: File[], pos?: number) => void;
   slash: SlashOptions;
+  pages: PageDirectory;
+  linkSuggestion: LinkSuggestionOptions;
+  onOpenTag: (name: string) => void;
   dragHandle: HTMLElement;
   onHandleNode: (node: PMNode | null, pos: number) => void;
   formatMenu: HTMLElement;
   onFormatMenuHide: () => void;
   tableMenu: HTMLElement;
-  /** The element the table menu sits above (the table around the cursor). */
   tableAnchor: () => HTMLElement | null;
 }
 
-export function editorExtensions(setup: EditorSetup): AnyExtension[] {
+export interface SchemaSetup {
+  resolveImageUrl?: (attachment: string) => string;
+  pages?: PageDirectory | null;
+}
+
+export function schemaExtensions(setup: SchemaSetup = {}): AnyExtension[] {
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
-      codeBlock: false, // replaced by the highlighted CodeBlock below
-      undoRedo: false, // the Yjs undo manager (Collaboration) handles undo
+      codeBlock: false,
+      undoRedo: false,
       link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
       dropcursor: { color: 'var(--accent)', width: 2 },
     }),
@@ -53,7 +57,14 @@ export function editorExtensions(setup: EditorSetup): AnyExtension[] {
     DetailsSummary,
     DetailsContent,
     TableKit.configure({ table: { resizable: false } }),
-    Image.configure({ resolveUrl: setup.resolveImageUrl }),
+    Image.configure({ resolveUrl: setup.resolveImageUrl ?? (() => '') }),
+    PageLink.configure({ pages: setup.pages ?? null }),
+  ];
+}
+
+export function editorExtensions(setup: EditorSetup): AnyExtension[] {
+  return [
+    ...schemaExtensions(setup),
     FileHandler.configure({
       allowedMimeTypes: IMAGE_TYPES,
       onPaste: (editor, files) => setup.onImageFiles(editor, files),
@@ -64,13 +75,12 @@ export function editorExtensions(setup: EditorSetup): AnyExtension[] {
       placeholder: ({ node }) => {
         if (node.type.name === 'heading') return `Heading ${node.attrs.level}`;
         if (node.type.name === 'detailsSummary') return 'Toggle';
-        return "Type '/' for commands";
+        return "Type '/' for commands, '[[' to link a page";
       },
     }),
     Collaboration.configure({ document: setup.doc, field: 'content' }),
     DragHandle.configure({
       render: () => setup.dragHandle,
-      // At runtime the callback also receives the block's position.
       onNodeChange: (data) => {
         const { node, pos } = data as typeof data & { pos: number };
         setup.onHandleNode(node, pos);
@@ -95,5 +105,7 @@ export function editorExtensions(setup: EditorSetup): AnyExtension[] {
     }),
     BlockShortcuts,
     SlashCommand.configure(setup.slash),
+    PageLinkSuggestion.configure(setup.linkSuggestion),
+    Tags.configure({ onOpenTag: setup.onOpenTag }),
   ];
 }

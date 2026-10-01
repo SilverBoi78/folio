@@ -1,18 +1,15 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 
-/** Icons a callout cycles through when its icon is clicked. */
 export const CALLOUT_ICONS = ['💡', '⚠️', '✅', '❗', '📌', 'ℹ️'];
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     callout: {
-      /** Wraps the current block in a callout. */
       setCallout: (attrs?: { icon?: string }) => ReturnType;
     };
   }
 }
 
-/** A highlighted box with an icon: `callout { icon }`, content `block+`. */
 export const Callout = Node.create({
   name: 'callout',
   group: 'block',

@@ -1,6 +1,3 @@
-// A small, bundled emoji set for page icons: enough choice without a large
-// dataset, and it works offline. Each entry is [emoji, search words].
-
 export const EMOJI_GROUPS: { name: string; emoji: [string, string][] }[] = [
   {
     name: 'Objects',
@@ -126,7 +123,6 @@ export const EMOJI_GROUPS: { name: string; emoji: [string, string][] }[] = [
   },
 ];
 
-/** Every emoji whose search words start with (or contain) the query. */
 export function searchEmoji(query: string): string[] {
   const q = query.trim().toLowerCase();
   const all = EMOJI_GROUPS.flatMap((g) => g.emoji);

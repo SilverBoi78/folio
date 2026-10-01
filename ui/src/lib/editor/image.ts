@@ -3,7 +3,6 @@ import { mergeAttributes, Node } from '@tiptap/core';
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'];
 
 export interface ImageOptions {
-  /** Turns an attachment id into a URL an <img> can load. */
   resolveUrl: (attachment: string) => string;
 }
 
@@ -15,11 +14,6 @@ declare module '@tiptap/core' {
   }
 }
 
-/**
- * An image stored as an attachment: `image { attachment, alt }`. Only the
- * attachment id is saved in the document; the URL is resolved when rendered,
- * so documents stay portable between devices and the server.
- */
 export const Image = Node.create<ImageOptions>({
   name: 'image',
   group: 'block',

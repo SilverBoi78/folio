@@ -1,6 +1,3 @@
--- CRDT document storage. Each document is a compacted snapshot plus an
--- append-only log of updates received since the last compaction.
-
 CREATE TABLE docs (
     id         TEXT PRIMARY KEY NOT NULL,
     snapshot   BLOB NOT NULL,

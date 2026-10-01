@@ -18,7 +18,6 @@
   interface Props {
     pageId: string;
     anchor: HTMLElement;
-    /** Opened from the sidebar, where rename and move actions make sense. */
     inTree: boolean;
   }
 
@@ -64,7 +63,6 @@
   });
 
   function close() {
-    // Props read through to ui.menu, so take the anchor before clearing it.
     const returnFocus = anchor;
     ui.menu = null;
     returnFocus.focus();

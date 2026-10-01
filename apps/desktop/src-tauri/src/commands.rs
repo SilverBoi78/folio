@@ -1,14 +1,15 @@
-//! IPC commands. The UI reaches these only through `ui/src/lib/backend/TauriBackend.ts`.
-
 use serde::{Serialize, Serializer};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::AppState;
+use folio_core::{Backlink, SearchHit, TagCount};
 
-/// Header carrying the document id for binary `apply_update` calls.
+use crate::{AppState, report_index_run};
+
+const DEFAULT_SEARCH_LIMIT: usize = 30;
+const MAX_SEARCH_LIMIT: usize = 200;
+
 const DOC_ID_HEADER: &str = "folio-doc-id";
-/// Header naming the subscriber that produced an update, so it isn't echoed back.
 const SUBSCRIBER_HEADER: &str = "folio-subscriber";
 
 #[derive(Debug, thiserror::Error)]
@@ -21,7 +22,6 @@ pub enum CommandError {
     StorePoisoned,
 }
 
-// Errors reach the UI as plain strings.
 impl Serialize for CommandError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.to_string())
@@ -57,7 +57,6 @@ pub struct WorkspaceInfo {
     name: String,
 }
 
-/// This device's private workspace. Its id is also the id of its meta doc.
 #[tauri::command]
 pub async fn local_workspace(state: State<'_, AppState>) -> CommandResult<WorkspaceInfo> {
     let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
@@ -67,15 +66,12 @@ pub async fn local_workspace(state: State<'_, AppState>) -> CommandResult<Worksp
     })
 }
 
-/// Returns the full document state as raw Yjs v1 bytes (an ArrayBuffer in JS).
 #[tauri::command]
 pub async fn load_doc(doc_id: String, state: State<'_, AppState>) -> CommandResult<Response> {
     let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
     Ok(Response::new(hub.store().encode_state(&doc_id)?))
 }
 
-/// Subscribes to a document. Returns its full state as raw Yjs v1 bytes; from
-/// then on, updates made by other peers arrive as raw bytes on `on_update`.
 #[tauri::command]
 pub async fn open_doc(
     doc_id: String,
@@ -108,8 +104,6 @@ pub async fn close_doc(
     Ok(())
 }
 
-/// Receives a raw Yjs v1 update as the request body; the doc id (and
-/// optionally the sending subscriber) travel in headers.
 #[tauri::command]
 pub async fn apply_update(request: Request<'_>, state: State<'_, AppState>) -> CommandResult<()> {
     let InvokeBody::Raw(update) = request.body() else {
@@ -126,7 +120,6 @@ pub async fn apply_update(request: Request<'_>, state: State<'_, AppState>) -> C
     Ok(())
 }
 
-/// Permanently deletes a document (a page emptied from the trash).
 #[tauri::command]
 pub async fn delete_doc(doc_id: String, state: State<'_, AppState>) -> CommandResult<()> {
     let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
@@ -141,7 +134,6 @@ pub struct AttachmentInfo {
     size: usize,
 }
 
-/// Stores an image sent as the raw request body and returns its content id.
 #[tauri::command]
 pub async fn put_attachment(
     request: Request<'_>,
@@ -158,6 +150,70 @@ pub async fn put_attachment(
         mime: a.mime,
         size: a.size,
     })
+}
+
+#[tauri::command]
+pub async fn search<R: Runtime>(
+    app: AppHandle<R>,
+    query: String,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<SearchHit>> {
+    let limit = limit.unwrap_or(DEFAULT_SEARCH_LIMIT).min(MAX_SEARCH_LIMIT);
+    with_fresh_index(&app, &state, |hub| Ok(hub.store().search(&query, limit)?))
+}
+
+#[tauri::command]
+pub async fn backlinks<R: Runtime>(
+    app: AppHandle<R>,
+    page_id: String,
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<Backlink>> {
+    with_fresh_index(&app, &state, |hub| Ok(hub.store().backlinks(&page_id)?))
+}
+
+#[tauri::command]
+pub async fn tags<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<TagCount>> {
+    with_fresh_index(&app, &state, |hub| Ok(hub.store().tags()?))
+}
+
+#[tauri::command]
+pub async fn pages_with_tag<R: Runtime>(
+    app: AppHandle<R>,
+    tag: String,
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<String>> {
+    with_fresh_index(&app, &state, |hub| Ok(hub.store().pages_with_tag(&tag)?))
+}
+
+#[tauri::command]
+pub async fn rebuild_index<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> CommandResult<()> {
+    let run = {
+        let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+        hub.rebuild_index()?
+    };
+    report_index_run(&app, &run);
+    Ok(())
+}
+
+fn with_fresh_index<R: Runtime, T>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    query: impl FnOnce(&folio_core::DocHub) -> CommandResult<T>,
+) -> CommandResult<T> {
+    let (run, result) = {
+        let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+        let run = hub.index_pending();
+        (run, query(&hub))
+    };
+    report_index_run(app, &run);
+    result
 }
 
 fn header<'a>(request: &'a Request<'_>, name: &str) -> Option<&'a str> {

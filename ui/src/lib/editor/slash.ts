@@ -16,7 +16,8 @@ export type SlashIcon =
   | 'divider'
   | 'toggle'
   | 'table'
-  | 'image';
+  | 'image'
+  | 'link';
 
 export interface SlashItem {
   id: string;
@@ -28,11 +29,9 @@ export interface SlashItem {
 }
 
 export interface SlashContext {
-  /** Opens a file picker and inserts the chosen image. */
   pickImage: () => void;
 }
 
-/** Every block the `/` menu can insert. Shortcuts in `hint` are the markdown ones. */
 export function slashItems(ctx: SlashContext): SlashItem[] {
   const chain = (editor: Editor, range: Range) => editor.chain().focus().deleteRange(range);
   return [
@@ -50,6 +49,14 @@ export function slashItems(ctx: SlashContext): SlashItem[] {
     { id: 'toggle', title: 'Toggle', hint: '', icon: 'toggle', keywords: ['collapse', 'details', 'fold'], run: (e, r) => chain(e, r).setDetails().run() },
     { id: 'table', title: 'Table', hint: '', icon: 'table', keywords: ['grid', 'columns'], run: (e, r) => chain(e, r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
     {
+      id: 'link',
+      title: 'Link to page',
+      hint: '[[',
+      icon: 'link',
+      keywords: ['page', 'mention', 'wiki', 'backlink'],
+      run: (e, r) => chain(e, r).insertContent('[[').run(),
+    },
+    {
       id: 'image',
       title: 'Image',
       hint: '',
@@ -63,7 +70,6 @@ export function slashItems(ctx: SlashContext): SlashItem[] {
   ];
 }
 
-/** Items matching what was typed after `/`: title prefix first, then any keyword or word match. */
 export function filterSlashItems(items: SlashItem[], query: string): SlashItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return items;
@@ -89,7 +95,6 @@ export interface SlashOptions {
   render: SuggestionOptions<SlashItem>['render'];
 }
 
-/** The `/` menu. Rendering is left to the editor component via `render`. */
 export const SlashCommand = Extension.create<SlashOptions>({
   name: 'slashCommand',
 

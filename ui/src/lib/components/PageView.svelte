@@ -3,14 +3,17 @@
   import { onMount, tick } from 'svelte';
   import type { Backend } from '../backend';
   import Editor from '../editor/Editor.svelte';
+  import type { LinkItem, PageDirectory } from '../editor/pageLink';
+  import { rankPages } from '../search/pageSearch';
   import { SyncedDoc, type SaveState } from '../sync/SyncedDoc';
   import { getAppUi } from '../ui.svelte';
+  import { displayTitle } from '../workspace/workspace.svelte';
+  import Backlinks from './Backlinks.svelte';
 
   interface Props {
     pageId: string;
     backend: Backend;
     onSaveState: (state: SaveState) => void;
-    /** Lets the app retry or flush this page's pending changes. */
     onDoc: (doc: SyncedDoc | null) => void;
   }
 
@@ -20,10 +23,39 @@
   let synced = $state.raw<SyncedDoc | null>(null);
   let loadError = $state<string | null>(null);
   let titleEl = $state<HTMLTextAreaElement>();
-  /** Mirrors the title so the box grows with it in CSS, whatever the font. */
   let titleMirror = $state('');
   let iconButton = $state<HTMLButtonElement>();
   let editor = $state<ReturnType<typeof Editor>>();
+
+  const LINK_ROWS = 8;
+  const ws = ui.workspace;
+
+  const pages: PageDirectory = {
+    lookup: (id) => {
+      const p = ws.byId.get(id);
+      return p
+        ? { title: p.title, icon: p.icon, missing: false, trashed: ws.isTrashed(id) }
+        : { title: '', icon: '', missing: true, trashed: false };
+    },
+    findByTitle: (title) => ws.findByTitle(title),
+    subscribe: (listener) => ws.onChange(listener),
+    open: (id) => ui.open(id),
+  };
+
+  function linkItems(query: string): LinkItem[] {
+    const live = ws.pages.filter((p) => p.id !== pageId && !ws.isTrashed(p.id));
+    const items: LinkItem[] = rankPages(live, query, ui.recent, LINK_ROWS, displayTitle).map(({ page, indices }) => ({
+      kind: 'page',
+      id: page.id,
+      title: displayTitle(page),
+      icon: page.icon,
+      path: ws.path(page.id),
+      indices,
+    }));
+    const title = query.trim();
+    if (title && !ws.findByTitle(title)) items.push({ kind: 'create', title });
+    return items;
+  }
 
   let page = $derived(ui.workspace.byId.get(pageId));
   let trashed = $derived(ui.workspace.isTrashed(pageId));
@@ -52,8 +84,6 @@
     };
   });
 
-  // Keep the title box in step with renames made elsewhere, without
-  // disturbing the cursor while the user is typing in it.
   $effect(() => {
     const title = page?.title ?? '';
     if (titleEl && titleEl.value !== title && document.activeElement !== titleEl) {
@@ -71,7 +101,6 @@
 
   function onTitleInput() {
     if (!titleEl) return;
-    // A title is one line: pasted newlines become spaces.
     if (titleEl.value.includes('\n')) titleEl.value = titleEl.value.replace(/\s*\n\s*/g, ' ');
     ui.workspace.rename(pageId, titleEl.value);
     titleMirror = titleEl.value;
@@ -136,7 +165,18 @@
     {#if loadError}
       <p class="error" role="alert">This page couldn't be opened: {loadError}</p>
     {:else if synced}
-      <Editor bind:this={editor} doc={synced.doc} {backend} editable={!trashed} onExitTop={() => titleEl?.focus()} />
+      <Editor
+        bind:this={editor}
+        doc={synced.doc}
+        {backend}
+        {pages}
+        {linkItems}
+        createPage={(title) => ui.createTitled(title, pageId)}
+        onOpenTag={(tag) => ui.filterByTag(tag)}
+        editable={!trashed}
+        onExitTop={() => titleEl?.focus()}
+      />
+      <Backlinks {pageId} />
     {/if}
   </article>
 </div>
@@ -199,8 +239,6 @@
     color: var(--muted);
   }
 
-  /* The textarea and a hidden copy of its text share one grid cell, so the
-     box is always exactly as tall as the wrapped title. */
   .title-wrap {
     display: grid;
   }
@@ -267,6 +305,10 @@
 
   .error {
     color: var(--tag-rose-fg);
+  }
+
+  .page:has(:global(.backlinks)) :global(.prose) {
+    min-height: 0;
   }
 
   @media (max-width: 760px) {

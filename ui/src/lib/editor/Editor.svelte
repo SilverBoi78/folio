@@ -12,6 +12,9 @@
     Heading3,
     Image as ImageIcon,
     Italic,
+    FilePlus,
+    FileSymlink,
+    FileText,
     Lightbulb,
     Link,
     List,
@@ -36,6 +39,8 @@
   import { blockAt, deleteBlock, duplicateBlock, insertParagraphAfter, moveBlock } from './blockActions';
   import { editorExtensions } from './extensions';
   import { IMAGE_TYPES } from './image';
+  import type { LinkItem, PageDirectory } from './pageLink';
+  import { highlightIndices } from '../search/fuzzy';
   import { slashItems, type SlashIcon, type SlashItem } from './slash';
   import type * as Y from 'yjs';
   import './editor.css';
@@ -43,30 +48,33 @@
   interface Props {
     doc: Y.Doc;
     backend: Backend;
+    pages: PageDirectory;
+    linkItems: (query: string) => LinkItem[];
+    createPage: (title: string) => string;
+    onOpenTag: (tag: string) => void;
     editable: boolean;
-    /** Called when the cursor leaves the top of the document with ArrowUp. */
     onExitTop?: () => void;
   }
 
-  let { doc, backend, editable, onExitTop }: Props = $props();
+  let { doc, backend, pages, linkItems, createPage, onOpenTag, editable, onExitTop }: Props = $props();
+
+  type Menu<T> = { items: T[]; index: number; rect: DOMRect | null; run: (item: T) => void };
 
   let host: HTMLDivElement;
   let formatMenu: HTMLDivElement;
   let tableMenu: HTMLDivElement;
   let slashMenu = $state<HTMLDivElement>();
+  let linkMenuEl = $state<HTMLDivElement>();
   let blockMenu = $state<HTMLDivElement>();
   let fileInput: HTMLInputElement;
   let editor = $state.raw<Editor | null>(null);
 
-  /** Bumped on every editor transaction so toolbar states re-render. */
   let tick = $state(0);
   let notice = $state<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // ---- slash menu ----
-  let slash = $state<{ items: SlashItem[]; index: number; rect: DOMRect | null; run: (item: SlashItem) => void } | null>(
-    null,
-  );
+  let slash = $state<Menu<SlashItem> | null>(null);
+  let linkMenu = $state<Menu<LinkItem> | null>(null);
   const SLASH_ICONS: Record<SlashIcon, Component> = {
     text: Type,
     h1: Heading1,
@@ -82,14 +90,13 @@
     toggle: ListCollapse,
     table: Table,
     image: ImageIcon,
+    link: FileSymlink,
   };
 
-  // ---- drag handle & block menu ----
   let handleBlock: { node: PMNode; pos: number } | null = null;
   let menuBlockPos = $state<number | null>(null);
   let handleEl: HTMLDivElement;
 
-  // ---- link editing ----
   let linkEditing = $state(false);
   let linkValue = $state('');
 
@@ -133,7 +140,6 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>
       </button>`;
     el.addEventListener('mousedown', (e) => {
-      // Keep the editor's selection; the grip itself still starts drags.
       if ((e.target as HTMLElement).closest('[data-action="add"]')) e.preventDefault();
     });
     el.addEventListener('click', (e) => {
@@ -169,32 +175,41 @@
     editor.view.focus();
   }
 
-  function slashKeyDown(event: KeyboardEvent): boolean {
-    if (!slash) return false;
-    const count = slash.items.length;
+  function menuKeyDown<T>(menu: Menu<T> | null, event: KeyboardEvent, close: () => void): boolean {
+    if (!menu) return false;
+    const count = menu.items.length;
     if (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey)) {
-      if (count) slash.index = (slash.index + 1) % count;
+      if (count) menu.index = (menu.index + 1) % count;
       return true;
     }
     if (event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey)) {
-      if (count) slash.index = (slash.index - 1 + count) % count;
+      if (count) menu.index = (menu.index - 1 + count) % count;
       return true;
     }
     if (event.key === 'Enter') {
-      const item = slash.items[slash.index];
+      const item = menu.items[menu.index];
       if (!item) return false;
-      slash.run(item);
+      menu.run(item);
       return true;
     }
     if (event.key === 'Escape') {
-      slash = null;
+      close();
       return true;
     }
     return false;
   }
 
-  function slashState(props: SuggestionProps<SlashItem>, index = 0) {
-    return { items: props.items, index, rect: props.clientRect?.() ?? null, run: (item: SlashItem) => props.command(item) };
+  function menuState<T>(props: SuggestionProps<T>): Menu<T> {
+    return { items: props.items, index: 0, rect: props.clientRect?.() ?? null, run: (item: T) => props.command(item) };
+  }
+
+  function placeMenu(rect: DOMRect | null | undefined, el: HTMLElement | undefined) {
+    if (!rect || !el) return;
+    computePosition({ getBoundingClientRect: () => rect }, el, {
+      strategy: 'fixed',
+      placement: 'bottom-start',
+      middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
+    }).then(({ x, y }) => Object.assign(el.style, { left: `${x}px`, top: `${y}px` }));
   }
 
   onMount(() => {
@@ -219,12 +234,24 @@
         slash: {
           items,
           render: () => ({
-            onStart: (props) => (slash = slashState(props)),
-            onUpdate: (props) => (slash = slashState(props)),
-            onKeyDown: ({ event }) => slashKeyDown(event),
+            onStart: (props) => (slash = menuState(props)),
+            onUpdate: (props) => (slash = menuState(props)),
+            onKeyDown: ({ event }) => menuKeyDown(slash, event, () => (slash = null)),
             onExit: () => (slash = null),
           }),
         },
+        pages,
+        linkSuggestion: {
+          items: (query) => linkItems(query),
+          createPage: (title) => createPage(title),
+          render: () => ({
+            onStart: (props) => (linkMenu = menuState(props)),
+            onUpdate: (props) => (linkMenu = menuState(props)),
+            onKeyDown: ({ event }) => menuKeyDown(linkMenu, event, () => (linkMenu = null)),
+            onExit: () => (linkMenu = null),
+          }),
+        },
+        onOpenTag: (tag) => onOpenTag(tag),
       }),
       editorProps: {
         attributes: { class: 'prose', 'aria-label': 'Page content', spellcheck: 'true' },
@@ -263,21 +290,18 @@
     editor?.setEditable(editable);
   });
 
-  // Position the slash menu under the `/`, flipping above near the bottom of the window.
-  $effect(() => {
-    if (!slash?.rect || !slashMenu) return;
-    const rect = slash.rect;
-    const el = slashMenu;
-    computePosition({ getBoundingClientRect: () => rect }, el, {
-      strategy: 'fixed',
-      placement: 'bottom-start',
-      middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
-    }).then(({ x, y }) => Object.assign(el.style, { left: `${x}px`, top: `${y}px` }));
-  });
+  $effect(() => placeMenu(slash?.rect, slashMenu));
+
+  $effect(() => placeMenu(linkMenu?.rect, linkMenuEl));
 
   $effect(() => {
     if (!slash || !slashMenu) return;
     slashMenu.querySelector(`[data-index="${slash.index}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
+
+  $effect(() => {
+    if (!linkMenu || !linkMenuEl) return;
+    linkMenuEl.querySelector(`[data-index="${linkMenu.index}"]`)?.scrollIntoView({ block: 'nearest' });
   });
 
   $effect(() => {
@@ -291,7 +315,6 @@
     el.querySelector<HTMLElement>('button')?.focus();
   });
 
-  /** Moves the cursor to the start of the document. */
   export function focusStart() {
     editor?.chain().focus('start').run();
   }
@@ -353,7 +376,6 @@
   onchange={onFilePicked}
 />
 
-<!-- Floating format toolbar. The bubble-menu plugin moves and shows this element. -->
 <div class="floating-parking">
   <div class="toolbar" bind:this={formatMenu} role="toolbar" aria-label="Text formatting">
     {#if linkEditing}
@@ -470,6 +492,41 @@
       </button>
     {:else}
       <p class="menu-empty">No matching blocks</p>
+    {/each}
+  </div>
+{/if}
+
+{#if linkMenu}
+  <div class="menu link-menu" role="listbox" aria-label="Link to a page" bind:this={linkMenuEl}>
+    {#each linkMenu.items as item, i (item.kind === 'page' ? item.id : 'create')}
+      <button
+        type="button"
+        role="option"
+        aria-selected={i === linkMenu.index}
+        data-index={i}
+        onmousedown={(e) => e.preventDefault()}
+        onmouseenter={() => linkMenu && (linkMenu.index = i)}
+        onclick={() => linkMenu?.run(item)}
+      >
+        {#if item.kind === 'page'}
+          <span class="menu-icon emo">{#if item.icon}{item.icon}{:else}<FileText size={16} />{/if}</span>
+          <span class="menu-title">
+            <span class="menu-name"
+              >{#each highlightIndices(item.title, item.indices) as part, j (j)}{#if part.hit}<b>{part.text}</b
+                  >{:else}{part.text}{/if}{/each}</span
+            >
+            {#if item.path}<small>{item.path}</small>{/if}
+          </span>
+        {:else}
+          <span class="menu-icon"><FilePlus size={16} /></span>
+          <span class="menu-title">
+            <span class="menu-name">Create “{item.title}”</span>
+            <small>New page inside this one</small>
+          </span>
+        {/if}
+      </button>
+    {:else}
+      <p class="menu-empty">No other pages yet. Type a name to create one.</p>
     {/each}
   </div>
 {/if}

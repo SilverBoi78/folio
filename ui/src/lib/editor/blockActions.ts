@@ -2,18 +2,15 @@ import { Extension, type Editor } from '@tiptap/core';
 import type { Node as PMNode, ResolvedPos } from '@tiptap/pm/model';
 import { NodeSelection, Selection, TextSelection, type EditorState } from '@tiptap/pm/state';
 
-/** List items move within their list; everything else moves as a top-level block. */
 const ITEM_TYPES = new Set(['listItem', 'taskItem']);
 
 interface Block {
   node: PMNode;
-  /** Position before the block. */
   pos: number;
   parent: PMNode;
   index: number;
 }
 
-/** The block a selection is in: the innermost list item, else the top-level block. */
 export function blockAtSelection(state: EditorState): Block | null {
   const sel = state.selection;
   if (sel instanceof NodeSelection && sel.$from.depth === 0) {
@@ -31,7 +28,6 @@ export function blockAtSelection(state: EditorState): Block | null {
   return blockAtDepth($from, depth);
 }
 
-/** The top-level block starting at `pos` (as reported by the drag handle). */
 export function blockAt(state: EditorState, pos: number): Block | null {
   const node = state.doc.nodeAt(pos);
   if (!node) return null;
@@ -43,7 +39,6 @@ function blockAtDepth($pos: ResolvedPos, depth: number): Block {
   return { node: $pos.node(depth), pos: $pos.before(depth), parent: $pos.node(depth - 1), index: $pos.index(depth - 1) };
 }
 
-/** Swaps a block with its previous (-1) or next (+1) sibling, keeping the selection on it. */
 export function moveBlock(editor: Editor, block: Block | null, dir: -1 | 1): boolean {
   if (!block) return false;
   const { node, pos, parent, index } = block;
@@ -88,7 +83,6 @@ export function deleteBlock(editor: Editor, block: Block | null): boolean {
   return true;
 }
 
-/** Inserts an empty paragraph after a block and puts the cursor in it. */
 export function insertParagraphAfter(editor: Editor, block: Block | null, text = ''): boolean {
   if (!block) return false;
   const after = block.pos + block.node.nodeSize;
@@ -101,7 +95,6 @@ export function insertParagraphAfter(editor: Editor, block: Block | null, text =
   return true;
 }
 
-/** The keyboard way to do what the drag handle does with the mouse. */
 export const BlockShortcuts = Extension.create({
   name: 'blockShortcuts',
   addKeyboardShortcuts() {

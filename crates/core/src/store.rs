@@ -1,10 +1,3 @@
-//! CRDT document storage on SQLite.
-//!
-//! Every document is a Yjs doc. On disk it is a compacted snapshot (`docs`)
-//! plus an append-only log of updates received since then (`doc_updates`).
-//! Appending is cheap and never rewrites existing data; compaction folds the
-//! log into a fresh snapshot inside one transaction.
-
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,25 +6,27 @@ use rusqlite_migration::{M, Migrations};
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
+use crate::index::{self, Backlink, SearchHit, TagCount};
 use crate::{Error, Result};
 
 const MIGRATION_LIST: &[M<'static>] = &[
     M::up(include_str!("../migrations/0001_docs.sql")),
     M::up(include_str!("../migrations/0002_settings.sql")),
+    M::up(include_str!("../migrations/0003_index.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_LIST);
 
-/// Update-log length at which [`DocStore::compact_if_needed`] folds a document.
 pub const DEFAULT_COMPACT_THRESHOLD: usize = 200;
 
 const LOCAL_WORKSPACE_KEY: &str = "local_workspace_id";
+pub(crate) const INDEX_VERSION_KEY: &str = "index_version";
+const INDEX_VERSION: &str = "1";
 
 pub struct DocStore {
     conn: Connection,
 }
 
 impl DocStore {
-    /// Opens (or creates) the database at `path` and runs pending migrations.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -39,7 +34,6 @@ impl DocStore {
         Self::init(conn)
     }
 
-    /// An in-memory store, for tests and previews.
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -48,10 +42,14 @@ impl DocStore {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         MIGRATIONS.to_latest(&mut conn)?;
-        Ok(Self { conn })
+        let mut store = Self { conn };
+        if store.setting(INDEX_VERSION_KEY)?.as_deref() != Some(INDEX_VERSION) {
+            store.reset_index()?;
+            store.set_setting(INDEX_VERSION_KEY, INDEX_VERSION)?;
+        }
+        Ok(store)
     }
 
-    /// Whether anything has ever been stored for `doc_id`.
     pub fn exists(&self, doc_id: &str) -> Result<bool> {
         check_id(doc_id)?;
         let found = self.conn.query_row(
@@ -63,20 +61,17 @@ impl DocStore {
         Ok(found)
     }
 
-    /// Loads a document. A document that was never written loads as an empty doc.
     pub fn load(&self, doc_id: &str) -> Result<Doc> {
         check_id(doc_id)?;
         load_doc(&self.conn, doc_id).map(|(doc, _)| doc)
     }
 
-    /// The full document state, encoded as a single Yjs v1 update.
     pub fn encode_state(&self, doc_id: &str) -> Result<Vec<u8>> {
         let doc = self.load(doc_id)?;
         let txn = doc.transact();
         Ok(txn.encode_state_as_update_v1(&StateVector::default()))
     }
 
-    /// Only the changes a peer with `state_vector` (Yjs v1 encoding) is missing.
     pub fn encode_diff(&self, doc_id: &str, state_vector: &[u8]) -> Result<Vec<u8>> {
         let sv = StateVector::decode_v1(state_vector)
             .map_err(|e| Error::InvalidStateVector(e.to_string()))?;
@@ -85,19 +80,19 @@ impl DocStore {
         Ok(txn.encode_state_as_update_v1(&sv))
     }
 
-    /// Appends a Yjs v1 update to the document's log. The update is decoded
-    /// first, so malformed bytes are rejected instead of stored.
     pub fn apply_update(&self, doc_id: &str, update: &[u8]) -> Result<()> {
         check_id(doc_id)?;
         Update::decode_v1(update).map_err(|e| Error::InvalidUpdate(e.to_string()))?;
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO doc_updates (doc_id, data, created_at) VALUES (?1, ?2, ?3)",
             params![doc_id, update, now_ms()],
         )?;
+        index::enqueue(&tx, doc_id)?;
+        tx.commit()?;
         Ok(())
     }
 
-    /// Number of updates waiting to be folded into the snapshot.
     pub fn pending_updates(&self, doc_id: &str) -> Result<usize> {
         check_id(doc_id)?;
         let n: i64 = self.conn.query_row(
@@ -108,8 +103,6 @@ impl DocStore {
         Ok(n as usize)
     }
 
-    /// Folds the update log into a new snapshot. Safe to call at any time:
-    /// it runs in one transaction and only removes the updates it folded.
     pub fn compact(&mut self, doc_id: &str) -> Result<()> {
         check_id(doc_id)?;
         let tx = self.conn.transaction()?;
@@ -118,8 +111,6 @@ impl DocStore {
         Ok(())
     }
 
-    /// Compacts when the update log has reached `threshold` entries.
-    /// Returns whether a compaction ran.
     pub fn compact_if_needed(&mut self, doc_id: &str, threshold: usize) -> Result<bool> {
         if self.pending_updates(doc_id)? < threshold {
             return Ok(false);
@@ -128,14 +119,50 @@ impl DocStore {
         Ok(true)
     }
 
-    /// Removes a document's snapshot and update log for good.
     pub fn delete(&mut self, doc_id: &str) -> Result<()> {
         check_id(doc_id)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM docs WHERE id = ?1", [doc_id])?;
         tx.execute("DELETE FROM doc_updates WHERE doc_id = ?1", [doc_id])?;
+        index::remove_doc(&tx, doc_id)?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn index_doc(&mut self, doc_id: &str) -> Result<()> {
+        check_id(doc_id)?;
+        let doc = self.load(doc_id)?;
+        let tx = self.conn.transaction()?;
+        index::index_doc(&tx, doc_id, &doc)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn index_queue(&self) -> Result<Vec<String>> {
+        index::queued(&self.conn)
+    }
+
+    pub fn reset_index(&mut self) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        index::reset(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+        index::search(&self.conn, query, limit)
+    }
+
+    pub fn backlinks(&self, page_id: &str) -> Result<Vec<Backlink>> {
+        index::backlinks(&self.conn, page_id)
+    }
+
+    pub fn tags(&self) -> Result<Vec<TagCount>> {
+        index::tags(&self.conn)
+    }
+
+    pub fn pages_with_tag(&self, tag: &str) -> Result<Vec<String>> {
+        index::pages_with_tag(&self.conn, tag)
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -157,8 +184,6 @@ impl DocStore {
         Ok(())
     }
 
-    /// The id of this device's private workspace, created on first use. It is
-    /// also the id of the workspace's meta doc (the page tree).
     pub fn local_workspace_id(&self) -> Result<String> {
         if let Some(id) = self.setting(LOCAL_WORKSPACE_KEY)? {
             return Ok(id);
@@ -176,8 +201,6 @@ fn check_id(doc_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Loads the snapshot and log. Also returns the highest log `seq` applied
-/// (if any), so compaction knows exactly which rows it folded.
 fn load_doc(conn: &Connection, doc_id: &str) -> Result<(Doc, Option<i64>)> {
     let snapshot: Option<Vec<u8>> = conn
         .query_row("SELECT snapshot FROM docs WHERE id = ?1", [doc_id], |row| {
@@ -216,7 +239,7 @@ fn apply(txn: &mut yrs::TransactionMut<'_>, bytes: &[u8]) -> Result<()> {
 fn compact_in(tx: &Transaction<'_>, doc_id: &str) -> Result<()> {
     let (doc, last_seq) = load_doc(tx, doc_id)?;
     let Some(last_seq) = last_seq else {
-        return Ok(()); // nothing to fold
+        return Ok(());
     };
     let snapshot = doc
         .transact()
@@ -248,7 +271,6 @@ mod tests {
 
     const ID: &str = "0199a0c4-0000-7000-8000-000000000001";
 
-    /// A client-side doc that records every update it produces, like an editor would.
     struct Client {
         doc: Doc,
     }
@@ -258,7 +280,6 @@ mod tests {
             Self { doc: Doc::new() }
         }
 
-        /// Inserts `s` at `index` and returns the resulting update.
         fn insert(&self, index: u32, s: &str) -> Vec<u8> {
             let text = self.doc.get_or_insert_text("content");
             let before = self.doc.transact().state_vector();
@@ -299,7 +320,6 @@ mod tests {
         assert_eq!(store.pending_updates(ID).unwrap(), 2);
         assert_eq!(text_of(&store.load(ID).unwrap()), "Hello, world");
 
-        // A fresh client can rebuild the doc from the encoded state alone.
         let fresh = Client::new();
         fresh.sync_from(&store.encode_state(ID).unwrap());
         assert_eq!(text_of(&fresh.doc), "Hello, world");
@@ -319,11 +339,9 @@ mod tests {
         assert_eq!(store.pending_updates(ID).unwrap(), 0);
         assert_eq!(text_of(&store.load(ID).unwrap()), "one two three");
 
-        // Writes after a compaction land on top of the snapshot.
         store.apply_update(ID, &client.insert(0, "zero ")).unwrap();
         assert_eq!(text_of(&store.load(ID).unwrap()), "zero one two three");
 
-        // Compacting again, and compacting with an empty log, are both fine.
         store.compact(ID).unwrap();
         store.compact(ID).unwrap();
         assert_eq!(text_of(&store.load(ID).unwrap()), "zero one two three");
@@ -369,7 +387,6 @@ mod tests {
         let bob = Client::new();
         bob.sync_from(&base);
 
-        // Both edit offline, then both updates reach the store.
         store.apply_update(ID, &alice.insert(0, "A:")).unwrap();
         store.apply_update(ID, &bob.insert(6, ":B")).unwrap();
 

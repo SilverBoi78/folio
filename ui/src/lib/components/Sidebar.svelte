@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { HardDrive, PanelLeftClose, Plus, Settings, Trash } from '@lucide/svelte';
+  import { ChevronRight, FileText, Hash, HardDrive, PanelLeftClose, Plus, Search, Settings, Trash, X } from '@lucide/svelte';
   import { getAppUi } from '../ui.svelte';
+  import { displayTitle } from '../workspace/workspace.svelte';
   import TreeItem from './TreeItem.svelte';
 
+  const TAGS_OPEN_KEY = 'folio.tagsOpen';
+
   interface Props {
-    /** Narrow windows show the sidebar as an overlay drawer. */
     drawer: boolean;
     trashOpen: boolean;
     settingsOpen: boolean;
@@ -17,6 +19,23 @@
   const ui = getAppUi();
   let ws = $derived(ui.workspace);
   let rootDrop = $state(false);
+  let tagsOpen = $state(readTagsOpen());
+  let tagged = $derived(ui.taggedPages.map((id) => ws.byId.get(id)).filter((p) => p !== undefined));
+
+  function toggleTags() {
+    tagsOpen = !tagsOpen;
+    try {
+      localStorage.setItem(TAGS_OPEN_KEY, tagsOpen ? 'open' : 'closed');
+    } catch {}
+  }
+
+  function readTagsOpen(): boolean {
+    try {
+      return localStorage.getItem(TAGS_OPEN_KEY) !== 'closed';
+    } catch {
+      return true;
+    }
+  }
 </script>
 
 <aside class="sidebar" class:drawer aria-label="Sidebar">
@@ -33,47 +52,107 @@
     </button>
   </div>
 
-  <div class="section">
-    <span>Pages</span>
-    <button class="section-btn" aria-label="New page" title="New page (Ctrl+N)" onclick={() => ui.newPage()}
-      ><Plus size={15} /></button
-    >
-  </div>
+  <button class="item search-item" aria-haspopup="dialog" onclick={() => (ui.palette = 'pages')}>
+    <Search size={16} />Search<kbd>Ctrl K</kbd>
+  </button>
 
-  <nav class="pages" aria-label="Pages">
-    {#if ws.tree.length}
-      <ul role="tree" aria-label="Pages">
-        {#each ws.tree as node (node.page.id)}
-          <TreeItem {node} depth={0} />
-        {/each}
-      </ul>
+  <div class="scroll">
+    {#if ui.tagFilter}
+      <div class="section">
+        <span class="filter">Pages tagged <span class="chip">#{ui.tagFilter}</span></span>
+        <button class="section-btn" aria-label="Show all pages" title="Show all pages" onclick={() => ui.filterByTag(null)}
+          ><X size={15} /></button
+        >
+      </div>
+      <nav class="pages" aria-label="Pages tagged #{ui.tagFilter}">
+        {#if tagged.length}
+          <ul class="flat">
+            {#each tagged as page (page.id)}
+              <li>
+                <button
+                  class="item"
+                  class:active={ui.currentId === page.id}
+                  aria-current={ui.currentId === page.id ? 'page' : undefined}
+                  onclick={() => ui.open(page.id)}
+                >
+                  <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else}<FileText size={15} />{/if}</span>
+                  <span class="title">{displayTitle(page)}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="none">No pages are tagged #{ui.tagFilter} right now.</p>
+        {/if}
+      </nav>
+    {:else}
+      <div class="section">
+        <span>Pages</span>
+        <button class="section-btn" aria-label="New page" title="New page (Ctrl+N)" onclick={() => ui.newPage()}
+          ><Plus size={15} /></button
+        >
+      </div>
+
+      <nav class="pages" aria-label="Pages">
+        {#if ws.tree.length}
+          <ul role="tree" aria-label="Pages">
+            {#each ws.tree as node (node.page.id)}
+              <TreeItem {node} depth={0} />
+            {/each}
+          </ul>
+        {/if}
+
+        <button
+          class="item new-page"
+          class:drop={rootDrop}
+          onclick={() => ui.newPage()}
+          ondragover={(e) => {
+            if (!ui.drag) return;
+            e.preventDefault();
+            rootDrop = true;
+          }}
+          ondragleave={() => (rootDrop = false)}
+          ondrop={(e) => {
+            e.preventDefault();
+            rootDrop = false;
+            if (ui.drag) ui.drop(ui.drag.id, null, 'after');
+            ui.drag = null;
+          }}
+        >
+          <Plus size={16} />{ws.tree.length ? 'New page' : 'Create your first page'}
+        </button>
+      </nav>
     {/if}
 
-    <!-- Also the drop target for moving a page to the top level. -->
-    <button
-      class="item new-page"
-      class:drop={rootDrop}
-      onclick={() => ui.newPage()}
-      ondragover={(e) => {
-        if (!ui.drag) return;
-        e.preventDefault();
-        rootDrop = true;
-      }}
-      ondragleave={() => (rootDrop = false)}
-      ondrop={(e) => {
-        e.preventDefault();
-        rootDrop = false;
-        if (ui.drag) ui.drop(ui.drag.id, null, 'after');
-        ui.drag = null;
-      }}
-    >
-      <Plus size={16} />{ws.tree.length ? 'New page' : 'Create your first page'}
-    </button>
-  </nav>
+    {#if ui.tags.length}
+      <div class="section">
+        <button class="section-toggle" aria-expanded={tagsOpen} onclick={toggleTags}>
+          <span class="chev" class:open={tagsOpen}><ChevronRight size={14} /></span>Tags
+        </button>
+      </div>
+      {#if tagsOpen}
+        <ul class="flat" aria-label="Tags">
+          {#each ui.tags as tag (tag.name)}
+            <li>
+              <button
+                class="item"
+                aria-pressed={ui.tagFilter === tag.name}
+                title={ui.tagFilter === tag.name ? 'Show all pages' : `Show only pages tagged #${tag.name}`}
+                onclick={() => ui.filterByTag(ui.tagFilter === tag.name ? null : tag.name)}
+              >
+                <Hash size={15} /><span class="title">{tag.name}</span><span class="count">{tag.count}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
+  </div>
 
   <div class="footer">
     <button
       class="item"
+      data-trash-button
       aria-haspopup="dialog"
       aria-expanded={trashOpen}
       onclick={(e) => onOpenTrash(e.currentTarget)}
@@ -192,10 +271,100 @@
     color: var(--fg);
   }
 
-  .pages {
+  .scroll {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+  }
+
+  .search-item {
+    margin-bottom: 2px;
+    color: var(--muted);
+  }
+
+  .search-item kbd {
+    margin-left: auto;
+  }
+
+  .filter {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .chip {
+    overflow: hidden;
+    padding: 0 6px;
+    border-radius: var(--radius-tag);
+    background: var(--tag-blue-bg);
+    color: var(--tag-blue-fg);
+    font-weight: 500;
+    letter-spacing: 0;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .flat {
+    list-style: none;
+  }
+
+  .flat .item.active,
+  .flat .item[aria-pressed='true'] {
+    background: var(--active-bg);
+    color: var(--active-fg);
+  }
+
+  .icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 18px;
+    color: var(--muted);
+    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
+  }
+
+  .title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .none {
+    margin: 0;
+    padding: 6px 8px;
+    color: var(--faint);
+    font-size: var(--text-sm);
+  }
+
+  .section-toggle {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 24px;
+    margin-left: -4px;
+    padding: 0 4px 0 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: inherit;
+    font: inherit;
+  }
+
+  .section-toggle:hover {
+    color: var(--fg);
+  }
+
+  .chev {
+    display: grid;
+    place-items: center;
+    transition: transform var(--dur-fast) var(--ease);
+  }
+
+  .chev.open {
+    transform: rotate(90deg);
   }
 
   ul {

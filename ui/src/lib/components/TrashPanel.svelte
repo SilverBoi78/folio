@@ -13,7 +13,6 @@
   let { anchor, onClose }: Props = $props();
   const ui = getAppUi();
   let panel: HTMLDivElement;
-  /** Deleting forever asks once more: the id waiting for that second click. */
   let confirming = $state<string | null>(null);
 
   onMount(() => {

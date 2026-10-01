@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 
-// Phase 2 exit check: create a page, type, and use the slash menu.
 test('create a page, type and use the slash menu', async ({ page }) => {
   await page.goto('/');
 
@@ -10,13 +9,11 @@ test('create a page, type and use the slash menu', async ({ page }) => {
   await title.fill('Trip plan');
   await expect(page.getByRole('tree', { name: 'Pages' }).getByText('Trip plan')).toBeVisible();
 
-  // Enter moves from the title into the editor.
   await title.press('Enter');
   const editor = page.getByLabel('Page content');
   await expect(editor).toBeFocused();
   await page.keyboard.type('Pack the tent');
 
-  // The slash menu filters as you type and inserts the chosen block.
   await page.keyboard.press('Enter');
   await page.keyboard.type('/check');
   const menu = page.getByRole('listbox', { name: 'Insert a block' });
@@ -29,9 +26,8 @@ test('create a page, type and use the slash menu', async ({ page }) => {
   await expect(editor.locator('li[data-type="taskItem"] > div')).toHaveText('Buy gas');
   await expect(editor).not.toContainText('/check');
 
-  // Markdown shortcuts work too.
   await page.keyboard.press('Enter');
-  await page.keyboard.press('Enter'); // leave the checklist
+  await page.keyboard.press('Enter');
   await page.keyboard.type('## Packing');
   await expect(editor.locator('h2')).toHaveText('Packing');
 });
@@ -83,12 +79,10 @@ test('drag pages to reorder and nest them', async ({ page }) => {
   const order = () => tree.getByRole('treeitem').evaluateAll((items) => items.map((i) => i.querySelector('.title')?.textContent));
   await expect.poll(order).toEqual(['One', 'Two', 'Three']);
 
-  // Drop on the top edge of a row: before it.
   const one = (await row('One').boundingBox())!;
   await row('Three').dragTo(row('One'), { targetPosition: { x: 20, y: 2 } });
   await expect.poll(order).toEqual(['Three', 'One', 'Two']);
 
-  // Drop on the middle of a row: inside it.
   await row('Two').dragTo(row('One'), { targetPosition: { x: 20, y: one.height / 2 } });
   await expect(tree.getByRole('treeitem', { name: /Two/ })).toHaveAttribute('aria-level', '2');
 });

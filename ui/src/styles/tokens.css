@@ -1,36 +1,4 @@
-/*
- * Folio design tokens (locked in Phase 0, approved 2026-09-30).
- * Reference mockup: design/mockups/look-book.html
- *
- * Two attributes on <html> drive everything:
- *   data-style = "graphite" | "paper" | "soft"   (missing = graphite)
- *   data-theme = "dark" | "light"                 (missing = dark)
- * The app always writes a concrete data-theme. "System" in Settings is resolved
- * in JS with matchMedia('(prefers-color-scheme: dark)') and kept in sync.
- *
- * Out of the box Folio is Graphite + dark: that is what bare :root holds.
- *
- * Cascade order matters. Each color block defines the complete color set,
- * so switching style or theme never leaves a stale value behind:
- *   :root                                    graphite dark   (0,1,0)
- *   :root[data-theme="light"]                graphite light  (0,2,0)
- *   :root[data-style="paper"]                paper dark      (0,2,0, comes later, wins)
- *   :root[data-style="paper"][data-theme="light"]  paper light (0,3,0)
- *   ...same for soft.
- *
- * Three more optional attributes come from Settings › Appearance (absent = default):
- *   data-accent = "blue" | "violet" | "green" | "teal" | "orange" | "rose"
- *   data-width  = "wide"             (editor column width)
- *   data-text   = "small" | "large"  (editor text size)
- * Accent blocks come after every style block so they win at equal specificity.
- *
- * Fonts are bundled locally (Fontsource packages) because the
- * app must work offline. Never load them from a CDN.
- */
-
-/* ============================== Shared scale ============================== */
 :root {
-  /* spacing (4px grid) */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -42,14 +10,12 @@
   --space-12: 48px;
   --space-16: 64px;
 
-  /* UI type scale (editor body and titles vary per style, see below) */
   --text-xs: 11.5px;
   --text-sm: 12.5px;
   --text-ui: 13.5px;
   --text-md: 14.5px;
   --text-lg: 16px;
 
-  /* layout */
   --sidebar-width: 252px;
   --topbar-height: 46px;
   --page-width-narrow: 760px;
@@ -59,20 +25,17 @@
   --editor-size: calc(var(--body-size) * var(--editor-scale));
   --touch-min: 32px;
 
-  /* motion */
   --dur-fast: 120ms;
   --dur: 180ms;
   --dur-slow: 260ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
-  /* presence colors for collaborators (the local user uses --accent) */
   --p1: #c4512c;
   --p2: #12806f;
   --p3: #9a5bc4;
   --p4: #b8860b;
 }
 
-/* ============================== Shape & type per style ============================== */
 :root,
 :root[data-style="graphite"] {
   --font-title: "Geist Variable", "Geist", "Segoe UI", system-ui, sans-serif;
@@ -135,8 +98,6 @@
   --radius-tag: 999px;
 }
 
-/* ============================== Colors: Graphite ============================== */
-/* Graphite dark: the default look */
 :root {
   color-scheme: dark;
   --bg: #121418;
@@ -216,7 +177,6 @@
   --p4: #b8860b;
 }
 
-/* ============================== Colors: Paper ============================== */
 :root[data-style="paper"] {
   color-scheme: dark;
   --bg: #1e1c19;
@@ -296,7 +256,6 @@
   --p4: #b8860b;
 }
 
-/* ============================== Colors: Soft ============================== */
 :root[data-style="soft"] {
   color-scheme: dark;
   --bg: #1b1a22;
@@ -376,8 +335,6 @@
   --p4: #b8860b;
 }
 
-/* ============================== Accent override ============================== */
-/* Dark values first; the light block for each accent has higher specificity. */
 :root[data-accent] {
   --accent-fg: #10131a;
   --accent-soft: color-mix(in srgb, var(--accent) 18%, var(--bg));
@@ -399,7 +356,6 @@
 :root[data-accent="rose"] { --accent: #f58fa6; }
 :root[data-accent="rose"][data-theme="light"] { --accent: #c02c55; }
 
-/* ============================== Editor width & text size ============================== */
 :root[data-width="wide"] { --page-width: var(--page-width-wide); }
 :root[data-text="small"] { --editor-scale: 0.92; }
 :root[data-text="large"] { --editor-scale: 1.12; }

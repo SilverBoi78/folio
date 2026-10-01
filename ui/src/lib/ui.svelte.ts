@@ -1,10 +1,15 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
+import type { TagCount } from './backend';
 import { dropTarget, stepTarget, type DropZone } from './components/tree';
+import { normalizeTag } from './index/tags';
 import type { Workspace } from './workspace/workspace.svelte';
 
 const LAST_PAGE_KEY = 'folio.lastPage';
 const EXPANDED_KEY = 'folio.expanded';
+const RECENT_KEY = 'folio.recent';
+const RECENT_LIMIT = 30;
+const TOAST_MS = 4000;
 const KEY = Symbol('app-ui');
 
 export type PageAction =
@@ -19,7 +24,6 @@ export type PageAction =
   | 'restore'
   | 'delete-forever';
 
-/** UI state shared by the sidebar, top bar and page: what's open, menus, drag and drop. */
 export class AppUi {
   currentId = $state<string | null>(null);
   expanded = new SvelteSet<string>(readJson<string[]>(EXPANDED_KEY) ?? []);
@@ -27,8 +31,17 @@ export class AppUi {
   menu = $state<{ pageId: string; anchor: HTMLElement; inTree: boolean } | null>(null);
   iconPicker = $state<{ pageId: string; anchor: HTMLElement } | null>(null);
   drag = $state<{ id: string; overId: string | null; zone: DropZone | null } | null>(null);
-  /** Asks the open page to focus its title (after creating a page). */
   focusTitleFor = $state<string | null>(null);
+  recent = $state<string[]>(readJson<string[]>(RECENT_KEY) ?? []);
+  palette = $state<'pages' | 'commands' | null>(null);
+  searchQuery = $state<string | null>(null);
+  tags = $state.raw<TagCount[]>([]);
+  tagFilter = $state<string | null>(null);
+  taggedPages = $state.raw<string[]>([]);
+  toast = $state<string | null>(null);
+  sidebarRequests = $state(0);
+  #toastTimer: ReturnType<typeof setTimeout> | undefined;
+  #indexRequest = 0;
 
   constructor(readonly workspace: Workspace) {
     const last = readJson<string>(LAST_PAGE_KEY);
@@ -38,14 +51,57 @@ export class AppUi {
 
   open(id: string | null) {
     this.currentId = id;
+    this.searchQuery = null;
     if (id) {
       for (const a of this.workspace.ancestors(id)) this.expanded.add(a.id);
       this.#saveExpanded();
+      this.recent = [id, ...this.recent.filter((r) => r !== id)].slice(0, RECENT_LIMIT);
+      writeJson(RECENT_KEY, this.recent);
     }
     writeJson(LAST_PAGE_KEY, id);
   }
 
-  /** Creates a page (under `parentId` when given), opens it and focuses its title. */
+  createTitled(title: string, parentId: string | null = null): string {
+    const id = this.workspace.create(parentId, undefined, title.trim());
+    if (parentId) {
+      this.expanded.add(parentId);
+      this.#saveExpanded();
+    }
+    return id;
+  }
+
+  openSearch(query = '') {
+    this.palette = null;
+    this.searchQuery = query;
+  }
+
+  filterByTag(tag: string | null) {
+    this.tagFilter = tag === null ? null : normalizeTag(tag);
+    this.taggedPages = [];
+    if (this.tagFilter) this.sidebarRequests++;
+    void this.refreshIndexed();
+  }
+
+  async refreshIndexed() {
+    const request = ++this.#indexRequest;
+    const backend = this.workspace.backend;
+    const filter = this.tagFilter;
+    try {
+      const [tags, tagged] = await Promise.all([backend.tags(), filter ? backend.pagesWithTag(filter) : []]);
+      if (request !== this.#indexRequest) return;
+      this.tags = tags;
+      this.taggedPages = tagged;
+    } catch (e) {
+      if (request === this.#indexRequest) this.notify(`Couldn't load tags: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  notify(message: string) {
+    this.toast = message;
+    clearTimeout(this.#toastTimer);
+    this.#toastTimer = setTimeout(() => (this.toast = null), TOAST_MS);
+  }
+
   newPage(parentId: string | null = null) {
     const id = this.workspace.create(parentId);
     if (parentId) this.expanded.add(parentId);
@@ -96,7 +152,7 @@ export class AppUi {
       case 'trash':
         ws.trashPage(pageId);
         if (this.currentId && ws.isTrashed(this.currentId) && this.currentId !== pageId) {
-          this.open(pageId); // the open page went to the trash with its parent: show where it went
+          this.open(pageId);
         }
         break;
       case 'restore':
@@ -136,7 +192,5 @@ function readJson<T>(key: string): T | null {
 function writeJson(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage unavailable: only this session remembers it.
-  }
+  } catch {}
 }

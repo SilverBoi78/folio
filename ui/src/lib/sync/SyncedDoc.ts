@@ -1,18 +1,10 @@
 import * as Y from 'yjs';
 import type { Backend } from '../backend';
 
-/** Transaction origin for updates that came from the backend, so they aren't sent back. */
 export const REMOTE = Symbol('remote');
 
 export type SaveState = 'saved' | 'saving' | 'error';
 
-/**
- * A Y.Doc kept in step with the backend: local changes are sent as Yjs
- * updates, and changes from other peers are applied as they arrive.
- *
- * Sends are serialized. Updates made while a send is in flight are merged
- * and sent together afterwards, so fast typing doesn't flood the IPC bridge.
- */
 export class SyncedDoc {
   readonly doc = new Y.Doc();
   readonly subscriber = crypto.randomUUID();
@@ -41,19 +33,16 @@ export class SyncedDoc {
     return this.#saveState;
   }
 
-  /** Called whenever the save state changes. Returns an unsubscribe function. */
   onSaveState(listener: (state: SaveState, error?: unknown) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
-  /** Resolves once every local change so far has been handed to the backend (or failed to). */
   async flush(): Promise<void> {
     this.retry();
     while (this.#sending) await this.#sending;
   }
 
-  /** Sends what's left, unsubscribes and destroys the doc. */
   async close(): Promise<void> {
     if (this.#closed) return;
     await this.flush();
@@ -84,7 +73,6 @@ export class SyncedDoc {
         try {
           await this.backend.applyUpdate(this.docId, batch, this.subscriber);
         } catch (error) {
-          // Keep the changes queued; the next edit (or flush) tries again.
           this.#setSaveState('error', error);
           return;
         }
@@ -96,7 +84,6 @@ export class SyncedDoc {
     }
   }
 
-  /** Retries sending changes that failed to save. */
   retry() {
     if (this.#pending.length) this.#sending ??= this.#pump();
   }

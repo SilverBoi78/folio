@@ -3,7 +3,6 @@ import { common, createLowlight } from 'lowlight';
 
 const lowlight = createLowlight(common);
 
-/** Languages offered in the picker. Ids are highlight.js names; '' is plain text. */
 export const LANGUAGES: { id: string; label: string }[] = [
   { id: '', label: 'Plain text' },
   { id: 'bash', label: 'Bash' },
@@ -33,7 +32,6 @@ export const LANGUAGES: { id: string; label: string }[] = [
   { id: 'yaml', label: 'YAML' },
 ];
 
-/** Short names people type after ``` mapped to the picker's ids. */
 const ALIASES: Record<string, string> = {
   js: 'javascript',
   jsx: 'javascript',
@@ -55,7 +53,6 @@ const ALIASES: Record<string, string> = {
   kt: 'kotlin',
 };
 
-/** The picker id for a stored language, so `js` shows as JavaScript. */
 export function canonicalLanguage(language: string | null): string {
   const id = (language ?? '').toLowerCase();
   return ALIASES[id] ?? id;
@@ -64,10 +61,6 @@ export function canonicalLanguage(language: string | null): string {
 const COPY_ICON =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
 
-/**
- * Code block with syntax highlighting: `codeBlock { language }`.
- * The header holds a language picker and a copy button.
- */
 export const CodeBlock = CodeBlockLowlight.extend({
   addNodeView() {
     return ({ node, getPos, editor }) => {

@@ -17,12 +17,12 @@ import {
   type PageMeta,
 } from './pages';
 
-/** Reactive view of a workspace's page tree, backed by its meta doc. */
 export class Workspace {
   pages = $state.raw<PageMeta[]>([]);
   byId = $derived(new Map(this.pages.map((p) => [p.id, p])));
   tree = $derived(buildTree(this.pages));
   trash = $derived(trashedPages(this.pages));
+  #listeners = new Set<() => void>();
 
   private constructor(
     readonly info: WorkspaceInfo,
@@ -42,10 +42,9 @@ export class Workspace {
     return this.meta.doc;
   }
 
-  /** Creates a page and returns its id. */
-  create(parentId: string | null = null, index?: number): string {
+  create(parentId: string | null = null, index?: number, title = ''): string {
     const id = crypto.randomUUID();
-    createPage(this.doc, { id, parentId, index });
+    createPage(this.doc, { id, parentId, index, title });
     return id;
   }
 
@@ -69,7 +68,6 @@ export class Workspace {
     restorePage(this.doc, id);
   }
 
-  /** Deletes a page, its subpages and all of their content for good. */
   async deleteForever(id: string) {
     const ids = deletePageForever(this.doc, id);
     await Promise.all(ids.map((pid) => this.backend.deleteDoc(pid)));
@@ -88,8 +86,25 @@ export class Workspace {
     return ancestors(this.byId, id);
   }
 
+  path(id: string): string {
+    return this.ancestors(id).map(displayTitle).join(' › ');
+  }
+
+  findByTitle(title: string): string | null {
+    const wanted = title.trim().toLowerCase();
+    if (!wanted) return null;
+    const match = this.pages.find((p) => p.title.trim().toLowerCase() === wanted && !this.isTrashed(p.id));
+    return match?.id ?? null;
+  }
+
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
   #refresh() {
     this.pages = readPages(this.doc);
+    for (const listener of this.#listeners) listener();
   }
 }
 

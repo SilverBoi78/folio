@@ -39,12 +39,10 @@ jobs:
       - run: npm run check
       - run: npm test
 
-      # Playwright flows against the UI with the in-memory MockBackend.
       - run: npx playwright install --with-deps chromium
         working-directory: ui
       - run: npm run test:e2e --workspace ui
 
-      # The desktop crate embeds the built UI, so build it before compiling Rust.
       - run: npm run build --workspace ui
 
       - run: cargo fmt --all --check
@@ -58,7 +56,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest supported Ubuntu keeps the AppImage compatible with older distros.
           - name: Linux
             os: ubuntu-22.04
             bundles: deb,appimage

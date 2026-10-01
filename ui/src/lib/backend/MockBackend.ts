@@ -1,13 +1,19 @@
 import * as Y from 'yjs';
-import type { AppInfo, AttachmentInfo, Backend, WorkspaceInfo } from './Backend';
+import type { AppInfo, AttachmentInfo, Backend, Backlink, SearchHit, TagCount, WorkspaceInfo } from './Backend';
+import { MockIndex } from './mockIndex';
 
-/** In-memory backend for tests and for running the UI in a plain browser. */
+const INDEX_DELAY_MS = 300;
+
 export class MockBackend implements Backend {
   readonly kind = 'mock';
   #docs = new Map<string, Uint8Array[]>();
   #subscribers = new Map<string, Map<string, (update: Uint8Array) => void>>();
   #attachments = new Map<string, { bytes: Uint8Array; mime: string; url: string | null }>();
   #workspace: WorkspaceInfo = { id: crypto.randomUUID(), name: 'My Notes' };
+  #index = new MockIndex();
+  #unindexed = new Set<string>();
+  #indexListeners = new Set<() => void>();
+  #indexTimer: ReturnType<typeof setTimeout> | undefined;
 
   async appInfo(): Promise<AppInfo> {
     return { version: '0.1.0-mock', protocolVersion: 1, dataDir: null };
@@ -38,7 +44,6 @@ export class MockBackend implements Backend {
 
   async applyUpdate(docId: string, update: Uint8Array, subscriber?: string): Promise<void> {
     checkId(docId);
-    // Decode first so malformed updates are rejected like the real backend does.
     Y.decodeUpdate(update);
     const copy = update.slice();
     const updates = this.#docs.get(docId) ?? [];
@@ -47,12 +52,17 @@ export class MockBackend implements Backend {
     for (const [id, onUpdate] of this.#subscribers.get(docId) ?? []) {
       if (id !== subscriber) onUpdate(copy);
     }
+    this.#unindexed.add(docId);
+    this.#scheduleIndex();
   }
 
   async deleteDoc(docId: string): Promise<void> {
     checkId(docId);
     this.#docs.delete(docId);
     this.#subscribers.delete(docId);
+    this.#unindexed.delete(docId);
+    this.#index.remove(docId);
+    this.#notifyIndex();
   }
 
   async putAttachment(bytes: Uint8Array): Promise<AttachmentInfo> {
@@ -71,6 +81,60 @@ export class MockBackend implements Backend {
     return a.url;
   }
 
+  async search(query: string, limit = 30): Promise<SearchHit[]> {
+    this.#flushIndex();
+    return this.#index.search(query, limit);
+  }
+
+  async backlinks(pageId: string): Promise<Backlink[]> {
+    this.#flushIndex();
+    return this.#index.backlinks(pageId);
+  }
+
+  async tags(): Promise<TagCount[]> {
+    this.#flushIndex();
+    return this.#index.tags();
+  }
+
+  async pagesWithTag(tag: string): Promise<string[]> {
+    this.#flushIndex();
+    return this.#index.pagesWithTag(tag);
+  }
+
+  async rebuildIndex(): Promise<void> {
+    this.#index = new MockIndex();
+    for (const id of this.#docs.keys()) this.#unindexed.add(id);
+    this.#flushIndex();
+  }
+
+  onIndexChanged(listener: () => void): () => void {
+    this.#indexListeners.add(listener);
+    return () => this.#indexListeners.delete(listener);
+  }
+
+  #scheduleIndex() {
+    clearTimeout(this.#indexTimer);
+    this.#indexTimer = setTimeout(() => this.#flushIndex(), INDEX_DELAY_MS);
+  }
+
+  #flushIndex() {
+    clearTimeout(this.#indexTimer);
+    if (!this.#unindexed.size) return;
+    for (const id of this.#unindexed) {
+      const doc = new Y.Doc();
+      const updates = this.#docs.get(id);
+      if (updates?.length) Y.applyUpdate(doc, Y.mergeUpdates(updates));
+      this.#index.index(id, doc);
+      doc.destroy();
+    }
+    this.#unindexed.clear();
+    queueMicrotask(() => this.#notifyIndex());
+  }
+
+  #notifyIndex() {
+    for (const listener of this.#indexListeners) listener();
+  }
+
   async openExternal(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener');
   }
@@ -82,7 +146,6 @@ function checkId(docId: string) {
   if (!docId.trim()) throw new Error('document id must not be empty');
 }
 
-/** Mirrors `sniff_image` in crates/core/src/attachments.rs. */
 export function sniffImage(b: Uint8Array): string | null {
   const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
   if (b[0] === 0x89 && ascii(1, 4) === 'PNG') return 'image/png';

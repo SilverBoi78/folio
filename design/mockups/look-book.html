@@ -3,8 +3,6 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=Source+Sans+3:wght@400;500;600;700&display=swap">
 <style>
-/* Layout: controls on top, one large app-window mockup, then three short columns of notes about the selected direction.
-   Page chrome stays neutral so the mockup carries all the personality. */
 :root {
   --c-bg: #eceef1;
   --c-fg: #1c2027;
@@ -31,7 +29,6 @@
   color-scheme: dark;
 }
 
-/* ---------- Direction tokens (light first, dark redefines) ---------- */
 [data-dir] { --p1: #c4512c; --p2: #12806f; --me: var(--accent); }
 
 [data-dir="paper"] {
@@ -71,7 +68,6 @@
   --topbar-line: transparent; --active-bg: #eee8fd; --active-fg: #5a3cc4; --side-size: 14px;
 }
 
-/* Dark values. Each block is repeated for the OS setting and the explicit toggle. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) [data-dir="paper"] {
     --bg: #1e1c19; --side: #191714; --raised: #262420; --fg: #ece6da; --muted: #a79f92; --faint: #6f685e;
@@ -123,7 +119,6 @@
   --active-bg: #2e2850; --active-fg: #d6ccff; --p1: #e07a55; --p2: #3fb3a3;
 }
 
-/* ---------- Page chrome ---------- */
 * { box-sizing: border-box; }
 body { background: var(--c-bg); color: var(--c-fg); font-family: var(--font-ui); font-size: 15px; line-height: 1.5; }
 .wrap { max-width: 1240px; margin-inline: auto; padding-inline: 24px; padding-block: 36px 64px; display: flex; flex-direction: column; gap: 22px; }
@@ -155,7 +150,6 @@ body { background: var(--c-bg); color: var(--c-fg); font-family: var(--font-ui);
 .sw { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--c-muted); width: 52px; }
 .sw i { display: block; width: 40px; height: 40px; border-radius: 8px; border: 1px solid var(--c-line); }
 
-/* ---------- App frame ---------- */
 .app {
   position: relative; display: grid; grid-template-columns: 252px minmax(0, 1fr); height: 700px;
   background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: var(--body-size);
@@ -167,7 +161,6 @@ body { background: var(--c-bg); color: var(--c-fg); font-family: var(--font-ui);
 .app svg.fill { fill: currentColor; stroke: none; }
 .emo { font-size: 15px; line-height: 1; width: 18px; text-align: center; flex: none; font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
 
-/* Sidebar */
 .side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; padding: 10px 8px; overflow: auto; font-size: var(--side-size); min-width: 0; }
 .ws { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--item-radius); text-align: left; margin-bottom: 6px; }
 .ws:hover { background: var(--hover); }
@@ -194,7 +187,6 @@ body { background: var(--c-bg); color: var(--c-fg); font-family: var(--font-ui);
 .dots i { width: 7px; height: 7px; border-radius: 50%; display: block; }
 kbd { font-family: var(--font-mono, ui-monospace); font-size: 11px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line, var(--c-line)); color: var(--muted, var(--c-muted)); background: var(--raised, var(--c-card)); line-height: 1.5; white-space: nowrap; }
 
-/* Main column */
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .topbar { height: 46px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--topbar-line); font-size: 13.5px; }
 .menu-btn { display: none; }
@@ -221,7 +213,6 @@ i.p1 { background: var(--p1); } i.p2 { background: var(--p2); }
 .scroll { flex: 1; overflow: auto; min-height: 0; }
 .app[data-screen="board"] .v-editor, .app:not([data-screen="board"]) .v-board { display: none; }
 
-/* Editor page */
 .page { max-width: 760px; margin-inline: auto; padding: 44px 64px 72px; line-height: var(--body-lh); }
 .page-icon { font-size: 44px; line-height: 1; margin-bottom: 14px; font-family: "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
 .title { font-family: var(--font-title); font-size: var(--title-size); font-weight: var(--title-weight); letter-spacing: var(--title-track); line-height: 1.15; margin: 0 0 12px; text-wrap: balance; }
@@ -269,7 +260,6 @@ i.p1 { background: var(--p1); } i.p2 { background: var(--p2); }
 .bl-snip { color: var(--muted); font-size: 13.5px; }
 mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; padding: 0 2px; }
 
-/* Presence */
 .app:not([data-screen="collab"]) .collab { display: none; }
 .cursor { display: inline-block; position: relative; width: 2px; height: 1.25em; vertical-align: text-bottom; margin-inline: 1px; }
 .cursor.p1 { background: var(--p1); } .cursor.p2 { background: var(--p2); }
@@ -279,7 +269,6 @@ mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; pad
 .presence-note b { font-weight: 600; }
 .presence-note span { color: var(--muted); }
 
-/* Board */
 .db-head { max-width: none; padding: 34px 32px 18px; }
 .db-title { display: flex; align-items: center; gap: 12px; }
 .db-title .emo { font-size: 32px; width: auto; }
@@ -311,7 +300,6 @@ mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; pad
 .add { display: flex; align-items: center; gap: 6px; padding: 6px 6px; color: var(--muted) !important; font-size: 13.5px; border-radius: var(--radius-sm); }
 .add:hover { background: var(--hover); }
 
-/* Quick switcher */
 .scrim { position: absolute; inset: 0; background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding: 76px 16px 16px; }
 .app:not([data-screen="switcher"]) .scrim { display: none; }
 .palette { width: min(580px, 100%); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow: hidden; font-size: 14.5px; }
@@ -334,7 +322,6 @@ mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; pad
 .pal-foot { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
 .pal-foot span { display: inline-flex; align-items: center; gap: 4px; }
 
-/* Narrow screens: the sidebar collapses, as it will in the real app */
 @media (max-width: 880px) {
   .notes { grid-template-columns: 1fr; gap: 22px; }
 }
@@ -415,7 +402,6 @@ mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; pad
     </div>
   </div>
 
-  <!-- ================= App mockup ================= -->
   <div class="app" id="app" data-screen="page" aria-label="Folio app mockup">
     <aside class="side">
       <button class="ws" type="button">
@@ -462,7 +448,6 @@ mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; pad
         </div>
       </header>
 
-      <!-- Page editor (Page, Quick switcher and Editing together screens) -->
       <div class="scroll v-editor">
         <article class="page">
           <div class="page-icon">🖥️</div>
@@ -504,7 +489,6 @@ mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; pad
         </article>
       </div>
 
-      <!-- Database board -->
       <div class="scroll v-board">
         <div class="db-head">
           <div class="db-title"><span class="emo">🗂️</span><h1 class="title">Projects</h1></div>
@@ -539,10 +523,8 @@ mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; pad
       </div>
     </section>
 
-    <!-- Presence card (Editing together screen) -->
     <div class="presence-note collab"><div class="avatars"><span class="av p1">M</span><span class="av p2">J</span></div><div><b>Maya and Jordan are here.</b><br><span>Their edits show up as they type.</span></div></div>
 
-    <!-- Quick switcher (Ctrl K) -->
     <div class="scrim">
       <div class="palette" role="dialog" aria-label="Quick switcher">
         <div class="pal-input"><svg><use href="#i-search"/></svg><span>back</span><span class="caret"></span><kbd>Esc</kbd></div>
@@ -560,7 +542,6 @@ mark { background: var(--accent-soft); color: var(--fg); border-radius: 3px; pad
     </div>
   </div>
 
-  <!-- ================= Notes about the selected direction ================= -->
   <section class="notes">
     <div>
       <h2>About this style</h2>

@@ -1,14 +1,17 @@
 <script lang="ts">
   import { FilePlus } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import type { AppearanceStore } from '../appearance.svelte';
   import type { AppInfo, Backend } from '../backend';
+  import { buildCommands } from '../commands';
   import type { SaveState, SyncedDoc } from '../sync/SyncedDoc';
   import { AppUi, setAppUi } from '../ui.svelte';
   import type { Workspace } from '../workspace/workspace.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
   import PageMenu from './PageMenu.svelte';
+  import Palette from './Palette.svelte';
   import PageView from './PageView.svelte';
+  import SearchView from './SearchView.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
   import Sidebar from './Sidebar.svelte';
   import TopBar from './TopBar.svelte';
@@ -21,7 +24,6 @@
   }
 
   let { backend, appearance, workspace }: Props = $props();
-  // App mounts one Shell per workspace, so capturing the initial value is intended.
   // svelte-ignore state_referenced_locally
   const ui = new AppUi(workspace);
   setAppUi(ui);
@@ -30,13 +32,13 @@
   const SIDEBAR_KEY = 'folio.sidebar';
 
   let narrow = $state(window.matchMedia?.(NARROW_QUERY).matches ?? false);
-  // Wide windows remember whether the sidebar is shown; narrow windows use a drawer that starts closed.
   let sidebarPinned = $state(readSidebarPreference());
   let drawerOpen = $state(false);
   let sidebarVisible = $derived(narrow ? drawerOpen : sidebarPinned);
   let settingsOpen = $state(false);
   let trashAnchor = $state<HTMLElement | null>(null);
   let info = $state<AppInfo | null>(null);
+  let main = $state<HTMLElement>();
 
   let metaState = $state<SaveState>('saved');
   let pageState = $state<SaveState>('saved');
@@ -57,6 +59,8 @@
     };
     media?.addEventListener('change', onChange);
     const unsubscribe = workspace.meta.onSaveState((s) => (metaState = s));
+    const stopIndex = backend.onIndexChanged(() => void ui.refreshIndexed());
+    void ui.refreshIndexed();
     backend
       .appInfo()
       .then((i) => (info = i))
@@ -64,14 +68,33 @@
     return () => {
       media?.removeEventListener('change', onChange);
       unsubscribe();
+      stopIndex();
     };
   });
 
-  // In the narrow layout, picking a page closes the drawer.
   $effect(() => {
     void ui.currentId;
     if (narrow) drawerOpen = false;
   });
+
+  $effect(() => {
+    if (ui.sidebarRequests === 0) return;
+    untrack(() => {
+      if (narrow) drawerOpen = true;
+      else if (!sidebarPinned) toggleSidebar();
+    });
+  });
+
+  let commands = $derived(
+    buildCommands({ ui, appearance, toggleSidebar, openSettings, openTrash }),
+  );
+
+  function openTrash() {
+    if (!sidebarVisible) toggleSidebar();
+    tick().then(() => {
+      trashAnchor = document.querySelector<HTMLElement>('[data-trash-button]') ?? main ?? null;
+    });
+  }
 
   function toggleSidebar() {
     if (narrow) {
@@ -81,9 +104,7 @@
     sidebarPinned = !sidebarPinned;
     try {
       localStorage.setItem(SIDEBAR_KEY, sidebarPinned ? 'shown' : 'hidden');
-    } catch {
-      // Storage unavailable: keep the choice for this session only.
-    }
+    } catch {}
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -94,6 +115,19 @@
     } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
       e.preventDefault();
       ui.newPage();
+    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      ui.palette = ui.palette === 'pages' ? null : 'pages';
+    } else if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      ui.palette = 'commands';
+    } else if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      ui.openSearch(ui.searchQuery ?? '');
+      tick().then(() => document.querySelector<HTMLInputElement>('.search input')?.focus());
+    } else if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
+      e.preventDefault();
+      openSettings();
     } else if (e.key === 'Escape' && narrow && drawerOpen && !settingsOpen && !trashAnchor && !ui.menu) {
       drawerOpen = false;
     }
@@ -135,7 +169,7 @@
     />
   {/if}
 
-  <main class="main">
+  <main class="main" bind:this={main}>
     <TopBar
       {sidebarVisible}
       {settingsOpen}
@@ -144,7 +178,9 @@
       onOpenSettings={openSettings}
       onRetrySave={retrySave}
     />
-    {#if ui.currentId && workspace.byId.has(ui.currentId)}
+    {#if ui.searchQuery !== null}
+      <SearchView />
+    {:else if ui.currentId && workspace.byId.has(ui.currentId)}
       {#key ui.currentId}
         <PageView
           pageId={ui.currentId}
@@ -162,6 +198,12 @@
     {/if}
   </main>
 
+  {#if ui.palette}
+    <Palette mode={ui.palette} {commands} onClose={() => (ui.palette = null)} />
+  {/if}
+  {#if ui.toast}
+    <p class="editor-notice" role="status">{ui.toast}</p>
+  {/if}
   {#if settingsOpen}
     <SettingsPanel {appearance} {info} onClose={() => (settingsOpen = false)} />
   {/if}

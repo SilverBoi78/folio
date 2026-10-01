@@ -7,7 +7,6 @@ export interface MoveTarget {
   index: number;
 }
 
-/** Where a row sits in the displayed tree: its parent (null at the top) and siblings. */
 export function locate(tree: TreeNode[], id: string): { parent: TreeNode | null; siblings: TreeNode[] } | null {
   const walk = (nodes: TreeNode[], parent: TreeNode | null): ReturnType<typeof locate> => {
     for (const node of nodes) {
@@ -20,7 +19,6 @@ export function locate(tree: TreeNode[], id: string): { parent: TreeNode | null;
   return walk(tree, null);
 }
 
-/** Turns "drop `dragId` before/inside/after `targetId`" into a parent and index. */
 export function dropTarget(tree: TreeNode[], dragId: string, targetId: string, zone: DropZone): MoveTarget | null {
   if (dragId === targetId) return null;
   if (zone === 'inside') return { parentId: targetId, index: Infinity };
@@ -30,7 +28,6 @@ export function dropTarget(tree: TreeNode[], dragId: string, targetId: string, z
   return { parentId: at.parent?.page.id ?? null, index: ids.indexOf(targetId) + (zone === 'after' ? 1 : 0) };
 }
 
-/** Keyboard/menu moves: up, down, indent (into the previous sibling) and outdent. */
 export function stepTarget(tree: TreeNode[], id: string, step: 'up' | 'down' | 'indent' | 'outdent'): MoveTarget | null {
   const at = locate(tree, id);
   if (!at) return null;

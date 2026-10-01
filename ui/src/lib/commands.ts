@@ -1,0 +1,118 @@
+import type { AppearanceStore } from './appearance.svelte';
+import type { Style, ThemePreference } from './appearance';
+import type { AppUi } from './ui.svelte';
+
+export interface Command {
+  id: string;
+  title: string;
+  keywords?: string[];
+  shortcut?: string;
+  run: () => void | Promise<void>;
+}
+
+export interface CommandContext {
+  ui: AppUi;
+  appearance: AppearanceStore;
+  toggleSidebar: () => void;
+  openSettings: () => void;
+  openTrash: () => void;
+}
+
+const THEMES: [ThemePreference, string][] = [
+  ['dark', 'Dark'],
+  ['light', 'Light'],
+  ['system', 'Match the system'],
+];
+
+const STYLES: [Style, string][] = [
+  ['graphite', 'Graphite'],
+  ['paper', 'Paper'],
+  ['soft', 'Soft'],
+];
+
+export function buildCommands(ctx: CommandContext): Command[] {
+  const { ui, appearance } = ctx;
+  const ws = ui.workspace;
+  const page = ui.currentId && ws.byId.has(ui.currentId) ? ui.currentId : null;
+  const trashed = page ? ws.isTrashed(page) : false;
+
+  const list: Command[] = [
+    { id: 'new-page', title: 'New page', shortcut: 'Ctrl+N', keywords: ['create', 'add'], run: () => ui.newPage() },
+  ];
+  if (page && !trashed) {
+    list.push(
+      { id: 'new-subpage', title: 'New page inside this one', keywords: ['subpage', 'child', 'nested'], run: () => ui.newPage(page) },
+      {
+        id: 'rename',
+        title: 'Rename this page',
+        keywords: ['title'],
+        run: () => {
+          ui.focusTitleFor = page;
+        },
+      },
+      { id: 'icon', title: 'Change this page’s icon', keywords: ['emoji'], run: () => openIconPicker(ui, page) },
+      { id: 'trash-page', title: 'Move this page to trash', keywords: ['delete', 'remove'], run: () => ui.run('trash', page) },
+    );
+  }
+  if (page && ws.byId.get(page)?.trashedAt != null) {
+    list.push({ id: 'restore', title: 'Restore this page', keywords: ['undelete', 'trash'], run: () => ui.run('restore', page) });
+  }
+  list.push(
+    {
+      id: 'go-to',
+      title: 'Go to page…',
+      shortcut: 'Ctrl+K',
+      keywords: ['switch', 'open', 'find', 'quick'],
+      run: () => {
+        ui.palette = 'pages';
+      },
+    },
+    { id: 'search', title: 'Search all pages', shortcut: 'Ctrl+Shift+F', keywords: ['find', 'text', 'full'], run: () => ui.openSearch() },
+    { id: 'sidebar', title: 'Show or hide the sidebar', shortcut: 'Ctrl+\\', keywords: ['toggle', 'panel'], run: ctx.toggleSidebar },
+    { id: 'settings', title: 'Open settings', shortcut: 'Ctrl+,', keywords: ['preferences', 'appearance', 'options'], run: ctx.openSettings },
+    { id: 'trash', title: 'Open trash', keywords: ['deleted', 'restore', 'bin'], run: ctx.openTrash },
+  );
+  if (ui.tagFilter) {
+    const tag = ui.tagFilter;
+    list.push({ id: 'clear-tag', title: `Stop showing only #${tag}`, keywords: ['tag', 'filter', 'clear'], run: () => ui.filterByTag(null) });
+  }
+  for (const [theme, label] of THEMES) {
+    list.push({
+      id: `theme-${theme}`,
+      title: `Theme: ${label}`,
+      keywords: ['appearance', 'dark', 'light', 'mode', 'color'],
+      run: () => appearance.setTheme(theme),
+    });
+  }
+  for (const [style, label] of STYLES) {
+    list.push({ id: `style-${style}`, title: `Style: ${label}`, keywords: ['appearance', 'look', 'font'], run: () => appearance.setStyle(style) });
+  }
+  const wide = appearance.width === 'wide';
+  list.push(
+    {
+      id: 'width',
+      title: wide ? 'Use narrow pages' : 'Use wide pages',
+      keywords: ['width', 'layout', 'appearance'],
+      run: () => appearance.setWidth(wide ? 'narrow' : 'wide'),
+    },
+    {
+      id: 'rebuild-index',
+      title: 'Rebuild search index',
+      keywords: ['reindex', 'repair', 'search', 'backlinks', 'tags'],
+      run: async () => {
+        try {
+          await ws.backend.rebuildIndex();
+          ui.notify('Search index rebuilt.');
+        } catch (e) {
+          ui.notify(`Couldn't rebuild the search index: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      },
+    },
+  );
+  return list;
+}
+
+function openIconPicker(ui: AppUi, pageId: string) {
+  const anchor = document.querySelector<HTMLElement>('.page .page-icon, .page .add-icon');
+  if (anchor) ui.iconPicker = { pageId, anchor };
+}

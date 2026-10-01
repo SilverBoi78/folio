@@ -15,7 +15,6 @@ import {
   type TreeNode,
 } from './pages';
 
-/** The live tree as nested titles, e.g. ['A', ['A1'], 'B']. */
 function shape(nodes: TreeNode[]): unknown[] {
   return nodes.flatMap((n) => (n.children.length ? [n.page.title, shape(n.children)] : [n.page.title]));
 }
@@ -81,13 +80,11 @@ describe('page tree', () => {
     const bob = new Y.Doc();
     Y.applyUpdate(alice, Y.encodeStateAsUpdate(base));
     Y.applyUpdate(bob, Y.encodeStateAsUpdate(base));
-    // Both insert between A and B while offline: same neighbors, same key.
     createPage(alice, { id: 'x', title: 'x', index: 1 });
     createPage(bob, { id: 'y', title: 'y', index: 1 });
     Y.applyUpdate(alice, Y.encodeStateAsUpdate(bob));
     expect(tree(alice)).toEqual(['A', 'x', 'y', 'B']);
 
-    // Inserting between the two tied pages renumbers instead of failing.
     createPage(alice, { id: 'z', title: 'z', index: 2 });
     expect(tree(alice)).toEqual(['A', 'x', 'z', 'y', 'B']);
   });

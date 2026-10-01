@@ -10,7 +10,7 @@ Linux and Windows.
 
 | Path | What it is |
 |---|---|
-| `crates/core` | Documents, storage (SQLite + Yjs CRDTs) and, later, indexing and search. No desktop dependencies. |
+| `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks) and full-text search. No desktop dependencies. |
 | `crates/protocol` | Wire types and version constants shared by client and server. |
 | `crates/sync` | Client sync engine (Phase 8). |
 | `crates/server` | Self-hosted sync server (Phase 7). |
@@ -31,7 +31,9 @@ npm run dev          # run the desktop app with hot reload
 npm run dev -w ui    # run only the UI in a browser, with an in-memory MockBackend
 ```
 
-The editor's nodes and marks, and how they map to Markdown, are listed in [docs/schema.md](docs/schema.md).
+The editor's nodes and marks, how they map to Markdown, and what the indexer reads from them are listed in
+[docs/schema.md](docs/schema.md). After changing the editor schema, regenerate the shared test fixture with
+`UPDATE_FIXTURES=1 npm test`.
 
 Checks, the same ones CI runs:
 

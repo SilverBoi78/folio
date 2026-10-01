@@ -1,4 +1,3 @@
-// Fonts are bundled so the app works offline. Never load fonts from a CDN.
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import '@fontsource-variable/newsreader';
