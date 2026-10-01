@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -130,7 +130,7 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
         }
     }
 
-    let trashed = trashed_ids(entries);
+    let trashed = extract::trashed_ids(entries);
     for entry in entries {
         let is_trashed = trashed.contains(entry.id.as_str());
         let (rid, old_title) = match existing.remove(&entry.id) {
@@ -183,29 +183,6 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
         remove_page(conn, id)?;
     }
     Ok(())
-}
-
-fn trashed_ids(entries: &[PageEntry]) -> HashSet<&str> {
-    let by_id: HashMap<&str, &PageEntry> = entries.iter().map(|e| (e.id.as_str(), e)).collect();
-    let mut trashed = HashSet::new();
-    for entry in entries {
-        let mut seen = HashSet::new();
-        let mut current = Some(entry);
-        while let Some(page) = current {
-            if !seen.insert(page.id.as_str()) {
-                break;
-            }
-            if page.trashed_at.is_some() {
-                trashed.insert(entry.id.as_str());
-                break;
-            }
-            current = page
-                .parent_id
-                .as_deref()
-                .and_then(|parent| by_id.get(parent).copied());
-        }
-    }
-    trashed
 }
 
 fn index_page(conn: &Connection, page_id: &str, content: &PageContent) -> Result<()> {

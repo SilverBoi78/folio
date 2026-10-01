@@ -21,6 +21,7 @@ folio-protocol = { path = "crates/protocol" }
 folio-sync = { path = "crates/sync" }
 
 blake3 = "1"
+pulldown-cmark = { version = "0.13", default-features = false }
 rusqlite = { version = "0.40", features = ["bundled"] }
 rusqlite_migration = "2.6"
 serde = { version = "1", features = ["derive"] }
@@ -32,6 +33,7 @@ yrs = "0.28"
 
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 
 [workspace.lints.rust]

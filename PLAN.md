@@ -217,17 +217,24 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 
 ### Phase 4: Markdown mirror, import & export
 **Goal:** no lock-in.
-- [ ] Rust serializer: page doc → Markdown, with YAML frontmatter (`id`, `created`, database `props`). Wikilinks are written as `[[Title]]`, using relative paths when titles collide. Golden tests use fixtures exported from the UI.
-- [ ] Mirror writer (desktop crate):
+- [x] Rust serializer: page doc → Markdown, with YAML frontmatter (`id`, `created`, database `props`). Wikilinks are written as `[[Title]]`, using relative paths when titles collide. Golden tests use fixtures exported from the UI.
+- [x] Mirror writer (desktop crate):
   - a user-chosen folder
   - the folder structure matches the page tree
   - debounced writes
   - renames and moves move the files
   - attachments are copied to `_attachments/`
-- [ ] Importer: a Markdown folder (including Obsidian vaults) → pages. It resolves wikilinks, converts frontmatter into props, and imports images.
-- [ ] Export a single page or the whole workspace as Markdown or HTML. PDF goes through the print dialog.
+- [x] Importer: a Markdown folder (including Obsidian vaults) → pages. It resolves wikilinks, converts frontmatter into props, and imports images.
+- [x] Export a single page or the whole workspace as Markdown or HTML. PDF goes through the print dialog.
 
 **Exit:** round-trip test (import vault → export → diff) passes on a sample vault, and the mirror stays correct during a session of heavy editing.
+
+**Status (2026-10-01):**
+- ✅ Round trip: importing `crates/core/fixtures/vault` and exporting it again gives byte-identical files, images included (`a_folio_vault_survives_import_and_export_unchanged` in `crates/core/tests/round_trip.rs`). An Obsidian-style vault (`fixtures/obsidian`) imports with its links, embeds, callouts and properties, and exporting, re-importing and exporting it again changes nothing.
+- ✅ Heavy editing: six seeded runs of 160 random edits each (create, rename into clashing titles, move, trash, restore, delete for good, change icons, rewrite content with links and images) compare the mirror folder with a fresh full export after every pass, and again after a restart (`stays_identical_to_a_full_export_through_heavy_editing` in `apps/desktop/src-tauri/src/mirror.rs`). Breaking link tracking or file moves on purpose makes it fail.
+- ✅ Golden fixture: the editor's fixture serializes to `crates/core/fixtures/page.md`, imports back to the same page, and the editor opens the Rust-written import as exactly the original document.
+- ✅ Playwright (`ui/e2e/files.spec.ts`): import, page and workspace export, turning the mirror on and off, and printing only the page.
+- ⏳ Manual check in the desktop app: choose a mirror folder, edit and rename pages and watch the files follow, import a real Obsidian vault, export, print to PDF.
 
 ### Phase 5: Simple databases
 **Goal:** Notion-lite structure without the complexity.
@@ -353,3 +360,11 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-10-01 | The index has a version number in `settings`; a mismatch clears it and re-queues every doc on startup | Changing what the indexer extracts only needs a version bump, never a hand-written migration |
 | 2026-10-01 | The command palette and quick switcher are one dialog: typing `>` switches to commands, as in VS Code | One thing to learn. The footer always shows how to switch |
 | 2026-10-01 | `libsqlite3-sys` is built with `opt-level = 3` in dev builds | Debug builds of SQLite's C code are several times slower, which made dev builds a poor guide to search speed |
+| 2026-10-01 | Markdown and HTML go through one typed block tree (`crates/core/src/blocks.rs`) that is read from and written to the Yjs doc. pulldown-cmark parses imports | Export, import and the mirror share one model of the schema, and the round trip can be tested in Rust without the editor |
+| 2026-10-01 | A page with children is `Name.md` plus a `Name/` folder. Name clashes are settled by page age (oldest keeps the plain name), and wikilinks use the folder path only when a file name is used twice | This is how Obsidian lays out folder notes, so a mirror opens there as a vault. Settling by age means adding a page never renames older files |
+| 2026-10-01 | Hard breaks are written as a trailing `\`, not two spaces. Line breaks inside an imported paragraph become hard breaks | Trailing spaces are invisible and editors strip them. Obsidian shows single line breaks, so imported notes look the way they did there |
+| 2026-10-01 | The mirror only ever deletes or overwrites files it wrote itself (tracked with a hash in `.folio-mirror.json`), and a folder must be empty or an existing mirror to be chosen. A missing folder is reported, never recreated | The mirror is export-only, but a user's own files in that folder must never be lost. A missing folder is usually an unplugged drive, and recreating it would write to the wrong disk |
+| 2026-10-01 | The mirror re-renders a page when its doc, title, path or icon changes, or when a page it links to is renamed, moved or trashed. It writes 1s after the last change, at most 5s after the first | Typing a title doesn't rewrite every page each second, but files never lag more than a few seconds behind |
+| 2026-10-01 | File and folder dialogs for export, import and the mirror are opened from Rust, so the webview never hands Rust a file path | A bug in page rendering can't be turned into writing arbitrary files |
+| 2026-10-01 | An imported folder becomes one new page (named after the folder) holding everything inside. Frontmatter `id`s are kept when they're free, and every other frontmatter key becomes a page property | Importing never scatters pages across the top level. Keeping ids makes export → import → export a fixed point |
+| 2026-10-01 | Exported HTML drops links that aren't http(s), mailto or tel, and single-page HTML embeds images as data URIs | Exported pages are meant to be shared, so a `javascript:` link in a note can't ride along. One file is easier to send |

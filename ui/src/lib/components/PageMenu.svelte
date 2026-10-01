@@ -3,9 +3,12 @@
   import {
     ArrowDown,
     ArrowUp,
+    FileCode,
+    FileDown,
     FilePlus,
     IndentDecrease,
     IndentIncrease,
+    Printer,
     RotateCcw,
     SmilePlus,
     SquarePen,
@@ -49,6 +52,11 @@
       if (can('indent')) list.push({ action: 'indent', label: 'Move into page above', icon: IndentIncrease });
       if (can('outdent')) list.push({ action: 'outdent', label: 'Move out of parent', icon: IndentDecrease });
     }
+    list.push(
+      { action: 'export-markdown', label: 'Export as Markdown', icon: FileDown },
+      { action: 'export-html', label: 'Export as HTML', icon: FileCode },
+    );
+    if (pageId === ui.currentId) list.push({ action: 'print', label: 'Print or save as PDF', icon: Printer, hint: 'Ctrl+P' });
     list.push({ action: 'trash', label: 'Move to trash', icon: Trash, danger: true });
     return list;
   });

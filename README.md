@@ -10,11 +10,11 @@ Linux and Windows.
 
 | Path | What it is |
 |---|---|
-| `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks) and full-text search. No desktop dependencies. |
+| `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks), full-text search, and Markdown/HTML import and export. No desktop dependencies. |
 | `crates/protocol` | Wire types and version constants shared by client and server. |
 | `crates/sync` | Client sync engine (Phase 8). |
 | `crates/server` | Self-hosted sync server (Phase 7). |
-| `apps/desktop/src-tauri` | The Tauri 2 desktop app, a thin layer over the crates. |
+| `apps/desktop/src-tauri` | The Tauri 2 desktop app, a thin layer over the crates, plus the Markdown mirror writer. |
 | `ui` | Svelte 5 frontend. It talks to Rust only through `ui/src/lib/backend/Backend.ts`. |
 | `design/mockups` | The Phase 0 look book. |
 | `docs` | `schema.md`: the editor's nodes and marks, shared with the Rust side. |
@@ -32,8 +32,8 @@ npm run dev -w ui    # run only the UI in a browser, with an in-memory MockBacke
 ```
 
 The editor's nodes and marks, how they map to Markdown, and what the indexer reads from them are listed in
-[docs/schema.md](docs/schema.md). After changing the editor schema, regenerate the shared test fixture with
-`UPDATE_FIXTURES=1 npm test`.
+[docs/schema.md](docs/schema.md). After changing the editor schema, regenerate the shared test fixtures with
+`UPDATE_FIXTURES=1 npm test`, then `UPDATE_FIXTURES=1 cargo test -p folio-core --test golden`.
 
 Checks, the same ones CI runs:
 

@@ -1,5 +1,6 @@
 import type { AppearanceStore } from './appearance.svelte';
 import type { Style, ThemePreference } from './appearance';
+import { exportPage, exportWorkspace, importFolder, printPage } from './portability';
 import type { AppUi } from './ui.svelte';
 
 export interface Command {
@@ -52,6 +53,25 @@ export function buildCommands(ctx: CommandContext): Command[] {
       },
       { id: 'icon', title: 'Change this page’s icon', keywords: ['emoji'], run: () => openIconPicker(ui, page) },
       { id: 'trash-page', title: 'Move this page to trash', keywords: ['delete', 'remove'], run: () => ui.run('trash', page) },
+      {
+        id: 'export-page-markdown',
+        title: 'Export this page as Markdown',
+        keywords: ['download', 'save', 'file', 'md', 'copy'],
+        run: () => exportPage(ui, page, 'markdown'),
+      },
+      {
+        id: 'export-page-html',
+        title: 'Export this page as HTML',
+        keywords: ['download', 'save', 'file', 'web', 'share'],
+        run: () => exportPage(ui, page, 'html'),
+      },
+      {
+        id: 'print',
+        title: 'Print or save this page as PDF',
+        shortcut: 'Ctrl+P',
+        keywords: ['pdf', 'paper', 'export'],
+        run: () => printPage(ui),
+      },
     );
   }
   if (page && ws.byId.get(page)?.trashedAt != null) {
@@ -71,6 +91,30 @@ export function buildCommands(ctx: CommandContext): Command[] {
     { id: 'sidebar', title: 'Show or hide the sidebar', shortcut: 'Ctrl+\\', keywords: ['toggle', 'panel'], run: ctx.toggleSidebar },
     { id: 'settings', title: 'Open settings', shortcut: 'Ctrl+,', keywords: ['preferences', 'appearance', 'options'], run: ctx.openSettings },
     { id: 'trash', title: 'Open trash', keywords: ['deleted', 'restore', 'bin'], run: ctx.openTrash },
+    {
+      id: 'import',
+      title: 'Import a Markdown folder…',
+      keywords: ['obsidian', 'vault', 'md', 'files', 'notes'],
+      run: () => importFolder(ui),
+    },
+    {
+      id: 'export-all-markdown',
+      title: 'Export all pages as Markdown',
+      keywords: ['backup', 'download', 'folder', 'obsidian', 'md'],
+      run: () => exportWorkspace(ui, 'markdown'),
+    },
+    {
+      id: 'export-all-html',
+      title: 'Export all pages as HTML',
+      keywords: ['backup', 'download', 'website', 'web'],
+      run: () => exportWorkspace(ui, 'html'),
+    },
+    {
+      id: 'mirror',
+      title: 'Keep a Markdown copy in a folder…',
+      keywords: ['mirror', 'sync', 'backup', 'obsidian', 'git', 'files'],
+      run: ctx.openSettings,
+    },
   );
   if (ui.tagFilter) {
     const tag = ui.tagFilter;

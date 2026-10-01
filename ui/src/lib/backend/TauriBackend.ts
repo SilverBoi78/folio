@@ -2,7 +2,19 @@ import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import type { AppInfo, AttachmentInfo, Backend, Backlink, SearchHit, TagCount, WorkspaceInfo } from './Backend';
+import type {
+  AppInfo,
+  AttachmentInfo,
+  Backend,
+  Backlink,
+  ExportFormat,
+  ExportResult,
+  ImportResult,
+  MirrorStatus,
+  SearchHit,
+  TagCount,
+  WorkspaceInfo,
+} from './Backend';
 
 export class TauriBackend implements Backend {
   readonly kind = 'tauri';
@@ -68,18 +80,43 @@ export class TauriBackend implements Backend {
   }
 
   onIndexChanged(listener: () => void): () => void {
-    let stopped = false;
-    let unlisten: (() => void) | null = null;
-    listen('index-changed', () => listener())
-      .then((off) => {
-        if (stopped) off();
-        else unlisten = off;
-      })
-      .catch(() => {});
-    return () => {
-      stopped = true;
-      unlisten?.();
-    };
+    return subscribe('index-changed', () => listener());
+  }
+
+  exportPage(pageId: string, format: ExportFormat): Promise<ExportResult | null> {
+    return invoke<ExportResult | null>('export_page', { pageId, format });
+  }
+
+  exportWorkspace(format: ExportFormat): Promise<ExportResult | null> {
+    return invoke<ExportResult | null>('export_workspace', { format });
+  }
+
+  importFolder(): Promise<ImportResult | null> {
+    return invoke<ImportResult | null>('import_folder');
+  }
+
+  mirrorStatus(): Promise<MirrorStatus> {
+    return invoke<MirrorStatus>('mirror_status');
+  }
+
+  chooseMirrorFolder(): Promise<MirrorStatus | null> {
+    return invoke<MirrorStatus | null>('choose_mirror_folder');
+  }
+
+  async stopMirror(): Promise<void> {
+    await invoke('stop_mirror');
+  }
+
+  async openMirrorFolder(): Promise<void> {
+    await invoke('open_mirror_folder');
+  }
+
+  onMirrorStatus(listener: (status: MirrorStatus) => void): () => void {
+    return subscribe<MirrorStatus>('mirror-status', listener);
+  }
+
+  async print(): Promise<void> {
+    await invoke('print_page');
   }
 
   async openExternal(url: string): Promise<void> {
@@ -89,4 +126,19 @@ export class TauriBackend implements Backend {
   async setWindowTheme(theme: 'dark' | 'light'): Promise<void> {
     await getCurrentWindow().setTheme(theme);
   }
+}
+
+function subscribe<T>(event: string, listener: (payload: T) => void): () => void {
+  let stopped = false;
+  let unlisten: (() => void) | null = null;
+  listen<T>(event, (e) => listener(e.payload))
+    .then((off) => {
+      if (stopped) off();
+      else unlisten = off;
+    })
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    unlisten?.();
+  };
 }

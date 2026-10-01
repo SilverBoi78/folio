@@ -1,27 +1,56 @@
 mod commands;
+mod mirror;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use folio_core::hub::{DEFAULT_IDLE_COMPACTION, DEFAULT_INDEX_DELAY};
 use folio_core::{AttachmentStore, DocHub, DocStore, IndexRun};
+use mirror::{Mirror, MirrorStatus};
 use tauri::http::{Response, StatusCode, header};
 use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime};
 
 const ATTACHMENT_SCHEME: &str = "attachment";
 const INDEX_CHANGED_EVENT: &str = "index-changed";
+const MIRROR_STATUS_EVENT: &str = "mirror-status";
+pub(crate) const MIRROR_FOLDER_KEY: &str = "mirror_folder";
 const TICK: Duration = Duration::from_millis(250);
 
 pub struct AppState {
     pub hub: Mutex<DocHub>,
     pub attachments: AttachmentStore,
+    pub mirror: Mutex<Option<Mirror>>,
+    pub workspace_id: String,
 }
 
 impl AppState {
     fn open(data_dir: &std::path::Path) -> folio_core::Result<Self> {
+        Self::with_store(
+            DocStore::open(data_dir.join("folio.db"))?,
+            AttachmentStore::open(data_dir.join("attachments"))?,
+        )
+    }
+
+    pub(crate) fn with_store(
+        store: DocStore,
+        attachments: AttachmentStore,
+    ) -> folio_core::Result<Self> {
+        let workspace_id = store.local_workspace_id()?;
+        let mirror = match store.setting(MIRROR_FOLDER_KEY)?.filter(|f| !f.is_empty()) {
+            Some(folder) => match Mirror::open(&folder) {
+                Ok(mirror) => Some(mirror),
+                Err(e) => {
+                    eprintln!("folio: couldn't open the mirror folder {folder}: {e}");
+                    None
+                }
+            },
+            None => None,
+        };
         Ok(Self {
-            hub: Mutex::new(DocHub::new(DocStore::open(data_dir.join("folio.db"))?)),
-            attachments: AttachmentStore::open(data_dir.join("attachments"))?,
+            hub: Mutex::new(DocHub::new(store)),
+            attachments,
+            mirror: Mutex::new(mirror),
+            workspace_id,
         })
     }
 }
@@ -30,6 +59,7 @@ impl AppState {
 pub fn run() {
     let app = with_commands(Builder::default())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -43,14 +73,54 @@ pub fn run() {
     app.run(|app, event| {
         if let RunEvent::Exit = event
             && let Some(state) = app.try_state::<AppState>()
-            && let Ok(mut hub) = state.hub.lock()
         {
-            log_index_errors(&hub.index_pending());
-            if let Err(e) = hub.compact_all() {
-                eprintln!("folio: compaction on exit failed: {e}");
+            if let Ok(mut hub) = state.hub.lock() {
+                log_index_errors(&hub.index_pending());
+                if let Err(e) = hub.compact_all() {
+                    eprintln!("folio: compaction on exit failed: {e}");
+                }
             }
+            sync_mirror(app, &state, Instant::now(), true);
         }
     });
+}
+
+pub(crate) fn sync_mirror<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    now: Instant,
+    force: bool,
+) {
+    let Ok(mut hub) = state.hub.lock() else {
+        return;
+    };
+    let changed = hub.take_changed();
+    let Ok(mut guard) = state.mirror.lock() else {
+        return;
+    };
+    let Some(mirror) = guard.as_mut() else {
+        return;
+    };
+    mirror.note_changes(changed, now);
+    if !force && !mirror.is_due(now) {
+        return;
+    }
+    let planned = mirror.plan(hub.store(), &state.attachments, &state.workspace_id);
+    drop(hub);
+    let result = planned.and_then(|plan| mirror.apply(plan, &state.attachments));
+    if let Err(e) = &result {
+        eprintln!("folio: updating the Markdown mirror failed: {e}");
+        mirror.fail(e);
+    }
+    let status = mirror.status().clone();
+    drop(guard);
+    announce_mirror(app, &status);
+}
+
+pub(crate) fn announce_mirror<R: Runtime>(app: &AppHandle<R>, status: &MirrorStatus) {
+    if let Err(e) = app.emit(MIRROR_STATUS_EVENT, status) {
+        eprintln!("folio: couldn't announce the mirror status: {e}");
+    }
 }
 
 pub(crate) fn report_index_run<R: Runtime>(app: &AppHandle<R>, run: &IndexRun) {
@@ -84,6 +154,14 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::tags,
             commands::pages_with_tag,
             commands::rebuild_index,
+            commands::mirror_status,
+            commands::choose_mirror_folder,
+            commands::stop_mirror,
+            commands::open_mirror_folder,
+            commands::export_page,
+            commands::export_workspace,
+            commands::import_folder,
+            commands::print_page,
         ])
         .register_asynchronous_uri_scheme_protocol(ATTACHMENT_SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -102,17 +180,18 @@ fn spawn_background<R: Runtime>(app: AppHandle<R>) {
         loop {
             std::thread::sleep(TICK);
             let state = app.state::<AppState>();
+            let now = Instant::now();
             let run = {
                 let Ok(mut hub) = state.hub.lock() else {
                     return;
                 };
-                let now = Instant::now();
                 if let Err(e) = hub.compact_idle(now, DEFAULT_IDLE_COMPACTION) {
                     eprintln!("folio: compaction failed: {e}");
                 }
                 hub.index_idle(now, DEFAULT_INDEX_DELAY)
             };
             report_index_run(&app, &run);
+            sync_mirror(&app, &state, now, false);
         }
     });
 }
@@ -168,10 +247,13 @@ mod tests {
     fn app() -> TestApp {
         let dir = tempfile::tempdir().unwrap();
         let app = with_commands(mock_builder())
-            .manage(AppState {
-                hub: Mutex::new(DocHub::new(DocStore::open_in_memory().unwrap())),
-                attachments: AttachmentStore::open(dir.path().join("attachments")).unwrap(),
-            })
+            .manage(
+                AppState::with_store(
+                    DocStore::open_in_memory().unwrap(),
+                    AttachmentStore::open(dir.path().join("attachments")).unwrap(),
+                )
+                .unwrap(),
+            )
             .build(mock_context(noop_assets()))
             .unwrap();
         let window = WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -485,6 +567,43 @@ mod tests {
                 .unwrap()
                 .contains("invalid document update"),
             "{garbage}"
+        );
+    }
+
+    #[test]
+    fn the_mirror_is_off_until_a_folder_is_chosen() {
+        let TestApp { app, window, _dir } = app();
+        let status = json(&window, "mirror_status", serde_json::json!({}));
+        assert_eq!(status["folder"], serde_json::Value::Null);
+
+        let root = _dir.path().join("mirror");
+        std::fs::create_dir_all(&root).unwrap();
+        let state = app.state::<AppState>();
+        *state.mirror.lock().unwrap() = Some(Mirror::open(&root).unwrap());
+        invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Raw(meta_update(&[(
+                "0199a0c4-0000-7000-8000-0000000000a1",
+                "Mirrored",
+            )])),
+            doc_header(&state.workspace_id),
+        )
+        .unwrap();
+        sync_mirror(app.handle(), &state, Instant::now(), true);
+        assert!(root.join("Mirrored.md").is_file());
+        let status = json(&window, "mirror_status", serde_json::json!({}));
+        assert_eq!(status["pages"], 1);
+        assert!(status["lastSynced"].is_number());
+
+        json(&window, "stop_mirror", serde_json::json!({}));
+        assert_eq!(
+            json(&window, "mirror_status", serde_json::json!({}))["folder"],
+            serde_json::Value::Null
+        );
+        assert!(
+            root.join("Mirrored.md").is_file(),
+            "stopping leaves the files in place"
         );
     }
 

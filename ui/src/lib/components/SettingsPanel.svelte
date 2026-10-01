@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { Check, X } from '@lucide/svelte';
+  import { Check, FolderInput, FolderOpen, FolderSync, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import type { AppearanceStore } from '../appearance.svelte';
   import type { Accent, EditorWidth, Style, TextSize, ThemePreference } from '../appearance';
-  import type { AppInfo } from '../backend';
+  import type { AppInfo, MirrorStatus } from '../backend';
+  import { exportWorkspace, importFolder, message, plural } from '../portability';
+  import { getAppUi } from '../ui.svelte';
 
   interface Props {
     appearance: AppearanceStore;
@@ -48,11 +50,71 @@
     soft: { dark: ['#1b1a22', '#211f2b', '#b3a1ff'], light: ['#ffffff', '#f6f3fb', '#6d4fd8'] },
   };
 
+  const ui = getAppUi();
+  const backend = ui.workspace.backend;
   let panel: HTMLElement;
+  let mirror = $state<MirrorStatus | null>(null);
+  let mirrorBusy = $state(false);
+  let now = $state(Date.now());
+
+  let mirrorLine = $derived.by(() => {
+    if (!mirror?.folder) return '';
+    if (mirror.error) return 'Not updating';
+    if (mirror.lastSynced === null) return 'Getting ready…';
+    return `Up to date · ${plural(mirror.pages, 'page')} · ${ago(mirror.lastSynced, now)}`;
+  });
 
   onMount(() => {
     panel.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    backend
+      .mirrorStatus()
+      .then((s) => (mirror = s))
+      .catch(() => (mirror = null));
+    const stop = backend.onMirrorStatus((s) => (mirror = s));
+    const timer = setInterval(() => (now = Date.now()), 15_000);
+    return () => {
+      stop();
+      clearInterval(timer);
+    };
   });
+
+  async function chooseMirror() {
+    mirrorBusy = true;
+    try {
+      const status = await backend.chooseMirrorFolder();
+      if (status) mirror = status;
+    } catch (e) {
+      ui.notify(`Couldn't use that folder: ${message(e)}`);
+    } finally {
+      mirrorBusy = false;
+    }
+  }
+
+  async function stopMirror() {
+    try {
+      await backend.stopMirror();
+      mirror = await backend.mirrorStatus();
+      ui.notify('The Markdown mirror is off. The files already in the folder stay there.');
+    } catch (e) {
+      ui.notify(`Couldn't stop the mirror: ${message(e)}`);
+    }
+  }
+
+  async function openMirror() {
+    try {
+      await backend.openMirrorFolder();
+    } catch (e) {
+      ui.notify(`Couldn't open the folder: ${message(e)}`);
+    }
+  }
+
+  function ago(at: number, current: number): string {
+    const seconds = Math.max(0, Math.round((current - at) / 1000));
+    if (seconds < 45) return 'saved just now';
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return `saved ${minutes} min ago`;
+    return `saved at ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  }
 
   function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
@@ -148,6 +210,51 @@
   </div>
 
   <p class="note">Saved on this computer only, so everyone you share notes with can pick their own look.</p>
+
+  <p class="group files">Your files</p>
+
+  <h3 id="mirror-label">Markdown mirror</h3>
+  <section aria-labelledby="mirror-label">
+    <p class="hint">Keep a plain Markdown copy of every page in a folder, updated as you write. Any notes app can open it.</p>
+    {#if mirror?.folder}
+      <p class="mirror-state" class:problem={!!mirror.error} role="status">{mirrorLine}</p>
+      <p class="path">{mirror.folder}</p>
+      {#if mirror.error}
+        <p class="warning">{mirror.error}</p>
+      {/if}
+      {#if mirror.conflicts.length}
+        <p class="warning">
+          Not written, because a file you made has the same name: {mirror.conflicts.join(', ')}
+        </p>
+      {/if}
+      <div class="actions">
+        <button type="button" onclick={openMirror}><FolderOpen size={14} />Open folder</button>
+        <button type="button" disabled={mirrorBusy} onclick={chooseMirror}>Change…</button>
+        <button type="button" onclick={stopMirror}>Stop</button>
+      </div>
+    {:else}
+      <div class="actions">
+        <button type="button" class="wide" disabled={mirrorBusy} onclick={chooseMirror}>
+          <FolderSync size={14} />Choose a folder…
+        </button>
+      </div>
+    {/if}
+  </section>
+
+  <h3 id="transfer-label">Import and export</h3>
+  <section aria-labelledby="transfer-label">
+    <div class="actions">
+      <button type="button" class="wide" onclick={() => importFolder(ui)}>
+        <FolderInput size={14} />Import a Markdown folder…
+      </button>
+    </div>
+    <div class="actions export">
+      <span>Export all pages as</span>
+      <button type="button" onclick={() => exportWorkspace(ui, 'markdown')}>Markdown</button>
+      <button type="button" onclick={() => exportWorkspace(ui, 'html')}>HTML</button>
+    </div>
+    <p class="hint">Obsidian vaults import too. To export or print one page, use its ⋯ menu.</p>
+  </section>
 
   {#if info}
     <dl class="about">
@@ -367,5 +474,86 @@
     margin: var(--space-4) 0 0;
     color: var(--faint);
     font-size: var(--text-sm);
+  }
+
+  .group.files {
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line);
+  }
+
+  .hint {
+    margin: 0 0 var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .mirror-state {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: var(--text-sm);
+  }
+
+  .mirror-state::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--tag-green-fg);
+  }
+
+  .mirror-state.problem::before {
+    background: var(--tag-rose-fg);
+  }
+
+  .warning {
+    margin: var(--space-1) 0 0;
+    color: var(--tag-rose-fg);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+
+  .actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: var(--touch-min);
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+  }
+
+  .actions button:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .actions button:disabled {
+    opacity: 0.6;
+  }
+
+  .actions .wide {
+    flex: 1;
+  }
+
+  .actions.export span {
+    flex: 1 0 100%;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .actions.export button {
+    flex: 1;
   }
 </style>

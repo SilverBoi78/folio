@@ -55,6 +55,23 @@ impl AttachmentStore {
         Ok(Some((bytes, mime)))
     }
 
+    pub fn mime(&self, id: &str) -> Result<Option<&'static str>> {
+        check_id(id)?;
+        let mut head = [0u8; 16];
+        let mut file = match fs::File::open(self.path_of(id)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let n = std::io::Read::read(&mut file, &mut head)?;
+        Ok(sniff_image(&head[..n]))
+    }
+
+    pub fn file(&self, id: &str) -> Result<PathBuf> {
+        check_id(id)?;
+        Ok(self.path_of(id))
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -70,6 +87,17 @@ fn check_id(id: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::InvalidAttachmentId)
+    }
+}
+
+pub fn extension(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/avif" => "avif",
+        _ => "bin",
     }
 }
 
@@ -115,6 +143,9 @@ mod tests {
         let (bytes, mime) = store.get(&a.id).unwrap().unwrap();
         assert_eq!(bytes, PNG);
         assert_eq!(mime, "image/png");
+        assert_eq!(store.mime(&a.id).unwrap(), Some("image/png"));
+        assert_eq!(store.mime(&"0".repeat(64)).unwrap(), None);
+        assert_eq!(fs::read(store.file(&a.id).unwrap()).unwrap(), PNG);
     }
 
     #[test]

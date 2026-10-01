@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getSchema } from '@tiptap/core';
-import { prosemirrorJSONToYDoc } from '@tiptap/y-tiptap';
+import { prosemirrorJSONToYDoc, yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { schemaExtensions } from '../editor/extensions';
@@ -25,6 +25,28 @@ const fixtureJson = {
     {
       type: 'bulletList',
       content: [{ type: 'listItem', content: [p(t('Bring '), t('the stove', [{ type: 'bold' }]), t(' '), link('p-stove'))] }],
+    },
+    p(
+      t('Mixed '),
+      t('bold', [{ type: 'bold' }]),
+      t(' '),
+      t('italic', [{ type: 'italic' }]),
+      t(' '),
+      t('struck', [{ type: 'strike' }]),
+      t(' '),
+      t('under', [{ type: 'underline' }]),
+      t(' and a '),
+      { type: 'text', text: 'link', marks: [{ type: 'link', attrs: { href: 'https://example.com/docs' } }] },
+    ),
+    {
+      type: 'orderedList',
+      attrs: { start: 3 },
+      content: [
+        {
+          type: 'listItem',
+          content: [p(t('Third')), { type: 'bulletList', content: [{ type: 'listItem', content: [p(t('Nested'))] }] }],
+        },
+      ],
     },
     {
       type: 'taskList',
@@ -76,6 +98,15 @@ describe('page extraction', () => {
     expect(content.tags).toEqual(expected.tags);
     expect(content.links.map((l) => ({ target: l.target, context: unmark(l.context) }))).toEqual(expected.links);
     expect(content.tasks.map((task) => ({ text: unmark(task.text), checked: task.checked }))).toEqual(expected.tasks);
+  });
+
+  it('opens pages the Rust Markdown importer writes', () => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, new Uint8Array(readFileSync(resolve(FIXTURES, 'page.imported.ydoc'))));
+    const schema = getSchema(schemaExtensions());
+    const imported = schema.nodeFromJSON(yXmlFragmentToProsemirrorJSON(doc.getXmlFragment('content')));
+    imported.check();
+    expect(imported.toJSON()).toEqual(schema.nodeFromJSON(fixtureJson).toJSON());
   });
 
   it('returns null for docs that are not pages', () => {

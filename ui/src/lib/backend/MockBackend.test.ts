@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
+import { readPages } from '../workspace/pages';
 import { MockBackend } from './MockBackend';
 
 function textOf(state: Uint8Array): string {
@@ -110,5 +111,28 @@ describe('MockBackend', () => {
     await backend.applyUpdate('ws', Y.encodeStateAsUpdate(meta));
     expect(await backend.search('stove')).toEqual([]);
     expect(await backend.backlinks('b')).toEqual([]);
+  });
+
+  it('imports a sample folder through the open workspace doc', async () => {
+    const backend = new MockBackend();
+    const { id } = await backend.localWorkspace();
+    const meta = new Y.Doc();
+    Y.applyUpdate(meta, await backend.openDoc(id, 'ui', (u) => Y.applyUpdate(meta, u)));
+
+    const result = await backend.importFolder();
+    const pages = readPages(meta);
+    expect(pages.map((p) => p.title).sort()).toEqual(['Ideas', 'Sample vault', 'Welcome']);
+    expect(pages.find((p) => p.title === 'Welcome')?.parentId).toBe(result?.rootId);
+    expect(await backend.backlinks(pages.find((p) => p.title === 'Ideas')!.id)).toHaveLength(1);
+  });
+
+  it('keeps the mirror status and tells listeners', async () => {
+    const backend = new MockBackend();
+    const seen: (string | null)[] = [];
+    backend.onMirrorStatus((s) => seen.push(s.folder));
+    expect((await backend.mirrorStatus()).folder).toBeNull();
+    await backend.chooseMirrorFolder();
+    await backend.stopMirror();
+    expect(seen).toEqual(['~/Documents/Folio mirror', null]);
   });
 });

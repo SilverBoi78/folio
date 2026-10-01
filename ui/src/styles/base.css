@@ -169,3 +169,56 @@ kbd {
   padding: 0;
   background: transparent;
 }
+
+@media print {
+  html,
+  body,
+  #app {
+    height: auto;
+  }
+
+  body {
+    overflow: visible;
+    background: #fff;
+    color: #000;
+  }
+
+  .sidebar,
+  .topbar,
+  .drawer-scrim,
+  .backlinks,
+  .banner,
+  .add-icon,
+  .drag-handle,
+  .floating-parking,
+  .editor-notice,
+  .menu,
+  .menu-backdrop,
+  .panel,
+  .backdrop {
+    display: none !important;
+  }
+
+  .shell,
+  .shell.with-sidebar {
+    display: block;
+  }
+
+  .main,
+  .scroll {
+    display: block;
+    overflow: visible !important;
+  }
+
+  .page {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  pre,
+  table,
+  figure,
+  .callout {
+    break-inside: avoid;
+  }
+}

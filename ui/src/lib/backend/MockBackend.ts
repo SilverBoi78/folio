@@ -1,8 +1,23 @@
 import * as Y from 'yjs';
-import type { AppInfo, AttachmentInfo, Backend, Backlink, SearchHit, TagCount, WorkspaceInfo } from './Backend';
+import { createPage, readPages } from '../workspace/pages';
+import type {
+  AppInfo,
+  AttachmentInfo,
+  Backend,
+  Backlink,
+  ExportFormat,
+  ExportResult,
+  ImportResult,
+  MirrorStatus,
+  SearchHit,
+  TagCount,
+  WorkspaceInfo,
+} from './Backend';
 import { MockIndex } from './mockIndex';
 
 const INDEX_DELAY_MS = 300;
+const MOCK_FOLDER = '~/Documents';
+const MIRROR_OFF: MirrorStatus = { folder: null, lastSynced: null, pages: 0, error: null, conflicts: [] };
 
 export class MockBackend implements Backend {
   readonly kind = 'mock';
@@ -14,6 +29,9 @@ export class MockBackend implements Backend {
   #unindexed = new Set<string>();
   #indexListeners = new Set<() => void>();
   #indexTimer: ReturnType<typeof setTimeout> | undefined;
+  #mirror: MirrorStatus = { ...MIRROR_OFF };
+  #mirrorListeners = new Set<(status: MirrorStatus) => void>();
+  readonly exports: { target: string; format: ExportFormat }[] = [];
 
   async appInfo(): Promise<AppInfo> {
     return { version: '0.1.0-mock', protocolVersion: 1, dataDir: null };
@@ -135,11 +153,98 @@ export class MockBackend implements Backend {
     for (const listener of this.#indexListeners) listener();
   }
 
+  async exportPage(pageId: string, format: ExportFormat): Promise<ExportResult | null> {
+    const meta = await this.#meta();
+    const title = readPages(meta).find((p) => p.id === pageId)?.title.trim() || 'Untitled';
+    this.exports.push({ target: pageId, format });
+    return { path: `${MOCK_FOLDER}/${title}.${format === 'markdown' ? 'md' : 'html'}`, pages: 1, images: 0 };
+  }
+
+  async exportWorkspace(format: ExportFormat): Promise<ExportResult | null> {
+    const meta = await this.#meta();
+    this.exports.push({ target: 'workspace', format });
+    return { path: `${MOCK_FOLDER}/${this.#workspace.name}`, pages: readPages(meta).length, images: 0 };
+  }
+
+  async importFolder(): Promise<ImportResult | null> {
+    const meta = await this.#meta();
+    const before = Y.encodeStateVector(meta);
+    const [root, welcome, ideas] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    createPage(meta, { id: root, title: 'Sample vault' });
+    createPage(meta, { id: welcome, parentId: root, title: 'Welcome' });
+    createPage(meta, { id: ideas, parentId: root, title: 'Ideas' });
+    await this.applyUpdate(welcome, pageUpdate([['Imported from Markdown. See ', ideas, ' #imported']]));
+    await this.applyUpdate(ideas, pageUpdate([['Ideas live here.']]));
+    await this.applyUpdate(this.#workspace.id, Y.encodeStateAsUpdate(meta, before));
+    return { pages: 3, images: 0, rootId: root, skipped: [] };
+  }
+
+  async mirrorStatus(): Promise<MirrorStatus> {
+    return { ...this.#mirror };
+  }
+
+  async chooseMirrorFolder(): Promise<MirrorStatus | null> {
+    const meta = await this.#meta();
+    this.#setMirror({
+      folder: `${MOCK_FOLDER}/Folio mirror`,
+      lastSynced: Date.now(),
+      pages: readPages(meta).filter((p) => p.trashedAt === null).length,
+      error: null,
+      conflicts: [],
+    });
+    return { ...this.#mirror };
+  }
+
+  async stopMirror(): Promise<void> {
+    this.#setMirror({ ...MIRROR_OFF });
+  }
+
+  async openMirrorFolder(): Promise<void> {}
+
+  onMirrorStatus(listener: (status: MirrorStatus) => void): () => void {
+    this.#mirrorListeners.add(listener);
+    return () => this.#mirrorListeners.delete(listener);
+  }
+
+  async print(): Promise<void> {
+    window.print();
+  }
+
+  #setMirror(status: MirrorStatus) {
+    this.#mirror = status;
+    for (const listener of this.#mirrorListeners) listener({ ...status });
+  }
+
+  async #meta(): Promise<Y.Doc> {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, await this.loadDoc(this.#workspace.id));
+    return doc;
+  }
+
   async openExternal(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener');
   }
 
   async setWindowTheme(): Promise<void> {}
+}
+
+function pageUpdate(paragraphs: string[][]): Uint8Array {
+  const doc = new Y.Doc();
+  const content = doc.getXmlFragment('content');
+  for (const parts of paragraphs) {
+    const p = new Y.XmlElement('paragraph');
+    content.push([p]);
+    parts.forEach((part, i) => {
+      if (i % 2 === 0) {
+        p.push([new Y.XmlText(part)]);
+      } else {
+        const link = new Y.XmlElement('pageLink');
+        link.setAttribute('pageId', part);
+        p.push([link]);
+      }
+    });
+  }
+  return Y.encodeStateAsUpdate(doc);
 }
 
 function checkId(docId: string) {

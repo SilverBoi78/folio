@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use yrs::types::text::YChange;
 use yrs::{
@@ -17,6 +17,7 @@ pub struct PageEntry {
     pub title: String,
     pub icon: String,
     pub parent_id: Option<String>,
+    pub order: String,
     pub kind: String,
     pub created_at: i64,
     pub trashed_at: Option<i64>,
@@ -55,6 +56,7 @@ pub fn page_entries(doc: &Doc) -> Option<Vec<PageEntry>> {
             title: map_string(&txn, &entry, "title").unwrap_or_default(),
             icon: map_string(&txn, &entry, "icon").unwrap_or_default(),
             parent_id: map_string(&txn, &entry, "parentId"),
+            order: map_string(&txn, &entry, "order").unwrap_or_default(),
             kind: map_string(&txn, &entry, "kind").unwrap_or_else(|| "page".into()),
             created_at: map_number(&txn, &entry, "createdAt").unwrap_or(0),
             trashed_at: map_number(&txn, &entry, "trashedAt"),
@@ -62,6 +64,29 @@ pub fn page_entries(doc: &Doc) -> Option<Vec<PageEntry>> {
     }
     entries.sort_by(|a, b| a.id.cmp(&b.id));
     Some(entries)
+}
+
+pub fn trashed_ids(entries: &[PageEntry]) -> HashSet<&str> {
+    let by_id: HashMap<&str, &PageEntry> = entries.iter().map(|e| (e.id.as_str(), e)).collect();
+    let mut trashed = HashSet::new();
+    for entry in entries {
+        let mut seen = HashSet::new();
+        let mut current = Some(entry);
+        while let Some(page) = current {
+            if !seen.insert(page.id.as_str()) {
+                break;
+            }
+            if page.trashed_at.is_some() {
+                trashed.insert(entry.id.as_str());
+                break;
+            }
+            current = page
+                .parent_id
+                .as_deref()
+                .and_then(|parent| by_id.get(parent).copied());
+        }
+    }
+    trashed
 }
 
 pub fn page_content(doc: &Doc) -> Option<PageContent> {

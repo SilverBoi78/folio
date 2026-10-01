@@ -32,6 +32,29 @@ export interface TagCount {
   count: number;
 }
 
+export type ExportFormat = 'markdown' | 'html';
+
+export interface ExportResult {
+  path: string;
+  pages: number;
+  images: number;
+}
+
+export interface ImportResult {
+  pages: number;
+  images: number;
+  rootId: string | null;
+  skipped: string[];
+}
+
+export interface MirrorStatus {
+  folder: string | null;
+  lastSynced: number | null;
+  pages: number;
+  error: string | null;
+  conflicts: string[];
+}
+
 export interface Backend {
   readonly kind: 'tauri' | 'mock';
 
@@ -64,6 +87,24 @@ export interface Backend {
   rebuildIndex(): Promise<void>;
 
   onIndexChanged(listener: () => void): () => void;
+
+  exportPage(pageId: string, format: ExportFormat): Promise<ExportResult | null>;
+
+  exportWorkspace(format: ExportFormat): Promise<ExportResult | null>;
+
+  importFolder(): Promise<ImportResult | null>;
+
+  mirrorStatus(): Promise<MirrorStatus>;
+
+  chooseMirrorFolder(): Promise<MirrorStatus | null>;
+
+  stopMirror(): Promise<void>;
+
+  openMirrorFolder(): Promise<void>;
+
+  onMirrorStatus(listener: (status: MirrorStatus) => void): () => void;
+
+  print(): Promise<void>;
 
   openExternal(url: string): Promise<void>;
 

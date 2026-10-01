@@ -3,6 +3,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { TagCount } from './backend';
 import { dropTarget, stepTarget, type DropZone } from './components/tree';
 import { normalizeTag } from './index/tags';
+import { exportPage, printPage } from './portability';
 import type { Workspace } from './workspace/workspace.svelte';
 
 const LAST_PAGE_KEY = 'folio.lastPage';
@@ -22,7 +23,10 @@ export type PageAction =
   | 'outdent'
   | 'trash'
   | 'restore'
-  | 'delete-forever';
+  | 'delete-forever'
+  | 'export-markdown'
+  | 'export-html'
+  | 'print';
 
 export class AppUi {
   currentId = $state<string | null>(null);
@@ -157,6 +161,15 @@ export class AppUi {
         break;
       case 'restore':
         ws.restore(pageId);
+        break;
+      case 'export-markdown':
+        await exportPage(this, pageId, 'markdown');
+        break;
+      case 'export-html':
+        await exportPage(this, pageId, 'html');
+        break;
+      case 'print':
+        if (this.currentId === pageId) await printPage(this);
         break;
       case 'delete-forever': {
         const removed = this.currentId === pageId || ws.ancestors(this.currentId ?? '').some((p) => p.id === pageId);

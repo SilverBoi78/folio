@@ -97,6 +97,21 @@ export class Workspace {
     return match?.id ?? null;
   }
 
+  whenPage(id: string, timeoutMs = 5000): Promise<boolean> {
+    if (this.byId.has(id)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const done = (found: boolean) => {
+        clearTimeout(timer);
+        off();
+        resolve(found);
+      };
+      const off = this.onChange(() => {
+        if (this.pages.some((p) => p.id === id)) done(true);
+      });
+      const timer = setTimeout(() => done(false), timeoutMs);
+    });
+  }
+
   onChange(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);

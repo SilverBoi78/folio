@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::store::DEFAULT_COMPACT_THRESHOLD;
@@ -21,6 +21,7 @@ pub struct DocHub {
     subscribers: HashMap<String, Vec<(String, Listener)>>,
     dirty: HashMap<String, Instant>,
     unindexed: HashMap<String, Instant>,
+    changed: HashSet<String>,
     queue_loaded: bool,
 }
 
@@ -31,6 +32,7 @@ impl DocHub {
             subscribers: HashMap::new(),
             dirty: HashMap::new(),
             unindexed: HashMap::new(),
+            changed: HashSet::new(),
             queue_loaded: false,
         }
     }
@@ -86,6 +88,7 @@ impl DocHub {
             self.dirty.insert(doc_id.to_owned(), now);
         }
         self.unindexed.insert(doc_id.to_owned(), now);
+        self.changed.insert(doc_id.to_owned());
 
         if let Some(subs) = self.subscribers.get_mut(doc_id) {
             subs.retain(|(id, listener)| Some(id.as_str()) == origin || listener(update));
@@ -101,7 +104,12 @@ impl DocHub {
         self.subscribers.remove(doc_id);
         self.dirty.remove(doc_id);
         self.unindexed.remove(doc_id);
+        self.changed.insert(doc_id.to_owned());
         Ok(())
+    }
+
+    pub fn take_changed(&mut self) -> HashSet<String> {
+        std::mem::take(&mut self.changed)
     }
 
     pub fn index_idle(&mut self, now: Instant, delay: Duration) -> IndexRun {
@@ -337,6 +345,18 @@ mod tests {
         assert_eq!(hub.store().pending_updates(ID).unwrap(), 0);
         assert_eq!(hub.store().pending_updates(other).unwrap(), 0);
         assert_eq!(hub.compact_all().unwrap(), 0);
+    }
+
+    #[test]
+    fn reports_changed_docs_once() {
+        let mut hub = hub();
+        let other = "0199a0c4-0000-7000-8000-0000000000b2";
+        hub.apply_update(ID, &update_with_text("a"), None).unwrap();
+        hub.apply_update(ID, &update_with_text("b"), None).unwrap();
+        hub.delete(other).unwrap();
+        let changed = hub.take_changed();
+        assert_eq!(changed, HashSet::from([ID.to_owned(), other.to_owned()]));
+        assert!(hub.take_changed().is_empty());
     }
 
     #[test]

@@ -1,10 +1,18 @@
-use serde::{Serialize, Serializer};
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize, Serializer};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
-use folio_core::{Backlink, SearchHit, TagCount};
+use folio_core::export::{self, Format};
+use folio_core::{Backlink, SearchHit, TagCount, import};
 
-use crate::{AppState, report_index_run};
+use crate::mirror::{Mirror, MirrorError, MirrorStatus};
+use crate::{AppState, MIRROR_FOLDER_KEY, announce_mirror, report_index_run};
+
+const WORKSPACE_NAME: &str = "My Notes";
 
 const DEFAULT_SEARCH_LIMIT: usize = 30;
 const MAX_SEARCH_LIMIT: usize = 200;
@@ -20,6 +28,12 @@ pub enum CommandError {
     BadRequest(String),
     #[error("the document store is unavailable after an earlier crash; restart Folio")]
     StorePoisoned,
+    #[error(transparent)]
+    Mirror(#[from] MirrorError),
+    #[error("file error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Platform(String),
 }
 
 impl Serialize for CommandError {
@@ -62,7 +76,7 @@ pub async fn local_workspace(state: State<'_, AppState>) -> CommandResult<Worksp
     let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
     Ok(WorkspaceInfo {
         id: hub.store().local_workspace_id()?,
-        name: "My Notes".into(),
+        name: WORKSPACE_NAME.into(),
     })
 }
 
@@ -200,6 +214,254 @@ pub async fn rebuild_index<R: Runtime>(
     };
     report_index_run(&app, &run);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn mirror_status(state: State<'_, AppState>) -> CommandResult<MirrorStatus> {
+    let mirror = state
+        .mirror
+        .lock()
+        .map_err(|_| CommandError::StorePoisoned)?;
+    Ok(mirror
+        .as_ref()
+        .map(|m| m.status().clone())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn choose_mirror_folder<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<MirrorStatus>> {
+    let picker = app
+        .dialog()
+        .file()
+        .set_title("Choose an empty folder for the Markdown mirror")
+        .set_parent(&window);
+    let Some(folder) = blocking(move || picker.blocking_pick_folder()).await? else {
+        return Ok(None);
+    };
+    let folder = file_path(folder)?;
+    Mirror::check_folder(&folder)?;
+    let mirror = Mirror::open(&folder)?;
+    {
+        let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+        hub.store()
+            .set_setting(MIRROR_FOLDER_KEY, &folder.display().to_string())?;
+    }
+    let status = mirror.status().clone();
+    *state
+        .mirror
+        .lock()
+        .map_err(|_| CommandError::StorePoisoned)? = Some(mirror);
+    announce_mirror(&app, &status);
+    Ok(Some(status))
+}
+
+#[tauri::command]
+pub async fn stop_mirror<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> CommandResult<()> {
+    {
+        let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+        hub.store().set_setting(MIRROR_FOLDER_KEY, "")?;
+    }
+    *state
+        .mirror
+        .lock()
+        .map_err(|_| CommandError::StorePoisoned)? = None;
+    announce_mirror(&app, &MirrorStatus::default());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_mirror_folder<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> CommandResult<()> {
+    let folder = {
+        let mirror = state
+            .mirror
+            .lock()
+            .map_err(|_| CommandError::StorePoisoned)?;
+        mirror.as_ref().map(|m| m.root().to_path_buf())
+    };
+    let Some(folder) = folder else {
+        return Err(CommandError::BadRequest(
+            "the Markdown mirror is off".into(),
+        ));
+    };
+    app.opener()
+        .open_path(folder.display().to_string(), None::<&str>)
+        .map_err(|e| CommandError::Platform(e.to_string()))
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportFormat {
+    Markdown,
+    Html,
+}
+
+impl From<ExportFormat> for Format {
+    fn from(f: ExportFormat) -> Self {
+        match f {
+            ExportFormat::Markdown => Format::Markdown,
+            ExportFormat::Html => Format::Html,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportResult {
+    path: String,
+    pages: usize,
+    images: usize,
+}
+
+#[tauri::command]
+pub async fn export_page<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    page_id: String,
+    format: ExportFormat,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<ExportResult>> {
+    let format = Format::from(format);
+    let page = {
+        let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+        export::single_page(
+            hub.store(),
+            &state.attachments,
+            &state.workspace_id,
+            &page_id,
+            format,
+        )?
+    };
+    let (label, ext) = match format {
+        Format::Markdown => ("Markdown", "md"),
+        Format::Html => ("Web page", "html"),
+    };
+    let dialog = app
+        .dialog()
+        .file()
+        .set_title("Export page")
+        .set_file_name(&page.file_name)
+        .add_filter(label, &[ext])
+        .set_parent(&window);
+    let Some(file) = blocking(move || dialog.blocking_save_file()).await? else {
+        return Ok(None);
+    };
+    let file = file_path(file)?;
+    let summary = export::write_single(&page, &state.attachments, &file)?;
+    Ok(Some(ExportResult {
+        path: file.display().to_string(),
+        pages: summary.pages,
+        images: summary.images,
+    }))
+}
+
+#[tauri::command]
+pub async fn export_workspace<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    format: ExportFormat,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<ExportResult>> {
+    let format = Format::from(format);
+    let dialog = app
+        .dialog()
+        .file()
+        .set_title("Choose where to put the export")
+        .set_parent(&window);
+    let Some(parent) = blocking(move || dialog.blocking_pick_folder()).await? else {
+        return Ok(None);
+    };
+    let parent = file_path(parent)?;
+    let bundle = {
+        let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+        export::workspace(
+            hub.store(),
+            &state.attachments,
+            &state.workspace_id,
+            WORKSPACE_NAME,
+            format,
+        )?
+    };
+    let dest = export::unique_dir(&parent, WORKSPACE_NAME);
+    let summary = export::write_bundle(&bundle, &state.attachments, &dest)?;
+    Ok(Some(ExportResult {
+        path: dest.display().to_string(),
+        pages: summary.pages,
+        images: summary.images,
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pages: usize,
+    images: usize,
+    root_id: Option<String>,
+    skipped: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn import_folder<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<ImportResult>> {
+    let dialog = app
+        .dialog()
+        .file()
+        .set_title("Choose a folder of Markdown notes")
+        .set_parent(&window);
+    let Some(folder) = blocking(move || dialog.blocking_pick_folder()).await? else {
+        return Ok(None);
+    };
+    let folder = file_path(folder)?;
+    let name = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Imported notes".into());
+    let report = {
+        let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+        import::import_folder(
+            &mut hub,
+            &state.attachments,
+            &state.workspace_id,
+            &folder,
+            Some(&name),
+        )?
+    };
+    Ok(Some(ImportResult {
+        pages: report.pages,
+        images: report.images,
+        root_id: report.root,
+        skipped: report.skipped,
+    }))
+}
+
+#[tauri::command]
+pub async fn print_page<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<()> {
+    window
+        .print()
+        .map_err(|e| CommandError::Platform(e.to_string()))
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> CommandResult<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| CommandError::Platform(e.to_string()))
+}
+
+fn file_path(path: tauri_plugin_dialog::FilePath) -> CommandResult<PathBuf> {
+    path.into_path()
+        .map_err(|e| CommandError::Platform(e.to_string()))
 }
 
 fn with_fresh_index<R: Runtime, T>(

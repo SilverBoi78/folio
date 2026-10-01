@@ -4,6 +4,7 @@
   import type { AppearanceStore } from '../appearance.svelte';
   import type { AppInfo, Backend } from '../backend';
   import { buildCommands } from '../commands';
+  import { printPage } from '../portability';
   import type { SaveState, SyncedDoc } from '../sync/SyncedDoc';
   import { AppUi, setAppUi } from '../ui.svelte';
   import type { Workspace } from '../workspace/workspace.svelte';
@@ -58,6 +59,18 @@
       drawerOpen = false;
     };
     media?.addEventListener('change', onChange);
+    const root = document.documentElement;
+    let screenTheme: string | null = null;
+    const beforePrint = () => {
+      screenTheme = root.getAttribute('data-theme');
+      root.setAttribute('data-theme', 'light');
+    };
+    const afterPrint = () => {
+      if (screenTheme) root.setAttribute('data-theme', screenTheme);
+      screenTheme = null;
+    };
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
     const unsubscribe = workspace.meta.onSaveState((s) => (metaState = s));
     const stopIndex = backend.onIndexChanged(() => void ui.refreshIndexed());
     void ui.refreshIndexed();
@@ -67,6 +80,8 @@
       .catch(() => (info = null));
     return () => {
       media?.removeEventListener('change', onChange);
+      window.removeEventListener('beforeprint', beforePrint);
+      window.removeEventListener('afterprint', afterPrint);
       unsubscribe();
       stopIndex();
     };
@@ -125,6 +140,9 @@
       e.preventDefault();
       ui.openSearch(ui.searchQuery ?? '');
       tick().then(() => document.querySelector<HTMLInputElement>('.search input')?.focus());
+    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      if (ui.currentId && ui.searchQuery === null) void printPage(ui);
     } else if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
       e.preventDefault();
       openSettings();
