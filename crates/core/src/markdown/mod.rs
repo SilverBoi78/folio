@@ -175,6 +175,10 @@ pub fn summary_text(inlines: &[Inline], ctx: &dyn LinkContext) -> String {
                 Some(page) => out.push_str(display_title(&page.title)),
                 None => out.push_str(DELETED_PAGE),
             },
+            Inline::DueDate(date) => {
+                out.push('@');
+                out.push_str(date);
+            }
         }
     }
     out
@@ -484,6 +488,12 @@ fn render_inline(inlines: &[Inline], ctx: &dyn LinkContext, mode: Mode) -> Strin
                 out.push_str(&wikilink(ctx, id, mode));
                 line_start = false;
             }
+            Inline::DueDate(date) => {
+                close_all(&mut out, &mut stack);
+                out.push('@');
+                out.push_str(&escape_text(date, false, mode));
+                line_start = false;
+            }
             Inline::HardBreak => {
                 close_all(&mut out, &mut stack);
                 match mode {
@@ -741,7 +751,12 @@ pub(crate) mod tests {
                 },
                 TaskItem {
                     checked: false,
-                    content: vec![p(vec![t("open "), Inline::PageLink("p2".into())])],
+                    content: vec![p(vec![
+                        t("open "),
+                        Inline::PageLink("p2".into()),
+                        t(" by "),
+                        Inline::DueDate("2026-10-05".into()),
+                    ])],
                 },
             ]),
             Block::Blockquote(vec![p(vec![
@@ -780,7 +795,7 @@ pub(crate) mod tests {
                  See [[Gear list]] and [[What Why|What? Why]]\n\n\
                  - one\n- two\n  - nested\n\n\
                  3. three\n4. four\n\n\
-                 - [x] done\n- [ ] open [[Projects/Notes]]\n\n\
+                 - [x] done\n- [ ] open [[Projects/Notes]] by @2026-10-05\n\n\
                  > Line one\\\n> line two\n\n\
                  ````js\nconst a = '```';\nconst b = '#notatag';\n````\n\n\
                  > [!warning] ⚠️\n> Careful\n>\n> Really\n\n\

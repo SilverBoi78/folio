@@ -15,6 +15,7 @@ use crate::markdown::{self, LinkContext, LinkedPage, display_title, frontmatter}
 use crate::{DocStore, Result, html};
 
 pub const FRONTMATTER_KEYS: &[&str] = &["id", "created", "title", "icon"];
+pub const TEMPLATE_KEY: &str = "template";
 const INDEX_STEM: &str = "index";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,7 +323,15 @@ pub fn markdown_file(
     if !page.icon.is_empty() {
         fm.push(("icon".into(), Any::from(page.icon.as_str())));
     }
-    fm.extend(props.iter().cloned());
+    if page.template {
+        fm.push((TEMPLATE_KEY.into(), Any::Bool(true)));
+    }
+    fm.extend(
+        props
+            .iter()
+            .filter(|(key, _)| !(page.template && key == TEMPLATE_KEY))
+            .cloned(),
+    );
     let body = markdown::to_markdown(blocks, ctx);
     let fm = frontmatter::write(&fm);
     if body.is_empty() {
@@ -453,6 +462,7 @@ pub fn single_page(
         id: page_id.to_owned(),
         title: entry.map(|e| e.title.trim().to_owned()).unwrap_or_default(),
         icon: entry.map(|e| e.icon.clone()).unwrap_or_default(),
+        template: entry.is_some_and(|e| e.kind == "template"),
         created_at: entry.map_or(0, |e| e.created_at),
         dir: Vec::new(),
         stem: String::new(),

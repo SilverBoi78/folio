@@ -1,9 +1,12 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
-import type { TagCount } from './backend';
+import type { TagCount, TaskEntry } from './backend';
 import { dropTarget, stepTarget, type DropZone } from './components/tree';
+import { today } from './dates';
 import { normalizeTag } from './index/tags';
 import { exportPage, printPage } from './portability';
+import { SyncedDoc } from './sync/SyncedDoc';
+import { setTaskChecked } from './tasks/tasks';
 import type { Workspace } from './workspace/workspace.svelte';
 
 const LAST_PAGE_KEY = 'folio.lastPage';
@@ -27,7 +30,10 @@ export type PageAction =
   | 'delete-forever'
   | 'export-markdown'
   | 'export-html'
-  | 'print';
+  | 'print'
+  | 'make-template'
+  | 'unmake-template'
+  | 'use-template';
 
 export class AppUi {
   currentId = $state<string | null>(null);
@@ -37,6 +43,9 @@ export class AppUi {
   iconPicker = $state<{ pageId: string; anchor: HTMLElement } | null>(null);
   drag = $state<{ id: string; overId: string | null; zone: DropZone | null } | null>(null);
   focusTitleFor = $state<string | null>(null);
+  focusBodyFor = $state<string | null>(null);
+  revealTask = $state<{ pageId: string; position: number } | null>(null);
+  tasksOpen = $state(false);
   recent = $state<string[]>(readJson<string[]>(RECENT_KEY) ?? []);
   palette = $state<'pages' | 'commands' | null>(null);
   searchQuery = $state<string | null>(null);
@@ -47,6 +56,7 @@ export class AppUi {
   sidebarRequests = $state(0);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   #indexRequest = 0;
+  #daily: Promise<void> | null = null;
 
   constructor(readonly workspace: Workspace) {
     const last = readJson<string>(LAST_PAGE_KEY);
@@ -57,6 +67,7 @@ export class AppUi {
   open(id: string | null) {
     this.currentId = id;
     this.searchQuery = null;
+    this.tasksOpen = false;
     if (id) {
       for (const a of this.workspace.ancestors(id)) this.expanded.add(a.id);
       this.#saveExpanded();
@@ -77,7 +88,68 @@ export class AppUi {
 
   openSearch(query = '') {
     this.palette = null;
+    this.tasksOpen = false;
     this.searchQuery = query;
+  }
+
+  openTasks() {
+    this.palette = null;
+    this.searchQuery = null;
+    this.tasksOpen = true;
+  }
+
+  openTask(task: Pick<TaskEntry, 'pageId' | 'position'>) {
+    this.revealTask = { pageId: task.pageId, position: task.position };
+    this.open(task.pageId);
+  }
+
+  async setTaskDone(task: TaskEntry, checked: boolean): Promise<boolean> {
+    try {
+      const synced = await SyncedDoc.open(this.workspace.backend, task.pageId);
+      try {
+        if (setTaskChecked(synced.doc, task, checked)) return true;
+      } finally {
+        await synced.close();
+      }
+      this.notify('That task changed on its page. Open the page to check it off.');
+    } catch (e) {
+      this.notify(`Couldn't update the task: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return false;
+  }
+
+  openDaily(date = today()): Promise<void> {
+    this.#daily ??= (async () => {
+      try {
+        const id = await this.workspace.createDailyNote(date);
+        const journal = this.workspace.journalId;
+        if (journal) {
+          this.expanded.add(journal);
+          this.#saveExpanded();
+        }
+        this.open(id);
+        this.focusBodyFor = id;
+      } catch (e) {
+        this.notify(`Couldn't open the daily note: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        this.#daily = null;
+      }
+    })();
+    return this.#daily;
+  }
+
+  async newFromTemplate(templateId: string, parentId: string | null = null): Promise<string | null> {
+    try {
+      const id = await this.workspace.createFromTemplate(templateId, { parentId });
+      if (parentId) this.expanded.add(parentId);
+      this.expand(id);
+      this.open(id);
+      this.focusTitleFor = id;
+      return id;
+    } catch (e) {
+      this.notify(`Couldn't use that template: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
   }
 
   filterByTag(tag: string | null) {
@@ -130,6 +202,11 @@ export class AppUi {
       this.notify(`Couldn't create the database: ${e instanceof Error ? e.message : String(e)}`);
       return null;
     }
+  }
+
+  expand(id: string) {
+    this.expanded.add(id);
+    this.#saveExpanded();
   }
 
   toggleExpanded(id: string) {
@@ -192,6 +269,17 @@ export class AppUi {
         break;
       case 'print':
         if (this.currentId === pageId) await printPage(this);
+        break;
+      case 'make-template':
+        ws.setKind(pageId, 'template');
+        this.notify('This page is now a template. Use it from “New from template” or by typing / on any page.');
+        break;
+      case 'unmake-template':
+        ws.setKind(pageId, 'page');
+        if (ws.settings.dailyTemplateId === pageId) ws.setSetting('dailyTemplateId', null);
+        break;
+      case 'use-template':
+        await this.newFromTemplate(pageId);
         break;
       case 'delete-forever': {
         const removed = this.currentId === pageId || ws.ancestors(this.currentId ?? '').some((p) => p.id === pageId);

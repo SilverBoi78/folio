@@ -10,14 +10,14 @@ Linux and Windows.
 
 | Path | What it is |
 |---|---|
-| `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks, page properties), full-text search, database queries, and Markdown/HTML import and export. No desktop dependencies. |
+| `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks and due dates, page properties), full-text search, database queries, and Markdown/HTML import and export. No desktop dependencies. |
 | `crates/protocol` | Wire types and version constants shared by client and server. |
 | `crates/sync` | Client sync engine (Phase 8). |
 | `crates/server` | Self-hosted sync server (Phase 7). |
 | `apps/desktop/src-tauri` | The Tauri 2 desktop app, a thin layer over the crates, plus the Markdown mirror writer. |
 | `ui` | Svelte 5 frontend. It talks to Rust only through `ui/src/lib/backend/Backend.ts`. |
 | `design/mockups` | The Phase 0 look book. |
-| `docs` | `schema.md`: the editor's nodes and marks, and how databases are stored, shared with the Rust side. |
+| `docs` | `schema.md`: the editor's nodes and marks, how databases, templates and daily notes are stored, shared with the Rust side. |
 
 ## Development
 
@@ -30,6 +30,9 @@ npm install          # once
 npm run dev          # run the desktop app with hot reload
 npm run dev -w ui    # run only the UI in a browser, with an in-memory MockBackend
 ```
+
+The browser preview starts like a first launch, with the welcome page and starter templates. Add `?blank` to the
+URL to start from an empty workspace instead; the Playwright tests do this.
 
 The editor's nodes and marks, how they map to Markdown, and what the indexer reads from them are listed in
 [docs/schema.md](docs/schema.md). After changing the editor schema, regenerate the shared test fixtures with

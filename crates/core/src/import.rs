@@ -6,7 +6,7 @@ use yrs::{Any, Doc, Map, MapPrelim, ReadTxn, StateVector, Transact};
 
 use crate::attachments::AttachmentStore;
 use crate::blocks::{self, PageBody};
-use crate::export::FRONTMATTER_KEYS;
+use crate::export::{FRONTMATTER_KEYS, TEMPLATE_KEY};
 use crate::markdown::frontmatter;
 use crate::markdown::parse::{self, Resolver};
 use crate::{DocHub, Result, order_key, time};
@@ -28,6 +28,7 @@ struct Note {
     id: String,
     title: String,
     icon: String,
+    template: bool,
     created_at: i64,
     props: BTreeMap<String, Any>,
     body: String,
@@ -37,6 +38,7 @@ struct NewPage {
     id: String,
     title: String,
     icon: String,
+    kind: &'static str,
     parent: Option<String>,
     sort_name: String,
     created_at: i64,
@@ -102,6 +104,7 @@ pub fn import_folder(
                     id: id.clone(),
                     title: name.to_owned(),
                     icon: String::new(),
+                    kind: "page",
                     parent: parent.clone(),
                     sort_name: name.to_lowercase(),
                     created_at: now,
@@ -117,6 +120,7 @@ pub fn import_folder(
             id: note.id.clone(),
             title: note.title.clone(),
             icon: note.icon.clone(),
+            kind: if note.template { "template" } else { "page" },
             parent: folder_parent(&folder_pages, dir_part, root_id.as_deref()),
             sort_name: strip_ext(file).to_lowercase(),
             created_at: note.created_at,
@@ -150,6 +154,7 @@ pub fn import_folder(
             id: root.clone(),
             title: title.to_owned(),
             icon: String::new(),
+            kind: "page",
             parent: None,
             sort_name: String::new(),
             created_at: now,
@@ -268,8 +273,10 @@ fn read_note(
     let mut created = None;
     let mut title = None;
     let mut icon = String::new();
+    let mut template = false;
     for (key, value) in yaml.map(frontmatter::parse).unwrap_or_default() {
         match (key.as_str(), &value) {
+            (TEMPLATE_KEY, Any::Bool(true)) => template = true,
             ("id", Any::String(s)) => fm_id = Some(s.to_string()),
             ("created", Any::String(s)) => created = time::parse_iso(s),
             ("title", Any::String(s)) => title = Some(s.to_string()),
@@ -300,6 +307,7 @@ fn read_note(
         id,
         title: title.unwrap_or_else(|| strip_ext(file).to_owned()),
         icon,
+        template,
         created_at: created.or(modified).unwrap_or_else(time::now_ms),
         props,
         body: body.to_owned(),
@@ -354,7 +362,7 @@ fn add_pages(
                         ("icon".to_owned(), Any::from(page.icon.as_str())),
                         ("parentId".to_owned(), parent),
                         ("order".to_owned(), Any::from(order)),
-                        ("kind".to_owned(), Any::from("page")),
+                        ("kind".to_owned(), Any::from(page.kind)),
                         ("createdAt".to_owned(), Any::from(page.created_at as f64)),
                         ("trashedAt".to_owned(), Any::Null),
                     ]),

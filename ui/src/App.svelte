@@ -3,6 +3,7 @@
   import { AppearanceStore } from './lib/appearance.svelte';
   import { createBackend } from './lib/backend';
   import Shell from './lib/components/Shell.svelte';
+  import { welcome } from './lib/workspace/starter';
   import { Workspace } from './lib/workspace/workspace.svelte';
 
   const backend = createBackend();
@@ -15,7 +16,14 @@
 
   onMount(() => {
     Workspace.open(backend)
-      .then((ws) => (workspace = ws))
+      .then(async (ws) => {
+        try {
+          await welcome(ws);
+        } catch (e) {
+          console.error('Folio: the welcome pages could not be added', e);
+        }
+        workspace = ws;
+      })
       .catch((e) => (error = e instanceof Error ? e.message : String(e)));
   });
 </script>

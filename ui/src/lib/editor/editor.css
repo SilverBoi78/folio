@@ -687,3 +687,67 @@
 .menu-icon.emo {
   font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
 }
+
+.prose .due {
+  margin: 0 1px;
+  cursor: pointer;
+  text-decoration: none;
+  vertical-align: 1px;
+}
+
+.prose .due:hover {
+  filter: brightness(1.08);
+}
+
+.prose .due.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.due-menu {
+  width: min(320px, calc(100vw - 16px));
+}
+
+.menu-hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.due-actions {
+  display: flex;
+  gap: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.due-actions button {
+  flex: 1;
+  justify-content: center;
+  gap: 6px;
+}
+
+.prose .template-var {
+  padding: 0 2px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.prose li.revealed {
+  border-radius: var(--radius-sm);
+  animation: reveal 1.6s var(--ease);
+}
+
+@keyframes reveal {
+  0%,
+  40% {
+    background: var(--accent-soft);
+  }
+  100% {
+    background: transparent;
+  }
+}

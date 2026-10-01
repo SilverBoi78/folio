@@ -25,6 +25,28 @@ pub fn civil_date(ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+pub fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !b
+            .iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    {
+        return false;
+    }
+    let (Ok(y), Ok(m), Ok(d)) = (
+        s[..4].parse::<i64>(),
+        s[5..7].parse::<u32>(),
+        s[8..].parse::<u32>(),
+    ) else {
+        return false;
+    };
+    (1..=12).contains(&m) && d >= 1 && civil_from_days(days_from_civil(y, m, d)) == (y, m, d)
+}
+
 pub fn parse_iso(s: &str) -> Option<i64> {
     let s = s.trim();
     let date = s.get(..10)?;
@@ -106,6 +128,25 @@ mod tests {
         assert_eq!(format_iso(951_782_400_000), "2000-02-29T00:00:00Z");
         for ms in [0, 1_790_000_000_000, 951_782_400_000, -86_400_000] {
             assert_eq!(parse_iso(&format_iso(ms)), Some(ms));
+        }
+    }
+
+    #[test]
+    fn checks_calendar_dates() {
+        for good in ["2026-10-05", "2024-02-29", "1999-12-31"] {
+            assert!(is_date(good), "{good}");
+        }
+        for bad in [
+            "2026-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-04-31",
+            "2026-4-03",
+            "2026-10-05T10:00",
+            "+026-10-05",
+            "",
+        ] {
+            assert!(!is_date(bad), "{bad}");
         }
     }
 

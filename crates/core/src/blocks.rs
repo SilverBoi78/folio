@@ -44,6 +44,7 @@ pub struct Cell {
 pub enum Inline {
     Text(String, Marks),
     PageLink(String),
+    DueDate(String),
     HardBreak,
 }
 
@@ -92,7 +93,7 @@ pub fn plain_text(inlines: &[Inline]) -> String {
         match inline {
             Inline::Text(s, _) => out.push_str(s),
             Inline::HardBreak => out.push(' '),
-            Inline::PageLink(_) => {}
+            Inline::PageLink(_) | Inline::DueDate(_) => {}
         }
     }
     out
@@ -260,6 +261,11 @@ fn read_inline<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Vec<Inline> {
                 "pageLink" => {
                     if let Some(id) = attr_string(txn, &inner, "pageId") {
                         out.push(Inline::PageLink(id));
+                    }
+                }
+                "dueDate" => {
+                    if let Some(date) = attr_string(txn, &inner, "date") {
+                        out.push(Inline::DueDate(date));
                     }
                 }
                 "hardBreak" => out.push(Inline::HardBreak),
@@ -492,6 +498,11 @@ fn write_inline(txn: &mut TransactionMut, el: &XmlElementRef, inlines: &[Inline]
                 let link = el.push_back(txn, XmlElementPrelim::empty("pageLink"));
                 link.insert_attribute(txn, "pageId", id.as_str());
             }
+            Inline::DueDate(date) => {
+                flush(txn, &mut runs);
+                let due = el.push_back(txn, XmlElementPrelim::empty("dueDate"));
+                due.insert_attribute(txn, "date", date.as_str());
+            }
             Inline::HardBreak => {
                 flush(txn, &mut runs);
                 el.push_back(txn, XmlElementPrelim::empty("hardBreak"));
@@ -565,7 +576,10 @@ mod tests {
                 ]),
                 Block::TaskList(vec![TaskItem {
                     checked: true,
-                    content: vec![Block::Paragraph(vec![Inline::text("done")])],
+                    content: vec![Block::Paragraph(vec![
+                        Inline::text("done "),
+                        Inline::DueDate("2026-10-05".into()),
+                    ])],
                 }]),
                 Block::OrderedList(3, vec![vec![Block::Paragraph(vec![Inline::text("three")])]]),
                 Block::CodeBlock(Some("rust".into()), "fn main() {}\n".into()),

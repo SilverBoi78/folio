@@ -12,6 +12,7 @@ export interface LinkRef {
 export interface TaskRef {
   text: string;
   checked: boolean;
+  due: string | null;
 }
 
 export interface PageContent {
@@ -21,15 +22,16 @@ export interface PageContent {
   tasks: TaskRef[];
 }
 
-const INLINE = new Set(['pageLink', 'hardBreak']);
+const INLINE = new Set(['pageLink', 'dueDate', 'hardBreak']);
 
 interface Line {
   text: string;
   scan: string;
   targets: string[];
+  due: string | null;
 }
 
-const emptyLine = (): Line => ({ text: '', scan: '', targets: [] });
+const emptyLine = (): Line => ({ text: '', scan: '', targets: [], due: null });
 
 export function extractPage(doc: Y.Doc): PageContent | null {
   if (!doc.share.has('content')) return null;
@@ -62,8 +64,8 @@ export function extractPage(doc: Y.Doc): PageContent | null {
     if (el.nodeName === 'taskItem') {
       const checked = el.getAttribute('checked') as unknown;
       const first = el.toArray()[0];
-      const text = first instanceof Y.XmlElement ? inlineLine(first, code).text.trim() : '';
-      tasks.push({ text, checked: checked === true || checked === 'true' });
+      const line = first instanceof Y.XmlElement ? inlineLine(first, code) : emptyLine();
+      tasks.push({ text: collapseSpaces(line.text), checked: checked === true || checked === 'true', due: line.due });
     }
     let line = emptyLine();
     for (const child of el.toArray()) {
@@ -98,10 +100,25 @@ function addInline(line: Line, el: Y.XmlElement) {
       line.text += LINK_OPEN + id + LINK_CLOSE;
       line.targets.push(id);
     }
+  } else if (el.nodeName === 'dueDate') {
+    const date = el.getAttribute('date') as unknown;
+    if (typeof date === 'string') line.due ??= date;
   } else if (el.nodeName === 'hardBreak') {
     line.text += ' ';
   }
   line.scan += ' ';
+}
+
+export function taskText(item: Y.XmlElement): string {
+  const first = item.toArray()[0];
+  return first instanceof Y.XmlElement ? collapseSpaces(inlineLine(first, false).text) : '';
+}
+
+function collapseSpaces(text: string): string {
+  return text
+    .split(' ')
+    .filter((w) => w !== '')
+    .join(' ');
 }
 
 function inlineLine(el: Y.XmlElement, code: boolean): Line {

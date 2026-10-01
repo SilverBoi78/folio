@@ -10,7 +10,7 @@ Mixed **bold** *italic* ~~struck~~ <u>under</u> and a [link](https://example.com
    - Nested
 
 - [x] Book the site
-- [ ] Ask [[Trail guide]]
+- [ ] Ask [[Trail guide]] by @2026-10-05
 
 ```js
 const tag = '#notatag';

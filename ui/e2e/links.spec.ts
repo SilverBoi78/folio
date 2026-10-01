@@ -12,7 +12,7 @@ async function newPage(page: Page, title: string) {
 const tree = (page: Page) => page.getByRole('tree', { name: 'Pages' });
 
 test('[[ links a page, follows renames, and shows a backlink', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Setup Guide');
   await page.keyboard.type('How to run the server.');
   await newPage(page, 'Weekly');
@@ -47,7 +47,7 @@ test('[[ links a page, follows renames, and shows a backlink', async ({ page }) 
 });
 
 test('[[ with a new name creates the page inside the current one', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Projects');
   await page.keyboard.type('Next up: [[Garden plan');
   const menu = page.getByRole('listbox', { name: 'Link to a page' });
@@ -59,7 +59,7 @@ test('[[ with a new name creates the page inside the current one', async ({ page
 });
 
 test('#tags are highlighted, listed in the sidebar, and filter pages', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Trip');
   await page.keyboard.type('Pack for #camping this week');
   await newPage(page, 'Recipes');
@@ -81,7 +81,7 @@ test('#tags are highlighted, listed in the sidebar, and filter pages', async ({ 
 });
 
 test('Ctrl+K jumps to pages by title or text, and can create one', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Backup plan');
   await page.keyboard.type('Copy the database every night.');
   await newPage(page, 'Camping trip');
@@ -111,7 +111,7 @@ test('Ctrl+K jumps to pages by title or text, and can create one', async ({ page
 });
 
 test('Ctrl+Shift+P runs commands', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Anything');
 
   await page.keyboard.press('Control+Shift+P');
@@ -132,7 +132,7 @@ test('Ctrl+Shift+P runs commands', async ({ page }) => {
 });
 
 test('full-text search highlights matches and opens the page', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Garden');
   await page.keyboard.type('Plant the tomatoes after the last frost.');
   await newPage(page, 'Kitchen');

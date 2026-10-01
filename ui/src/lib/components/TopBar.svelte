@@ -15,7 +15,7 @@
 
   let { sidebarVisible, settingsOpen, saveState, onShowSidebar, onOpenSettings, onRetrySave }: Props = $props();
   const ui = getAppUi();
-  let page = $derived(ui.searchQuery === null && ui.currentId ? ui.workspace.byId.get(ui.currentId) : undefined);
+  let page = $derived(ui.searchQuery === null && !ui.tasksOpen && ui.currentId ? ui.workspace.byId.get(ui.currentId) : undefined);
   let trail = $derived(page ? ui.workspace.ancestors(page.id) : []);
 </script>
 
@@ -36,6 +36,8 @@
       <b aria-current="page">{#if page.icon}<span class="emo">{page.icon}</span>{/if}{displayTitle(page)}</b>
     {:else if ui.searchQuery !== null}
       <b aria-current="page">Search</b>
+    {:else if ui.tasksOpen}
+      <b aria-current="page">Tasks</b>
     {:else}
       <b>{ui.workspace.info.name}</b>
     {/if}

@@ -14,6 +14,14 @@ export interface PageMeta {
   trashedAt: number | null;
 }
 
+export interface WorkspaceSettings {
+  journalId: string | null;
+  dailyTemplateId: string | null;
+  welcomed: boolean;
+}
+
+export type SettingKey = keyof WorkspaceSettings;
+
 export interface TreeNode {
   page: PageMeta;
   children: TreeNode[];
@@ -21,6 +29,16 @@ export interface TreeNode {
 
 export function pagesMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap('pages');
+}
+
+export function settingsMap(doc: Y.Doc): Y.Map<unknown> {
+  return doc.getMap('settings');
+}
+
+export function readSettings(doc: Y.Doc): WorkspaceSettings {
+  const map = settingsMap(doc);
+  const id = (key: string) => (typeof map.get(key) === 'string' && map.get(key) ? (map.get(key) as string) : null);
+  return { journalId: id('journalId'), dailyTemplateId: id('dailyTemplateId'), welcomed: map.get('welcomed') === true };
 }
 
 export function readPages(doc: Y.Doc): PageMeta[] {
@@ -73,6 +91,10 @@ export function isTrashed(byId: Map<string, PageMeta>, id: string): boolean {
     seen.add(p.id);
   }
   return false;
+}
+
+export function insideTemplate(byId: Map<string, PageMeta>, id: string): boolean {
+  return byId.get(id)?.kind === 'template' || ancestors(byId, id).some((p) => p.kind === 'template');
 }
 
 export function insideDatabase(byId: Map<string, PageMeta>, id: string): boolean {
@@ -140,6 +162,11 @@ export function createPage(
 export function setTitle(doc: Y.Doc, id: string, title: string) {
   const entry = pagesMap(doc).get(id);
   if (entry && entry.get('title') !== title) entry.set('title', title);
+}
+
+export function setKind(doc: Y.Doc, id: string, kind: PageKind) {
+  const entry = pagesMap(doc).get(id);
+  if (entry && entry.get('kind') !== kind) entry.set('kind', kind);
 }
 
 export function setIcon(doc: Y.Doc, id: string, icon: string) {

@@ -41,6 +41,7 @@ pub struct LinkRef {
 pub struct TaskRef {
     pub text: String,
     pub checked: bool,
+    pub due: Option<String>,
 }
 
 pub fn page_entries(doc: &Doc) -> Option<Vec<PageEntry>> {
@@ -211,13 +212,14 @@ impl Walker {
                 el.get_attribute(txn, "checked"),
                 Some(Out::Any(Any::Bool(true)))
             ) || matches!(el.get_attribute(txn, "checked"), Some(Out::Any(Any::String(s))) if s.as_ref() == "true");
-            let text = match el.children(txn).next() {
-                Some(XmlOut::Element(first)) => inline_line(txn, &first, code).text,
-                _ => String::new(),
+            let first = match el.children(txn).next() {
+                Some(XmlOut::Element(first)) => inline_line(txn, &first, code),
+                _ => Line::default(),
             };
             self.tasks.push(TaskRef {
-                text: text.trim().to_owned(),
+                text: collapse_spaces(&first.text),
                 checked,
+                due: first.due,
             });
         }
         let mut line = Line::default();
@@ -269,6 +271,7 @@ struct Line {
     text: String,
     scan: String,
     targets: Vec<String>,
+    due: Option<String>,
 }
 
 impl Line {
@@ -301,6 +304,11 @@ impl Line {
                     self.targets.push(id.to_string());
                 }
             }
+            "dueDate" => {
+                if let Some(Out::Any(Any::String(date))) = el.get_attribute(txn, "date") {
+                    self.due.get_or_insert_with(|| date.to_string());
+                }
+            }
             "hardBreak" => self.text.push(' '),
             _ => {}
         }
@@ -321,7 +329,14 @@ fn inline_line<T: ReadTxn>(txn: &T, el: &XmlElementRef, code: bool) -> Line {
 }
 
 fn is_inline(el: &XmlElementRef) -> bool {
-    matches!(el.tag().as_ref(), "pageLink" | "hardBreak")
+    matches!(el.tag().as_ref(), "pageLink" | "dueDate" | "hardBreak")
+}
+
+fn collapse_spaces(text: &str) -> String {
+    text.split(' ')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn map_string<T: ReadTxn>(txn: &T, map: &MapRef, key: &str) -> Option<String> {
@@ -349,6 +364,7 @@ pub(crate) mod testdocs {
         Text(&'a str),
         Code(&'a str),
         Link(&'a str),
+        Due(&'a str),
     }
 
     pub enum Block<'a> {
@@ -405,6 +421,10 @@ pub(crate) mod testdocs {
                     let el = p.push_back(txn, XmlElementPrelim::empty("pageLink"));
                     el.insert_attribute(txn, "pageId", *id);
                 }
+                Inline::Due(date) => {
+                    let el = p.push_back(txn, XmlElementPrelim::empty("dueDate"));
+                    el.insert_attribute(txn, "date", *date);
+                }
             }
         }
     }
@@ -457,6 +477,14 @@ pub(crate) mod testdocs {
         }
     }
 
+    pub fn set_kind(doc: &Doc, id: &str, kind: &str) {
+        let pages = doc.get_or_insert_map("pages");
+        let mut txn = doc.transact_mut();
+        if let Some(yrs::Out::YMap(entry)) = pages.get(&txn, id) {
+            entry.insert(&mut txn, "kind", kind);
+        }
+    }
+
     pub fn remove_entry(doc: &Doc, id: &str) {
         let pages = doc.get_or_insert_map("pages");
         pages.remove(&mut doc.transact_mut(), id);
@@ -496,11 +524,20 @@ mod tests {
             Block::Code("let x = 1; #delta"),
             Block::Task(true, vec![Inline::Text("Done thing")]),
             Block::Task(false, vec![Inline::Text("Open "), Inline::Link("target-2")]),
+            Block::Task(
+                false,
+                vec![
+                    Inline::Text("Call "),
+                    Inline::Due("2026-10-05"),
+                    Inline::Text(" Sam "),
+                    Inline::Due("2026-10-09"),
+                ],
+            ),
         ]);
         let content = page_content(&doc).unwrap();
         assert_eq!(
             content.body,
-            "Plain words #Alpha\nSee  for #beta, not #gamma\nlet x = 1; #delta\nDone thing\nOpen"
+            "Plain words #Alpha\nSee  for #beta, not #gamma\nlet x = 1; #delta\nDone thing\nOpen\nCall  Sam"
         );
         assert_eq!(content.tags, ["alpha", "beta"]);
         assert_eq!(
@@ -521,11 +558,18 @@ mod tests {
             vec![
                 TaskRef {
                     text: "Done thing".into(),
-                    checked: true
+                    checked: true,
+                    due: None,
                 },
                 TaskRef {
                     text: format!("Open {LINK_OPEN}target-2{LINK_CLOSE}"),
-                    checked: false
+                    checked: false,
+                    due: None,
+                },
+                TaskRef {
+                    text: "Call Sam".into(),
+                    checked: false,
+                    due: Some("2026-10-05".into()),
                 },
             ]
         );
@@ -581,12 +625,12 @@ mod tests {
             })
             .collect();
         assert_eq!(links, expected_links);
-        let tasks: Vec<(String, bool)> = content
+        let tasks: Vec<(String, bool, Option<String>)> = content
             .tasks
             .iter()
-            .map(|t| (unmark(&t.text), t.checked))
+            .map(|t| (unmark(&t.text), t.checked, t.due.clone()))
             .collect();
-        let expected_tasks: Vec<(String, bool)> = expected["tasks"]
+        let expected_tasks: Vec<(String, bool, Option<String>)> = expected["tasks"]
             .as_array()
             .unwrap()
             .iter()
@@ -594,6 +638,7 @@ mod tests {
                 (
                     t["text"].as_str().unwrap().to_owned(),
                     t["checked"].as_bool().unwrap(),
+                    t["due"].as_str().map(str::to_owned),
                 )
             })
             .collect();

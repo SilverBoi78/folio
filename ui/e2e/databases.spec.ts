@@ -28,7 +28,7 @@ async function choose(page: Page, cell: string, option: string) {
 }
 
 test('a database keeps rows with properties, and filters and sorts them', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newDatabase(page, 'Reading list');
   for (const name of ['Dune', 'Emma', 'Beloved']) await addRow(page, name);
   await expect(rowNames(page)).toHaveText(['Dune', 'Emma', 'Beloved']);
@@ -90,7 +90,7 @@ test('a database keeps rows with properties, and filters and sorts them', async 
 
 test('board cards move between columns by dragging and from the keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await page.goto('/');
+  await page.goto('/?blank');
   await newDatabase(page, 'Chores');
   for (const name of ['Laundry', 'Dishes', 'Plants']) await addRow(page, name);
 
@@ -127,7 +127,7 @@ test('board cards move between columns by dragging and from the keyboard', async
 });
 
 test('/database puts a database inside a page', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await page.getByRole('button', { name: 'Create your first page' }).click();
   await page.getByRole('textbox', { name: 'Page title' }).fill('Home');
   await page.getByRole('textbox', { name: 'Page title' }).press('Enter');
@@ -151,7 +151,7 @@ test('/database puts a database inside a page', async ({ page }) => {
 });
 
 test('a 500-row database scrolls smoothly', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await page.evaluate(() =>
     (window as unknown as { folioMock: { seedDatabase: (t: string, n: number) => Promise<string> } }).folioMock.seedDatabase(
       'Big list',

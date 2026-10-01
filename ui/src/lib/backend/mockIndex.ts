@@ -4,13 +4,14 @@ import type { PropValue } from '../database/schema';
 import { extractPage, LINK_CLOSE, LINK_OPEN, type PageContent } from '../index/extract';
 import { normalizeTag } from '../index/tags';
 import { fold } from '../search/fuzzy';
-import type { Backlink, SearchHit, Segment, TagCount } from './Backend';
+import type { Backlink, SearchHit, Segment, TagCount, TaskEntry } from './Backend';
 
 interface Entry {
   title: string;
   parentId: string | null;
   trashedAt: number | null;
   order: string;
+  kind: string;
   createdAt: number;
 }
 
@@ -35,6 +36,7 @@ export class MockIndex {
           parentId: typeof parentId === 'string' ? parentId : null,
           trashedAt: typeof trashedAt === 'number' ? trashedAt : null,
           order: typeof value.get('order') === 'string' ? (value.get('order') as string) : '',
+          kind: typeof value.get('kind') === 'string' ? (value.get('kind') as string) : 'page',
           createdAt: typeof value.get('createdAt') === 'number' ? (value.get('createdAt') as number) : 0,
         });
       }
@@ -110,6 +112,18 @@ export class MockIndex {
       .sort((a, b) => this.#title(a).localeCompare(this.#title(b)));
   }
 
+  tasks(): TaskEntry[] {
+    const out: TaskEntry[] = [];
+    for (const [id, content] of this.#content) {
+      if (!this.#live(id) || this.#inTemplate(id)) continue;
+      content.tasks.forEach((task, position) => {
+        if (!task.text && task.due === null) return;
+        out.push({ pageId: id, position, text: contextSegments(task.text), checked: task.checked, due: task.due });
+      });
+    }
+    return out.sort((a, b) => (a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : a.position - b.position));
+  }
+
   databaseRows(databaseId: string, query: Query, edited: Map<string, number>): DbRow[] {
     const databaseTrashed = this.#entries.has(databaseId) && !this.#live(databaseId);
     const rows: DbRow[] = [];
@@ -129,6 +143,15 @@ export class MockIndex {
 
   #title(id: string): string {
     return this.#entries.get(id)?.title ?? '';
+  }
+
+  #inTemplate(id: string): boolean {
+    const seen = new Set<string>();
+    for (let current: string | null = id; current && !seen.has(current); current = this.#entries.get(current)?.parentId ?? null) {
+      if (this.#entries.get(current)?.kind === 'template') return true;
+      seen.add(current);
+    }
+    return false;
   }
 
   #live(id: string): boolean {

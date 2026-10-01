@@ -122,7 +122,9 @@ impl Schema {
             if key.is_empty() {
                 key = "Property".to_owned();
             }
-            if crate::export::FRONTMATTER_KEYS.contains(&key.as_str()) {
+            if crate::export::FRONTMATTER_KEYS.contains(&key.as_str())
+                || key == crate::export::TEMPLATE_KEY
+            {
                 key = format!("{key} (property)");
             }
             let base = key.clone();

@@ -7,7 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use folio_core::export::{self, Format};
-use folio_core::{Backlink, DbRow, Query, SearchHit, TagCount, import};
+use folio_core::{Backlink, DbRow, Query, SearchHit, TagCount, TaskEntry, import};
 
 use crate::mirror::{Mirror, MirrorError, MirrorStatus};
 use crate::{AppState, MIRROR_FOLDER_KEY, announce_mirror, report_index_run};
@@ -201,6 +201,14 @@ pub async fn pages_with_tag<R: Runtime>(
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<String>> {
     with_fresh_index(&app, &state, |hub| Ok(hub.store().pages_with_tag(&tag)?))
+}
+
+#[tauri::command]
+pub async fn tasks<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<TaskEntry>> {
+    with_fresh_index(&app, &state, |hub| Ok(hub.store().tasks()?))
 }
 
 #[tauri::command]

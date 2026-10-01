@@ -15,6 +15,7 @@
   import SearchView from './SearchView.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
   import Sidebar from './Sidebar.svelte';
+  import TasksView from './TasksView.svelte';
   import TopBar from './TopBar.svelte';
   import TrashPanel from './TrashPanel.svelte';
 
@@ -130,6 +131,9 @@
     } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
       e.preventDefault();
       ui.newPage();
+    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+      e.preventDefault();
+      void ui.openDaily();
     } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       ui.palette = ui.palette === 'pages' ? null : 'pages';
@@ -198,6 +202,8 @@
     />
     {#if ui.searchQuery !== null}
       <SearchView />
+    {:else if ui.tasksOpen}
+      <TasksView />
     {:else if ui.currentId && workspace.byId.has(ui.currentId)}
       {#key ui.currentId}
         <PageView

@@ -594,7 +594,7 @@ fn lists(start: Option<u64>, items: Vec<(Option<bool>, Vec<Block>)>) -> Vec<Bloc
                 run.into_iter()
                     .map(|(checked, content)| TaskItem {
                         checked: checked.unwrap_or(false),
-                        content: item_blocks(content),
+                        content: task_blocks(content),
                     })
                     .collect(),
             ),
@@ -615,6 +615,66 @@ fn item_blocks(mut blocks: Vec<Block>) -> Vec<Block> {
         blocks.insert(0, Block::Paragraph(Vec::new()));
     }
     blocks
+}
+
+fn task_blocks(content: Vec<Block>) -> Vec<Block> {
+    let mut blocks = item_blocks(content);
+    if let Some(Block::Paragraph(inlines)) = blocks.first_mut() {
+        *inlines = due_dates(std::mem::take(inlines));
+    }
+    blocks
+}
+
+const DUE_MARKERS: [&str; 3] = ["@", "📅 ", "📅"];
+
+fn due_dates(inlines: Vec<Inline>) -> Vec<Inline> {
+    let mut out = Vec::with_capacity(inlines.len());
+    for inline in inlines {
+        let Inline::Text(text, marks) = inline else {
+            out.push(inline);
+            continue;
+        };
+        if marks.code || marks.link.is_some() {
+            out.push(Inline::Text(text, marks));
+            continue;
+        }
+        let mut rest = text.as_str();
+        while let Some((at, marker, date)) = next_due(rest) {
+            if at > 0 {
+                out.push(Inline::Text(rest[..at].to_owned(), marks.clone()));
+            }
+            out.push(Inline::DueDate(date.to_owned()));
+            rest = &rest[at + marker.len() + date.len()..];
+        }
+        if !rest.is_empty() {
+            out.push(Inline::Text(rest.to_owned(), marks));
+        }
+    }
+    out
+}
+
+fn next_due(text: &str) -> Option<(usize, &'static str, &str)> {
+    let mut best: Option<(usize, &'static str, &str)> = None;
+    for marker in DUE_MARKERS {
+        let mut from = 0;
+        while let Some(found) = text[from..].find(marker) {
+            let at = from + found;
+            let start = at + marker.len();
+            let date = text.get(start..start + 10).unwrap_or_default();
+            let ends = text[start + date.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| !(c.is_alphanumeric() || c == '-'));
+            if crate::time::is_date(date) && ends {
+                if best.is_none_or(|(b, ..)| at < b) {
+                    best = Some((at, marker, date));
+                }
+                break;
+            }
+            from = start;
+        }
+    }
+    best
 }
 
 fn callout(mut blocks: Vec<Block>) -> Result<Block, Vec<Block>> {
@@ -814,6 +874,51 @@ mod tests {
 
     fn parsed(text: &str) -> Vec<Block> {
         parse(text, &mut Res)
+    }
+
+    #[test]
+    fn reads_due_dates_in_tasks_only() {
+        let due = |d: &str| Inline::DueDate(d.into());
+        assert_eq!(
+            parsed(
+                "- [ ] Call Sam @2026-10-05\n\
+                 - [x] Ship 📅 2026-11-01 then @2026-02-30 and mail@2026-12-01x\n\
+                 - [ ] `@2026-10-05` stays, **bold @2026-10-06**\n\n\
+                 Not a task @2026-10-05"
+            ),
+            vec![
+                Block::TaskList(vec![
+                    TaskItem {
+                        checked: false,
+                        content: vec![p(vec![t("Call Sam "), due("2026-10-05")])],
+                    },
+                    TaskItem {
+                        checked: true,
+                        content: vec![p(vec![
+                            t("Ship "),
+                            due("2026-11-01"),
+                            t(" then @2026-02-30 and mail@2026-12-01x"),
+                        ])],
+                    },
+                    TaskItem {
+                        checked: false,
+                        content: vec![p(vec![
+                            Inline::Text(
+                                "@2026-10-05".into(),
+                                Marks {
+                                    code: true,
+                                    ..Marks::default()
+                                }
+                            ),
+                            t(" stays, "),
+                            bold("bold "),
+                            due("2026-10-06"),
+                        ])],
+                    },
+                ]),
+                p(vec![t("Not a task @2026-10-05")]),
+            ]
+        );
     }
 
     #[test]

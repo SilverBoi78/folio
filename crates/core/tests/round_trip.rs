@@ -92,6 +92,14 @@ fn a_folio_vault_survives_import_and_export_unchanged() {
     assert_eq!(report.pages, 8, "{report:?}");
     assert_eq!(report.images, 1);
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    let meta = ws.hub.store().load(&ws.id).unwrap();
+    let templates: Vec<String> = page_entries(&meta)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.kind == "template")
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(templates, ["0199a0c4-0000-7000-8000-000000000006"]);
 
     let out = tempfile::tempdir().unwrap();
     let bundle = ws.export(Format::Markdown);

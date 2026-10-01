@@ -20,7 +20,7 @@ const tree = (page: Page) => page.getByRole('tree', { name: 'Pages' });
 const toast = (page: Page) => page.locator('.editor-notice');
 
 test('importing a Markdown folder adds its pages and opens them', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await runCommand(page, 'Import a Markdown folder');
 
   await expect(toast(page)).toHaveText('Imported 3 pages.');
@@ -37,7 +37,7 @@ test('importing a Markdown folder adds its pages and opens them', async ({ page 
 });
 
 test('a page exports from its menu and the whole workspace from settings', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Trip notes');
   await page.keyboard.type('Bring a map.');
 
@@ -52,7 +52,7 @@ test('a page exports from its menu and the whole workspace from settings', async
 });
 
 test('the Markdown mirror can be turned on and off', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Mirrored');
   await page.keyboard.press('Control+,');
   const settings = page.getByRole('dialog', { name: 'Settings' });
@@ -73,7 +73,7 @@ test('printing shows only the page', async ({ page }) => {
       (window as unknown as { printed: number }).printed++;
     };
   });
-  await page.goto('/');
+  await page.goto('/?blank');
   await newPage(page, 'Packing list');
   await page.keyboard.type('Tent and stove');
 

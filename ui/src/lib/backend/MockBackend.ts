@@ -14,6 +14,7 @@ import type {
   MirrorStatus,
   SearchHit,
   TagCount,
+  TaskEntry,
   WorkspaceInfo,
 } from './Backend';
 import { MockIndex } from './mockIndex';
@@ -36,6 +37,14 @@ export class MockBackend implements Backend {
   #mirror: MirrorStatus = { ...MIRROR_OFF };
   #mirrorListeners = new Set<(status: MirrorStatus) => void>();
   readonly exports: { target: string; format: ExportFormat }[] = [];
+
+  constructor({ blank = false }: { blank?: boolean } = {}) {
+    if (blank) {
+      const meta = new Y.Doc();
+      meta.getMap('settings').set('welcomed', true);
+      this.#docs.set(this.#workspace.id, [Y.encodeStateAsUpdate(meta)]);
+    }
+  }
 
   async appInfo(): Promise<AppInfo> {
     return { version: '0.1.0-mock', protocolVersion: 1, dataDir: null };
@@ -123,6 +132,11 @@ export class MockBackend implements Backend {
   async pagesWithTag(tag: string): Promise<string[]> {
     this.#flushIndex();
     return this.#index.pagesWithTag(tag);
+  }
+
+  async tasks(): Promise<TaskEntry[]> {
+    this.#flushIndex();
+    return this.#index.tasks();
   }
 
   async queryDatabase(databaseId: string, query: Query): Promise<DbRow[]> {

@@ -1,10 +1,13 @@
 <script lang="ts">
   import {
+    CalendarDays,
     ChevronRight,
     Database,
     FileText,
     Hash,
     HardDrive,
+    LayoutTemplate,
+    ListChecks,
     PanelLeftClose,
     Plus,
     Search,
@@ -12,8 +15,10 @@
     Trash,
     X,
   } from '@lucide/svelte';
+  import { today } from '../dates';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import TemplateMenu from './TemplateMenu.svelte';
   import TreeItem from './TreeItem.svelte';
 
   const TAGS_OPEN_KEY = 'folio.tagsOpen';
@@ -32,6 +37,8 @@
   let ws = $derived(ui.workspace);
   let rootDrop = $state(false);
   let tagsOpen = $state(readTagsOpen());
+  let templateAnchor = $state<HTMLElement | null>(null);
+  let journalOpen = $derived(!!ui.currentId && !ui.tasksOpen && ui.searchQuery === null && ui.workspace.dailyNotes.get(today()) === ui.currentId);
   let tagged = $derived(ui.taggedPages.map((id) => ws.byId.get(id)).filter((p) => p !== undefined));
 
   function toggleTags() {
@@ -67,6 +74,12 @@
   <button class="item search-item" aria-haspopup="dialog" onclick={() => (ui.palette = 'pages')}>
     <Search size={16} />Search<kbd>Ctrl K</kbd>
   </button>
+  <button class="item" class:active={journalOpen} title="Open today’s daily note" onclick={() => ui.openDaily()}>
+    <CalendarDays size={16} />Today<kbd>Ctrl J</kbd>
+  </button>
+  <button class="item" class:active={ui.tasksOpen} aria-current={ui.tasksOpen ? 'page' : undefined} onclick={() => ui.openTasks()}>
+    <ListChecks size={16} />Tasks
+  </button>
 
   <div class="scroll">
     {#if ui.tagFilter}
@@ -88,7 +101,9 @@
                   onclick={() => ui.open(page.id)}
                 >
                   <span class="icon" aria-hidden="true"
-                    >{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else}<FileText
+                    >{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else if page.kind === 'template'}<LayoutTemplate
+                        size={15}
+                      />{:else}<FileText
                         size={15}
                       />{/if}</span
                   >
@@ -105,6 +120,14 @@
       <div class="section">
         <span>Pages</span>
         <span class="section-actions">
+          <button
+            class="section-btn"
+            aria-label="New from template"
+            title="New page from a template"
+            aria-haspopup="dialog"
+            aria-expanded={!!templateAnchor}
+            onclick={(e) => (templateAnchor = e.currentTarget)}><LayoutTemplate size={14} /></button
+          >
           <button class="section-btn" aria-label="New database" title="New database (a table or board)" onclick={() => ui.newDatabase()}
             ><Database size={14} /></button
           >
@@ -186,6 +209,10 @@
     </button>
   </div>
 </aside>
+
+{#if templateAnchor}
+  <TemplateMenu anchor={templateAnchor} onClose={() => (templateAnchor = null)} />
+{/if}
 
 <style>
   .sidebar {
@@ -304,13 +331,18 @@
   }
 
   .search-item {
-    margin-bottom: 2px;
     color: var(--muted);
   }
 
-  .search-item kbd {
+  .item.active {
+    background: var(--active-bg);
+    color: var(--active-fg);
+  }
+
+  .item kbd {
     margin-left: auto;
   }
+
 
   .filter {
     display: flex;

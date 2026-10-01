@@ -153,6 +153,7 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::backlinks,
             commands::tags,
             commands::pages_with_tag,
+            commands::tasks,
             commands::database_rows,
             commands::page_edited_at,
             commands::rebuild_index,
@@ -442,6 +443,50 @@ mod tests {
             serde_json::json!({ "query": "tent", "limit": 5 }),
         );
         assert_eq!(again[0]["pageId"], "b");
+    }
+
+    #[test]
+    fn tasks_over_ipc() {
+        let TestApp { window, .. } = app();
+        let send = |doc: &str, update: Vec<u8>| {
+            invoke(
+                &window,
+                "apply_update",
+                InvokeBody::Raw(update),
+                doc_header(doc),
+            )
+            .unwrap();
+        };
+        send("ws", meta_update(&[("a", "Chores")]));
+        let doc = yrs::Doc::new();
+        let root = doc.get_or_insert_xml_fragment("content");
+        {
+            let mut txn = doc.transact_mut();
+            let list = root.push_back(&mut txn, XmlElementPrelim::empty("taskList"));
+            let item = list.push_back(&mut txn, XmlElementPrelim::empty("taskItem"));
+            item.insert_attribute(&mut txn, "checked", false);
+            let p = item.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+            p.push_back(&mut txn, XmlTextPrelim::new("Water plants "));
+            let due = p.push_back(&mut txn, XmlElementPrelim::empty("dueDate"));
+            due.insert_attribute(&mut txn, "date", "2026-10-05");
+        }
+        send(
+            "a",
+            doc.transact()
+                .encode_state_as_update_v1(&StateVector::default()),
+        );
+
+        let tasks = json(&window, "tasks", serde_json::json!({}));
+        assert_eq!(
+            tasks,
+            serde_json::json!([{
+                "pageId": "a",
+                "position": 0,
+                "text": [{ "text": "Water plants" }],
+                "checked": false,
+                "due": "2026-10-05",
+            }])
+        );
     }
 
     #[test]

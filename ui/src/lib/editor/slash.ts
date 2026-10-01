@@ -1,4 +1,4 @@
-import { Extension, type Editor, type Range } from '@tiptap/core';
+import { Extension, type Editor, type JSONContent, type Range } from '@tiptap/core';
 import { PluginKey } from '@tiptap/pm/state';
 import Suggestion, { type SuggestionOptions } from '@tiptap/suggestion';
 
@@ -18,7 +18,8 @@ export type SlashIcon =
   | 'table'
   | 'image'
   | 'link'
-  | 'database';
+  | 'database'
+  | 'template';
 
 export interface SlashItem {
   id: string;
@@ -29,9 +30,32 @@ export interface SlashItem {
   run: (editor: Editor, range: Range) => void;
 }
 
+export interface TemplateRef {
+  id: string;
+  title: string;
+}
+
 export interface SlashContext {
   pickImage: () => void;
   createDatabase: () => Promise<string | null>;
+  templates?: () => TemplateRef[];
+  insertTemplate?: (id: string) => Promise<JSONContent[] | null>;
+}
+
+export function templateItems(ctx: SlashContext): SlashItem[] {
+  return (ctx.templates?.() ?? []).map((t) => ({
+    id: `template:${t.id}`,
+    title: t.title,
+    hint: 'Template',
+    icon: 'template' as const,
+    keywords: ['template', 'copy', 'boilerplate'],
+    run: (editor: Editor, range: Range) => {
+      editor.chain().focus().deleteRange(range).run();
+      void ctx.insertTemplate?.(t.id).then((content) => {
+        if (content?.length && !editor.isDestroyed) editor.chain().focus().insertContent(content).run();
+      });
+    },
+  }));
 }
 
 export function slashItems(ctx: SlashContext): SlashItem[] {
@@ -106,7 +130,7 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
 export const slashPluginKey = new PluginKey('slashCommand');
 
 export interface SlashOptions {
-  items: SlashItem[];
+  items: () => SlashItem[];
   render: SuggestionOptions<SlashItem>['render'];
 }
 
@@ -114,7 +138,7 @@ export const SlashCommand = Extension.create<SlashOptions>({
   name: 'slashCommand',
 
   addOptions() {
-    return { items: [], render: undefined };
+    return { items: () => [], render: undefined };
   },
 
   addProseMirrorPlugins() {
@@ -123,7 +147,7 @@ export const SlashCommand = Extension.create<SlashOptions>({
         editor: this.editor,
         pluginKey: slashPluginKey,
         char: '/',
-        items: ({ query }) => filterSlashItems(this.options.items, query),
+        items: ({ query }) => filterSlashItems(this.options.items(), query),
         allow: ({ state, range }) => {
           const $from = state.doc.resolve(range.from);
           return !$from.parent.type.spec.code && $from.parent.type.name !== 'detailsSummary';

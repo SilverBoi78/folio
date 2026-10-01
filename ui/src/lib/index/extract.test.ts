@@ -52,7 +52,11 @@ const fixtureJson = {
       type: 'taskList',
       content: [
         { type: 'taskItem', attrs: { checked: true }, content: [p(t('Book the site'))] },
-        { type: 'taskItem', attrs: { checked: false }, content: [p(t('Ask '), link('p-guide'))] },
+        {
+          type: 'taskItem',
+          attrs: { checked: false },
+          content: [p(t('Ask '), link('p-guide'), t(' by '), { type: 'dueDate', attrs: { date: '2026-10-05' } })],
+        },
       ],
     },
     { type: 'codeBlock', attrs: { language: 'js' }, content: [t("const tag = '#notatag';")] },
@@ -97,7 +101,7 @@ describe('page extraction', () => {
     expect(content.body).toBe(expected.body);
     expect(content.tags).toEqual(expected.tags);
     expect(content.links.map((l) => ({ target: l.target, context: unmark(l.context) }))).toEqual(expected.links);
-    expect(content.tasks.map((task) => ({ text: unmark(task.text), checked: task.checked }))).toEqual(expected.tasks);
+    expect(content.tasks.map((task) => ({ text: unmark(task.text), checked: task.checked, due: task.due }))).toEqual(expected.tasks);
   });
 
   it('opens pages the Rust Markdown importer writes', () => {

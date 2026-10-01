@@ -15,6 +15,14 @@ Each page is its own Yjs document (id = page id):
 
 Page titles and icons are **not** in the page doc. They live in the workspace meta doc (`pages` map, see PLAN.md › Data model), so the sidebar can show every title without opening every page.
 
+The workspace meta doc also has a `settings` map for choices that belong to the workspace rather than to one device:
+
+| Key | Value | Used for |
+|---|---|---|
+| `journalId` | page id | The page daily notes go in. Missing, deleted or in the trash means **Today** makes a new `Journal` page |
+| `dailyTemplateId` | page id | The template new daily notes start from; missing means a blank page |
+| `welcomed` | `true` | The welcome page and starter templates were added (or the workspace already had pages), so they're never added again |
+
 ## Block nodes
 
 | Node | Attributes | Content | Markdown |
@@ -47,12 +55,14 @@ Inline nodes:
 | `text` | none | the text |
 | `hardBreak` | none (Shift+Enter) | a line ending in `\`; `<br>` in headings and table cells |
 | `pageLink` | `pageId`: the target page's id | `[[File name]]` of the target, or `[[Folder/File name]]` when two pages share a file name; `[[target\|Title]]` when the title differs from the file name. A deleted target is written as the text "Deleted page" |
+| `dueDate` | `date`: `YYYY-MM-DD` | `@2026-10-05`. Only made by the editor inside the first paragraph of a `taskItem` (typing `@` there). Importing turns `@YYYY-MM-DD` and Obsidian's `📅 YYYY-MM-DD` inside a task's first paragraph into this node; elsewhere they stay text. HTML: `<time class="due" datetime="…">` |
 
 Notes:
 - `image` stores only the attachment id, never a URL. The URL depends on the device (`attachment://localhost/<id>` on Linux, `http://attachment.localhost/<id>` on Windows, a server URL later). The file is in the app data folder under `attachments/<first 2 chars>/<id>`.
 - `codeBlock.language` may hold an alias such as `js` or `yml`. The picker shows it as the full language name (`ui/src/lib/editor/codeBlock.ts`, `canonicalLanguage`).
 - Merged table cells (`colspan`/`rowspan` > 1) can't be written as a Markdown pipe table. The serializer falls back to an HTML table for those.
 - `databaseView` is an atom block that shows a database inside a page. The database is its own page (made inside the current one by `/database`), so deleting the block leaves the database in place. `crates/core/fixtures/database-view.ydoc` is written by the editor and read by the Rust tests.
+- `dueDate` is an atom that shows the date relative to today ("Tomorrow", "Friday", "Oct 8") and turns amber on the day and red when overdue. The stored value is always the plain date, with no time or time zone. Clicking it opens a calendar to change or remove it.
 - `pageLink` is an atom: it stores only `pageId`, never the title. Whoever renders it looks the title and icon up in the workspace meta doc, so renaming or moving the target never breaks a link or leaves an old title behind. A link to a page deleted for good shows as "Deleted page".
 
 ## Marks
@@ -87,7 +97,7 @@ Examples: `#travel`, `#2026-plans`, `#ideas/later` are tags. `#42`, `a#b` and `x
 
 ## What the indexer reads
 
-`crates/core/src/extract.rs` reads every value in `props` into `props_idx` (as JSON), and walks the `content` fragment and collects, per page: the plain text of every textblock (one line each; page links contribute no text), the `pageLink` targets with the text of the block around them, the tags, and every `taskItem` with its `checked` state and the text of its first paragraph. `ui/src/lib/index/extract.ts` does the same in TypeScript for the in-memory test backend. `crates/core/fixtures/page.ydoc` is a page built from the real editor schema, and both sides test against `crates/core/fixtures/page.json`. Regenerate the `.ydoc` with `UPDATE_FIXTURES=1 npm test` after changing the schema.
+`crates/core/src/extract.rs` reads every value in `props` into `props_idx` (as JSON), and walks the `content` fragment and collects, per page: the plain text of every textblock (one line each; page links contribute no text), the `pageLink` targets with the text of the block around them, the tags, and every `taskItem` with its `checked` state, the text of its first paragraph (runs of spaces left by removed nodes collapse to one) and the first `dueDate` in it. `ui/src/lib/index/extract.ts` does the same in TypeScript for the in-memory test backend. `crates/core/fixtures/page.ydoc` is a page built from the real editor schema, and both sides test against `crates/core/fixtures/page.json`. Regenerate the `.ydoc` with `UPDATE_FIXTURES=1 npm test` after changing the schema.
 
 The same fixture is also the Markdown golden test: `crates/core/tests/golden.rs` checks that it serializes to `fixtures/page.md`, and that importing `page.md` gives the same page back. It writes that import to `fixtures/page.imported.ydoc`, and `ui/src/lib/index/extract.test.ts` checks that the editor opens it as exactly the original document. Regenerate both with `UPDATE_FIXTURES=1 cargo test -p folio-core --test golden` after `npm test` has updated the `.ydoc`.
 
@@ -121,9 +131,16 @@ A value that doesn't fit its property's type (left behind when the type changes,
 
 **Queries.** Views are filtered and sorted by `database_rows` in `crates/core/src/database.rs`, over the `props_idx` table, so a view never opens its row docs. The UI sends the property types with each query. Text compares ignore case; empty values sort last in both directions; ties keep the page order; dates of `created` and `edited` are compared as days in the user's time zone (`utcOffset`, in minutes). `ui/src/lib/database/query.ts` does the same for the in-memory test backend, and both are tested against `crates/core/fixtures/query.json`.
 
-**Markdown.** A row's file gets its values as frontmatter under the property names, in column order (a name that clashes with `id`, `created`, `title` or `icon` gets ` (property)` added, and a repeated name gets ` (2)`). The database's own file holds a table of its rows: the name as a wikilink, then one column per property. Importing that folder back gives ordinary pages with name-keyed properties, not a database.
+**Markdown.** A row's file gets its values as frontmatter under the property names, in column order (a name that clashes with `id`, `created`, `title`, `icon` or `template` gets ` (property)` added, and a repeated name gets ` (2)`). The database's own file holds a table of its rows: the name as a wikilink, then one column per property. Importing that folder back gives ordinary pages with name-keyed properties, not a database.
 
-## Coming in later phases
+## Tasks
 
-These names are reserved so the phases that add them don't collide with anything:
-- Phase 6: `dueDate` inline node (`date`, ISO 8601) inside task items.
+`tasks` in `crates/core/src/index.rs` lists every indexed task item, in document order, with its position among the page's task items (counted the way the indexer walks the page: depth first, so a nested task comes right after its parent). Tasks with no text and no date, and tasks in templates or inside a template's sub-pages, are left out. The Tasks view checks one off by opening the page's doc and setting `checked` on the task item at that position; if the text there no longer matches, it looks for the one task with the same text instead, and gives up if there isn't exactly one.
+
+## Templates and daily notes
+
+A template is a page whose meta entry has `kind: template`. Using one copies the page and every page inside it, so a template can hold sub-pages and inline databases. Copies get new ids, and `pageLink` and `databaseView` nodes that point into the template are pointed at the copies. `{{date}}` (`YYYY-MM-DD`), `{{time}}` (`HH:MM`, 24-hour) and `{{title}}` are filled in, in text and in page titles, ignoring case and spaces inside the braces. For a new page, `{{title}}` is the new page's title (the template's title with `{{date}}` and `{{time}}` filled in); typing `/` and a template's name on an existing page inserts the template's content there and uses that page's title. A daily note uses its own date for `{{date}}`, not today's.
+
+In Markdown a template's file has `template: true` in its frontmatter, and importing a file with it makes a template again. Any other `template` value is an ordinary property.
+
+Daily notes are pages titled `YYYY-MM-DD` directly inside the journal page (`settings.journalId`), newest first. Renaming one takes it out of the calendar.

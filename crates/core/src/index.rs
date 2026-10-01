@@ -41,6 +41,16 @@ pub struct TagCount {
     pub count: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskEntry {
+    pub page_id: String,
+    pub position: u32,
+    pub text: Vec<Segment>,
+    pub checked: bool,
+    pub due: Option<String>,
+}
+
 pub(crate) fn index_doc(conn: &Connection, doc_id: &str, doc: &Doc) -> Result<()> {
     if let Some(entries) = extract::page_entries(doc) {
         index_workspace(conn, doc_id, &entries)?;
@@ -243,10 +253,16 @@ fn index_page(
 
     conn.execute("DELETE FROM tasks WHERE page_id = ?1", [page_id])?;
     let mut insert = conn.prepare_cached(
-        "INSERT INTO tasks (page_id, position, text, checked) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO tasks (page_id, position, text, checked, due) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for (i, task) in content.tasks.iter().enumerate() {
-        insert.execute(params![page_id, i as i64, task.text, task.checked])?;
+        insert.execute(params![
+            page_id,
+            i as i64,
+            task.text,
+            task.checked,
+            task.due
+        ])?;
     }
     Ok(())
 }
@@ -491,6 +507,32 @@ pub(crate) fn pages_with_tag(conn: &Connection, tag: &str) -> Result<Vec<String>
     Ok(ids)
 }
 
+pub(crate) fn tasks(conn: &Connection) -> Result<Vec<TaskEntry>> {
+    let mut stmt = conn.prepare_cached(
+        "WITH RECURSIVE templates(id) AS (
+             SELECT id FROM pages_idx WHERE kind = 'template'
+             UNION SELECT p.id FROM pages_idx p JOIN templates t ON p.parent_id = t.id)
+         SELECT t.page_id, t.position, t.text, t.checked, t.due
+         FROM tasks t JOIN pages_idx p ON p.id = t.page_id
+         WHERE p.listed = 1 AND p.trashed = 0
+             AND (t.text <> '' OR t.due IS NOT NULL)
+             AND t.page_id NOT IN templates
+         ORDER BY t.page_id, t.position",
+    )?;
+    let tasks = stmt
+        .query_map([], |row| {
+            Ok(TaskEntry {
+                page_id: row.get(0)?,
+                position: row.get(1)?,
+                text: context_segments(&row.get::<_, String>(2)?, ""),
+                checked: row.get(3)?,
+                due: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(tasks)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -713,6 +755,80 @@ mod tests {
         store.delete("c").unwrap();
         assert!(store.search("unique", 10).unwrap().is_empty());
         assert!(store.pages_with_tag("tagged").unwrap().is_empty());
+    }
+
+    #[test]
+    fn tasks_come_from_live_pages_outside_templates() {
+        let mut store = DocStore::open_in_memory().unwrap();
+        let child = |id: &'static str, parent: &'static str| Entry {
+            id,
+            title: id,
+            parent: Some(parent),
+            trashed: false,
+        };
+        let meta = meta_doc(&[
+            entry("a", "A"),
+            entry("tpl", "Template"),
+            entry("gone", "Gone"),
+        ]);
+        set_entries(&meta, &[child("inner", "tpl"), child("b", "a")]);
+        set_kind(&meta, "tpl", "template");
+        put(&mut store, WS, &meta);
+        put(
+            &mut store,
+            "a",
+            &page_doc(&[
+                Block::Task(false, vec![Inline::Text("Call "), Inline::Link("b")]),
+                Block::Task(false, vec![]),
+                Block::Task(true, vec![Inline::Text("Pay "), Inline::Due("2026-10-05")]),
+            ]),
+        );
+        for id in ["b", "tpl", "inner", "gone"] {
+            put(
+                &mut store,
+                id,
+                &page_doc(&[Block::Task(false, vec![Inline::Text(id)])]),
+            );
+        }
+        put_diff(&mut store, WS, &meta, |doc| {
+            set_entries(
+                doc,
+                &[Entry {
+                    id: "gone",
+                    title: "Gone",
+                    parent: None,
+                    trashed: true,
+                }],
+            )
+        });
+
+        let tasks = store.tasks().unwrap();
+        assert_eq!(
+            tasks,
+            vec![
+                TaskEntry {
+                    page_id: "a".into(),
+                    position: 0,
+                    text: vec![Segment::Text("Call ".into()), Segment::Link("b".into())],
+                    checked: false,
+                    due: None,
+                },
+                TaskEntry {
+                    page_id: "a".into(),
+                    position: 2,
+                    text: vec![Segment::Text("Pay".into())],
+                    checked: true,
+                    due: Some("2026-10-05".into()),
+                },
+                TaskEntry {
+                    page_id: "b".into(),
+                    position: 0,
+                    text: vec![Segment::Text("b".into())],
+                    checked: false,
+                    due: None,
+                },
+            ]
+        );
     }
 
     #[test]

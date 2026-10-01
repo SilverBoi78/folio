@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { computePosition, flip, offset, shift } from '@floating-ui/dom';
+  import { computePosition, flip, offset, shift, type VirtualElement } from '@floating-ui/dom';
   import {
     ArrowDown,
     ArrowUp,
     Bold,
+    CalendarDays,
+    CalendarX,
     Code,
     CopyPlus,
     Database,
@@ -13,6 +15,7 @@
     Heading3,
     Image as ImageIcon,
     Italic,
+    LayoutTemplate,
     FilePlus,
     FileSymlink,
     FileText,
@@ -31,19 +34,23 @@
     Underline,
     Unlink,
   } from '@lucide/svelte';
-  import { Editor } from '@tiptap/core';
+  import { Editor, type JSONContent } from '@tiptap/core';
   import type { Node as PMNode } from '@tiptap/pm/model';
   import { Selection } from '@tiptap/pm/state';
   import type { SuggestionProps } from '@tiptap/suggestion';
-  import { getAllContexts, mount, onDestroy, onMount, unmount, type Component } from 'svelte';
+  import { getAllContexts, mount, onDestroy, onMount, unmount, untrack, type Component } from 'svelte';
+  import Calendar from '../components/Calendar.svelte';
+  import { addDays, today, type DateChoice } from '../dates';
   import DatabaseView from '../database/DatabaseView.svelte';
+  import Popover from '../database/Popover.svelte';
   import type { Backend } from '../backend';
   import { blockAt, deleteBlock, duplicateBlock, insertParagraphAfter, moveBlock } from './blockActions';
   import { editorExtensions } from './extensions';
   import { IMAGE_TYPES } from './image';
   import type { LinkItem, PageDirectory } from './pageLink';
   import { highlightIndices } from '../search/fuzzy';
-  import { slashItems, type SlashIcon, type SlashItem } from './slash';
+  import { slashItems, templateItems, type SlashIcon, type SlashItem, type TemplateRef } from './slash';
+  import { templateVarsKey } from './templateVars';
   import type * as Y from 'yjs';
   import './editor.css';
 
@@ -54,12 +61,28 @@
     linkItems: (query: string) => LinkItem[];
     createPage: (title: string) => string;
     createDatabase: () => Promise<string | null>;
+    templates: () => TemplateRef[];
+    insertTemplate: (id: string) => Promise<JSONContent[] | null>;
+    isTemplate: boolean;
     onOpenTag: (tag: string) => void;
     editable: boolean;
     onExitTop?: () => void;
   }
 
-  let { doc, backend, pages, linkItems, createPage, createDatabase, onOpenTag, editable, onExitTop }: Props = $props();
+  let {
+    doc,
+    backend,
+    pages,
+    linkItems,
+    createPage,
+    createDatabase,
+    templates,
+    insertTemplate,
+    isTemplate,
+    onOpenTag,
+    editable,
+    onExitTop,
+  }: Props = $props();
   const contexts = getAllContexts();
 
   type Menu<T> = { items: T[]; index: number; rect: DOMRect | null; run: (item: T) => void };
@@ -79,6 +102,9 @@
 
   let slash = $state<Menu<SlashItem> | null>(null);
   let linkMenu = $state<Menu<LinkItem> | null>(null);
+  let dueMenu = $state<Menu<DateChoice> | null>(null);
+  let dueMenuEl = $state<HTMLDivElement>();
+  let dueEdit = $state<{ pos: number; date: string | null } | null>(null);
   const SLASH_ICONS: Record<SlashIcon, Component> = {
     text: Type,
     h1: Heading1,
@@ -96,6 +122,7 @@
     image: ImageIcon,
     link: FileSymlink,
     database: Database,
+    template: LayoutTemplate,
   };
 
   let handleBlock: { node: PMNode; pos: number } | null = null;
@@ -105,7 +132,14 @@
   let linkEditing = $state(false);
   let linkValue = $state('');
 
-  const items = slashItems({ pickImage: () => fileInput.click(), createDatabase: () => createDatabase() });
+  const slashContext = {
+    pickImage: () => fileInput.click(),
+    createDatabase: () => createDatabase(),
+    templates: () => templates(),
+    insertTemplate: (id: string) => insertTemplate(id),
+  };
+  const blockItems = slashItems(slashContext);
+  const items = () => [...blockItems, ...templateItems(slashContext)];
 
   function isActive(name: string, attrs?: Record<string, unknown>): boolean {
     void tick;
@@ -257,6 +291,20 @@
           }),
         },
         onOpenTag: (tag) => onOpenTag(tag),
+        onOpenDueDate: (pos) => {
+          if (!ed.isEditable) return;
+          const node = ed.state.doc.nodeAt(pos);
+          if (node?.type.name === 'dueDate') dueEdit = { pos, date: node.attrs.date ?? null };
+        },
+        isTemplate: () => isTemplate,
+        dueDateSuggestion: {
+          render: () => ({
+            onStart: (props) => (dueMenu = menuState(props)),
+            onUpdate: (props) => (dueMenu = menuState(props)),
+            onKeyDown: ({ event }) => (dueMenu?.items.length ? menuKeyDown(dueMenu, event, () => (dueMenu = null)) : false),
+            onExit: () => (dueMenu = null),
+          }),
+        },
         renderDatabase: (target, attrs, isEditable) => {
           const view = mount(DatabaseView, {
             target,
@@ -303,9 +351,22 @@
     editor?.setEditable(editable);
   });
 
+  $effect(() => {
+    void isTemplate;
+    const ed = editor;
+    if (ed && !ed.isDestroyed) untrack(() => ed.view.dispatch(ed.state.tr.setMeta(templateVarsKey, true)));
+  });
+
   $effect(() => placeMenu(slash?.rect, slashMenu));
 
   $effect(() => placeMenu(linkMenu?.rect, linkMenuEl));
+
+  $effect(() => placeMenu(dueMenu?.rect, dueMenuEl));
+
+  $effect(() => {
+    if (!dueMenu || !dueMenuEl) return;
+    dueMenuEl.querySelector(`[data-index="${dueMenu.index}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
 
   $effect(() => {
     if (!slash || !slashMenu) return;
@@ -331,9 +392,72 @@
   export function focusStart(text = '') {
     if (!editor) return;
     editor.view.focus();
-    const chain = editor.chain().focus('start');
+    const chain = editor
+      .chain()
+      .focus()
+      .command(({ tr }) => {
+        tr.setSelection(Selection.atStart(tr.doc));
+        return true;
+      });
     if (text) chain.insertContent(text);
     chain.run();
+  }
+
+  export function focusEnd() {
+    if (!editor) return;
+    editor.view.focus();
+    editor.commands.focus('end');
+  }
+
+  export function revealTask(position: number) {
+    if (!editor) return;
+    const items: number[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'taskItem') items.push(pos);
+      return true;
+    });
+    const pos = items[position];
+    if (pos === undefined) return;
+    const dom = editor.view.nodeDOM(pos);
+    if (!(dom instanceof HTMLElement)) return;
+    dom.scrollIntoView({ block: 'center' });
+    dom.classList.add('revealed');
+    setTimeout(() => dom.classList.remove('revealed'), 1600);
+    editor.chain().focus().setTextSelection(pos + 2).run();
+  }
+
+  function nodeAnchor(pos: number): VirtualElement {
+    return {
+      getBoundingClientRect: () => {
+        const dom = editor?.view.nodeDOM(pos);
+        return dom instanceof HTMLElement ? dom.getBoundingClientRect() : host.getBoundingClientRect();
+      },
+      contextElement: host,
+    };
+  }
+
+  function setDueDate(date: string | null) {
+    const edit = dueEdit;
+    dueEdit = null;
+    if (!editor || !edit) return;
+    const node = editor.state.doc.nodeAt(edit.pos);
+    if (node?.type.name !== 'dueDate') return;
+    if (date) {
+      editor
+        .chain()
+        .command(({ tr }) => {
+          tr.setNodeMarkup(edit.pos, undefined, { ...node.attrs, date });
+          return true;
+        })
+        .focus(edit.pos + 1)
+        .run();
+    } else {
+      editor
+        .chain()
+        .focus()
+        .deleteRange({ from: edit.pos, to: edit.pos + node.nodeSize })
+        .run();
+    }
   }
 
   function startLinkEdit() {
@@ -505,7 +629,7 @@
       >
         <span class="menu-icon"><Icon size={16} /></span>
         <span class="menu-title">{item.title}</span>
-        {#if item.hint}<kbd>{item.hint}</kbd>{/if}
+        {#if item.icon === 'template'}<small class="menu-hint">{item.hint}</small>{:else if item.hint}<kbd>{item.hint}</kbd>{/if}
       </button>
     {:else}
       <p class="menu-empty">No matching blocks</p>
@@ -546,6 +670,38 @@
       <p class="menu-empty">No other pages yet. Type a name to create one.</p>
     {/each}
   </div>
+{/if}
+
+{#if dueMenu?.items.length}
+  <div class="menu due-menu" role="listbox" aria-label="Pick a due date" bind:this={dueMenuEl}>
+    {#each dueMenu.items as item, i (`${item.date}|${item.label}`)}
+      <button
+        type="button"
+        role="option"
+        aria-selected={i === dueMenu.index}
+        data-index={i}
+        onmousedown={(e) => e.preventDefault()}
+        onmouseenter={() => dueMenu && (dueMenu.index = i)}
+        onclick={() => dueMenu?.run(item)}
+      >
+        <span class="menu-icon"><CalendarDays size={16} /></span>
+        <span class="menu-title">{item.label}</span>
+        {#if item.hint !== item.label}<small class="menu-hint">{item.hint}</small>{/if}
+      </button>
+    {/each}
+  </div>
+{/if}
+
+{#if dueEdit}
+  {@const now = today()}
+  <Popover anchor={nodeAnchor(dueEdit.pos)} label="Due date" width="auto" onClose={() => (dueEdit = null)}>
+    <Calendar value={dueEdit.date} label="Due date" onPick={(date) => setDueDate(date)} />
+    <div class="due-actions">
+      <button type="button" onclick={() => setDueDate(now)}>Today</button>
+      <button type="button" onclick={() => setDueDate(addDays(now, 1))}>Tomorrow</button>
+      <button type="button" class="danger" onclick={() => setDueDate(null)}><CalendarX size={15} />Remove</button>
+    </div>
+  </Popover>
 {/if}
 
 {#if menuBlockPos !== null}

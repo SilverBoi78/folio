@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { RotateCcw, SmilePlus, Trash } from '@lucide/svelte';
+  import { LayoutTemplate, RotateCcw, SmilePlus, Trash, Undo2 } from '@lucide/svelte';
   import { onMount, tick } from 'svelte';
   import type { Backend } from '../backend';
   import DatabaseView from '../database/DatabaseView.svelte';
@@ -9,9 +9,11 @@
   import { rankPages } from '../search/pageSearch';
   import { SyncedDoc, type SaveState } from '../sync/SyncedDoc';
   import { getAppUi } from '../ui.svelte';
-  import { databaseOf } from '../workspace/pages';
+  import { dailyNoteDate } from '../workspace/journal';
+  import { databaseOf, insideTemplate } from '../workspace/pages';
   import { displayTitle } from '../workspace/workspace.svelte';
   import Backlinks from './Backlinks.svelte';
+  import DayBar from './DayBar.svelte';
 
   interface Props {
     pageId: string;
@@ -65,6 +67,9 @@
   let page = $derived(ui.workspace.byId.get(pageId));
   let isDatabase = $derived(page?.kind === 'database');
   let database = $derived(databaseOf(ui.workspace.byId, pageId));
+  let isTemplate = $derived(page?.kind === 'template');
+  let dailyDate = $derived(dailyNoteDate(ui.workspace.byId, ui.workspace.journalId, pageId));
+  let isJournal = $derived(ui.workspace.journalId === pageId);
   let trashed = $derived(ui.workspace.isTrashed(pageId));
   let trashedHere = $derived(page?.trashedAt != null);
 
@@ -105,6 +110,38 @@
       tick().then(() => titleEl?.focus());
     }
   });
+
+  $effect(() => {
+    if (!editor) return;
+    if (ui.focusBodyFor === pageId) {
+      ui.focusBodyFor = null;
+      const ed = editor;
+      tick().then(() => ed.focusEnd());
+    }
+    const reveal = ui.revealTask;
+    if (reveal?.pageId === pageId) {
+      ui.revealTask = null;
+      const ed = editor;
+      tick().then(() => ed.revealTask(reveal.position));
+    }
+  });
+
+  function usableTemplates() {
+    return ws.templates
+      .filter((t) => t.id !== pageId && !ws.ancestors(pageId).some((a) => a.id === t.id))
+      .map((t) => ({ id: t.id, title: displayTitle(t) }));
+  }
+
+  async function insertTemplate(id: string) {
+    try {
+      const content = await ws.templateContent(id, pageId);
+      if (ws.pages.some((p) => p.parentId === pageId)) ui.expand(pageId);
+      return content;
+    } catch (e) {
+      ui.notify(`Couldn't use that template: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  }
 
   $effect(() => {
     if (editorFocusPending && editor) {
@@ -150,9 +187,25 @@
         <span>This page is in the trash with the page it's inside.</span>
       {/if}
     </div>
+  {:else if isTemplate}
+    <div class="banner template" role="note">
+      <span
+        ><LayoutTemplate size={15} />This page is a template. <code>{'{{date}}'}</code>, <code>{'{{time}}'}</code> and
+        <code>{'{{title}}'}</code> are filled in when you use it.</span
+      >
+      <button onclick={() => ui.run('use-template', pageId)}>New page from this template</button>
+      <button onclick={() => ui.run('unmake-template', pageId)}><Undo2 size={14} />Stop using as template</button>
+    </div>
+  {:else if !isTemplate && insideTemplate(ws.byId, pageId)}
+    <div class="banner template" role="note">
+      <span><LayoutTemplate size={15} />This page is part of a template. It's copied along with it.</span>
+    </div>
   {/if}
 
   <article class="page" class:database={isDatabase}>
+    {#if (dailyDate || isJournal) && !trashed}
+      <DayBar date={dailyDate} />
+    {/if}
     <div class="head">
       {#if page?.icon}
         <button
@@ -205,6 +258,9 @@
         {linkItems}
         createPage={(title) => ui.createTitled(title, pageId)}
         createDatabase={() => ui.newDatabase(pageId, false)}
+        templates={usableTemplates}
+        {insertTemplate}
+        isTemplate={isTemplate || insideTemplate(ws.byId, pageId)}
         onOpenTag={(tag) => ui.filterByTag(tag)}
         editable={!trashed}
         onExitTop={() => titleEl?.focus()}
@@ -350,6 +406,23 @@
 
   .banner button:hover {
     background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+
+  .banner.template {
+    background: var(--tag-blue-bg);
+    color: var(--tag-blue-fg);
+  }
+
+  .banner span {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+  }
+
+  .banner code {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
   }
 
   .error {

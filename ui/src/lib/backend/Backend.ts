@@ -34,6 +34,14 @@ export interface TagCount {
   count: number;
 }
 
+export interface TaskEntry {
+  pageId: string;
+  position: number;
+  text: Segment[];
+  checked: boolean;
+  due: string | null;
+}
+
 export type ExportFormat = 'markdown' | 'html';
 
 export interface ExportResult {
@@ -87,6 +95,8 @@ export interface Backend {
   tags(): Promise<TagCount[]>;
 
   pagesWithTag(tag: string): Promise<string[]>;
+
+  tasks(): Promise<TaskEntry[]>;
 
   queryDatabase(databaseId: string, query: DbQuery): Promise<DbRow[]>;
 

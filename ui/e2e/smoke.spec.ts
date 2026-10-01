@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('create a page, type and use the slash menu', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
 
   await page.getByRole('button', { name: 'Create your first page' }).click();
   const title = page.getByRole('textbox', { name: 'Page title' });
@@ -33,7 +33,7 @@ test('create a page, type and use the slash menu', async ({ page }) => {
 });
 
 test('pages nest, and survive switching away and back', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await page.getByRole('button', { name: 'Create your first page' }).click();
   await page.getByRole('textbox', { name: 'Page title' }).fill('Parent');
 
@@ -55,7 +55,7 @@ test('pages nest, and survive switching away and back', async ({ page }) => {
 });
 
 test('trash and restore a page', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   await page.getByRole('button', { name: 'Create your first page' }).click();
   await page.getByRole('textbox', { name: 'Page title' }).fill('Old notes');
 
@@ -69,7 +69,7 @@ test('trash and restore a page', async ({ page }) => {
 });
 
 test('drag pages to reorder and nest them', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?blank');
   for (const name of ['One', 'Two', 'Three']) {
     await page.getByRole('button', { name: 'New page' }).first().click();
     await page.getByRole('textbox', { name: 'Page title' }).fill(name);

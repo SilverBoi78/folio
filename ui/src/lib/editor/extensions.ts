@@ -15,10 +15,12 @@ import { BlockShortcuts } from './blockActions';
 import { Callout } from './callout';
 import { CodeBlock } from './codeBlock';
 import { DatabaseView, type RenderDatabase } from './databaseView';
+import { DueDate, DueDateSuggestion, type DueDateOptions, type DueDateSuggestionOptions } from './dueDate';
 import { Image, IMAGE_TYPES } from './image';
 import { PageLink, PageLinkSuggestion, type LinkSuggestionOptions, type PageDirectory } from './pageLink';
 import { SlashCommand, type SlashOptions } from './slash';
 import { Tags } from './tags';
+import { TemplateVars } from './templateVars';
 
 export interface EditorSetup {
   doc: Y.Doc;
@@ -35,12 +37,16 @@ export interface EditorSetup {
   tableMenu: HTMLElement;
   tableAnchor: () => HTMLElement | null;
   renderDatabase: RenderDatabase;
+  onOpenDueDate: DueDateOptions['onOpen'];
+  dueDateSuggestion: DueDateSuggestionOptions;
+  isTemplate: () => boolean;
 }
 
 export interface SchemaSetup {
   resolveImageUrl?: (attachment: string) => string;
   pages?: PageDirectory | null;
   renderDatabase?: RenderDatabase | null;
+  onOpenDueDate?: DueDateOptions['onOpen'];
 }
 
 export function schemaExtensions(setup: SchemaSetup = {}): AnyExtension[] {
@@ -63,6 +69,7 @@ export function schemaExtensions(setup: SchemaSetup = {}): AnyExtension[] {
     Image.configure({ resolveUrl: setup.resolveImageUrl ?? (() => '') }),
     PageLink.configure({ pages: setup.pages ?? null }),
     DatabaseView.configure({ render: setup.renderDatabase ?? null }),
+    DueDate.configure({ onOpen: setup.onOpenDueDate ?? null }),
   ];
 }
 
@@ -110,6 +117,8 @@ export function editorExtensions(setup: EditorSetup): AnyExtension[] {
     BlockShortcuts,
     SlashCommand.configure(setup.slash),
     PageLinkSuggestion.configure(setup.linkSuggestion),
+    DueDateSuggestion.configure(setup.dueDateSuggestion),
     Tags.configure({ onOpenTag: setup.onOpenTag }),
+    TemplateVars.configure({ enabled: setup.isTemplate }),
   ];
 }

@@ -2,6 +2,9 @@ import type { AppearanceStore } from './appearance.svelte';
 import type { Style, ThemePreference } from './appearance';
 import { exportPage, exportWorkspace, importFolder, printPage } from './portability';
 import type { AppUi } from './ui.svelte';
+import { addStarterTemplates } from './workspace/starter';
+import { databaseOf } from './workspace/pages';
+import { displayTitle } from './workspace/workspace.svelte';
 
 export interface Command {
   id: string;
@@ -45,7 +48,28 @@ export function buildCommands(ctx: CommandContext): Command[] {
       keywords: ['table', 'board', 'kanban', 'spreadsheet', 'list', 'tracker', 'create'],
       run: () => void ui.newDatabase(),
     },
+    {
+      id: 'today',
+      title: 'Open today’s daily note',
+      shortcut: 'Ctrl+J',
+      keywords: ['journal', 'daily', 'diary', 'date', 'today'],
+      run: () => ui.openDaily(),
+    },
+    {
+      id: 'tasks',
+      title: 'Show all tasks',
+      keywords: ['todo', 'checklist', 'checkbox', 'due', 'tasks'],
+      run: () => ui.openTasks(),
+    },
   ];
+  for (const t of ws.templates) {
+    list.push({
+      id: `new-from-${t.id}`,
+      title: `New page from template: ${displayTitle(t)}`,
+      keywords: ['template', 'create', 'copy'],
+      run: () => void ui.newFromTemplate(t.id),
+    });
+  }
   if (page && !trashed) {
     list.push(
       { id: 'new-subpage', title: 'New page inside this one', keywords: ['subpage', 'child', 'nested'], run: () => ui.newPage(page) },
@@ -58,6 +82,11 @@ export function buildCommands(ctx: CommandContext): Command[] {
         },
       },
       { id: 'icon', title: 'Change this page’s icon', keywords: ['emoji'], run: () => openIconPicker(ui, page) },
+      ...(ws.byId.get(page)?.kind === 'template'
+        ? [{ id: 'unmake-template', title: 'Stop using this page as a template', keywords: ['template'], run: () => ui.run('unmake-template', page) }]
+        : ws.byId.get(page)?.kind === 'page' && !databaseOf(ws.byId, page) && ws.journalId !== page
+          ? [{ id: 'make-template', title: 'Use this page as a template', keywords: ['template', 'reuse', 'copy'], run: () => ui.run('make-template', page) }]
+          : []),
       { id: 'trash-page', title: 'Move this page to trash', keywords: ['delete', 'remove'], run: () => ui.run('trash', page) },
       {
         id: 'export-page-markdown',
@@ -144,6 +173,16 @@ export function buildCommands(ctx: CommandContext): Command[] {
       title: wide ? 'Use narrow pages' : 'Use wide pages',
       keywords: ['width', 'layout', 'appearance'],
       run: () => appearance.setWidth(wide ? 'narrow' : 'wide'),
+    },
+    {
+      id: 'starter-templates',
+      title: 'Add the starter templates',
+      keywords: ['template', 'meeting', 'project', 'weekly', 'review', 'examples'],
+      run: async () => {
+        const id = await addStarterTemplates(ws);
+        ui.open(id);
+        ui.notify('Added Meeting notes, Project brief and Weekly review to a Templates page.');
+      },
     },
     {
       id: 'rebuild-index',

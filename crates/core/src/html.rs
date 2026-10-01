@@ -169,6 +169,12 @@ fn render_inline(inlines: &[Inline], ctx: &dyn LinkContext) -> String {
         match inline {
             Inline::Text(text, marks) => out.push_str(&wrap(&escape(text), marks)),
             Inline::HardBreak => out.push_str("<br>"),
+            Inline::DueDate(date) => {
+                let date = escape(date);
+                out.push_str(&format!(
+                    "<time class=\"due\" datetime=\"{date}\">{date}</time>"
+                ));
+            }
             Inline::PageLink(id) => match ctx.page(id) {
                 Some(page) => {
                     let title = escape(display_title(&page.title));
@@ -244,6 +250,7 @@ blockquote { margin: 0.8em 0; padding: 0 1rem; border-left: 3px solid var(--line
 ul.tasks { list-style: none; padding-left: 0.3rem; }
 ul.tasks li { display: flex; gap: 0.5rem; align-items: baseline; }
 li > p { margin: 0.15em 0; }
+time.due { font-size: 0.85em; color: var(--muted); background: var(--soft); padding: 0.1em 0.45em; border-radius: 4px; white-space: nowrap; }
 table { border-collapse: collapse; margin: 1em 0; }
 th, td { border: 1px solid var(--line); padding: 0.35rem 0.7rem; text-align: left; vertical-align: top; }
 th { background: var(--soft); }
@@ -297,7 +304,10 @@ mod tests {
                 ]),
                 Block::TaskList(vec![crate::blocks::TaskItem {
                     checked: true,
-                    content: vec![Block::Paragraph(vec![Inline::text("done")])],
+                    content: vec![Block::Paragraph(vec![
+                        Inline::text("done "),
+                        Inline::DueDate("2026-10-05\"".into()),
+                    ])],
                 }]),
                 Block::CodeBlock(Some("js".into()), "x < 1\n".into()),
             ],
@@ -308,7 +318,7 @@ mod tests {
             "<p>a &lt; b &amp; <a href=\"https://example.com/?a=1&amp;b=2\"><strong>bold link</strong></a><br>\
              <a class=\"page-link\" href=\"Gear%20list.html\">Gear &lt;list&gt;</a>\
              <span class=\"page-link deleted\">Deleted page</span></p>\n\
-             <ul class=\"tasks\">\n<li><input type=\"checkbox\" disabled checked><div><p>done</p></div></li>\n</ul>\n\
+             <ul class=\"tasks\">\n<li><input type=\"checkbox\" disabled checked><div><p>done <time class=\"due\" datetime=\"2026-10-05&quot;\">2026-10-05&quot;</time></p></div></li>\n</ul>\n\
              <pre><code class=\"language-js\">x &lt; 1</code></pre>\n"
         );
     }

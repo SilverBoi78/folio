@@ -84,6 +84,7 @@ notes/
   - `pages`: `Y.Map<pageId, {title, icon, parentId, order, kind, createdAt, trashedAt}>`
   - `kind` is one of `page | database | template`
   - `order` is a fractional-index string. Using a parent id plus an order key instead of nested arrays means concurrent moves never duplicate pages.
+  - `settings`: `Y.Map` of workspace choices: the journal page, the daily-note template, whether the welcome pages were added (see `docs/schema.md`)
 - **Page doc** (one Y.Doc per page):
   - `content`: a `Y.XmlFragment` (ProseMirror tree)
   - `props`: a `Y.Map` (database-row properties)
@@ -260,16 +261,25 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 
 ### Phase 6: Tasks, daily notes & templates
 **Goal:** everyday workflow features.
-- [ ] Tasks view: every checklist item across the workspace, grouped by page. Shows open/done; an optional `@date` inline due date; you can toggle in place.
-- [ ] Daily notes: a "Today" button and shortcut that create or open `Journal/YYYY-MM-DD`, with an optional template and a small calendar for jumping between days.
-- [ ] Templates:
+- [x] Tasks view: every checklist item across the workspace, grouped by page. Shows open/done; an optional `@date` inline due date; you can toggle in place.
+- [x] Daily notes: a "Today" button and shortcut that create or open `Journal/YYYY-MM-DD`, with an optional template and a small calendar for jumping between days.
+- [x] Templates:
   - any page can be marked as a template
   - "New from template" in the sidebar and slash menu
   - variables `{{date}}`, `{{time}}`, `{{title}}`
   - ship 3 starter templates: meeting notes, project brief, weekly review
-- [ ] Welcome page on first launch. It is a real note that teaches the app in about 60 seconds of reading.
+- [x] Welcome page on first launch. It is a real note that teaches the app in about 60 seconds of reading.
 
 **Exit:** a new user can find and use all three features from the UI alone (hallway-test it with one person).
+
+**Status (2026-10-01):**
+- ✅ Tasks: typing `@` in a task offers Today, Tomorrow, weekdays, Next week or a typed date ("oct 5", "5 oct", "2026-10-05", "in 3 days"); clicking the date opens a calendar. The Tasks view (sidebar) lists open or done tasks grouped by page, soonest due first, and checks them off in the page's own doc. Due dates are indexed in Rust and written to Markdown as `@2026-10-05` (Obsidian's `📅 2026-10-05` imports too). The editor's golden fixture now has a due date, and both extractors agree on it.
+- ✅ Daily notes: **Today** in the sidebar and `Ctrl+J` open `Journal/2026-10-01`; a bar on daily notes steps to the previous and next note, jumps back to today, and opens a calendar with a dot on each day that has a note. Settings › Daily notes picks the template new days start from.
+- ✅ Templates: **Use as template** in any page's ⋯ menu; a banner on the template explains the variables and highlights them. New pages come from the button next to Pages, the `/` menu (one entry per template, inserted where you type) and the command palette. Sub-pages and inline databases are copied with links pointing at the copies. Templates keep `template: true` through Markdown export and import.
+- ✅ First launch: a Welcome page (about 200 words, with real tasks, a due date, a tag and a link) and a Templates page holding Meeting, Project brief and Weekly review.
+- ✅ Tests: Rust (due dates in Markdown/HTML/import, the tasks query skipping trashed pages and templates, IPC), vitest (dates, task toggling, grouping, template copies, daily notes, first launch) and Playwright (`ui/e2e/workflow.spec.ts`: welcome, due dates and the Tasks view, daily notes with the calendar and a template, templates from the sidebar and `/`).
+- ⏳ Hallway test: one person who hasn't seen Folio finds and uses Tasks, Today and a template without help.
+- ⏳ Manual check in the desktop app: a fresh data folder shows the welcome page; Tasks, Today and templates survive a restart.
 
 ### Phase 7: Self-hosted server
 **Goal:** a single small binary that runs comfortably on a 1 vCPU / 1 GB VPS.
@@ -384,3 +394,11 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-10-01 | Inline databases are child pages of the page they're in; deleting the block keeps the database | The database has the same rows, views and export whether it's opened inline or as a page. Losing a whole database by deleting one block would be a nasty surprise |
 | 2026-10-01 | No virtualized table: rows use `content-visibility: auto`, and cell pickers render outside the rows | 500 rows scroll smoothly without it, and real DOM keeps find-in-page, printing and screen readers working. Containment makes each row a containing block for fixed elements, so popovers can't live inside rows |
 | 2026-10-01 | No Markdown import of databases: the database's file is a table, and its folder imports as ordinary pages with name-keyed properties | Rebuilding a schema from frontmatter guesses types. Export is what keeps users free to leave |
+| 2026-10-01 | Due dates are an inline `dueDate` node (`date: YYYY-MM-DD`) that only `@` inside a task's first paragraph creates. Markdown writes `@2026-10-05` | An atom can't be half-edited into a wrong date, shows "Tomorrow" instead of a raw date, and stays one plain value for the index and for sync. `@date` is what the plan promised and reads fine in any Markdown editor |
+| 2026-10-01 | The Tasks view toggles a task by opening its page doc as another Yjs peer, finding the task item by position and checking its text | It edits the same CRDT the editor uses, so the open page and the index update the normal way, and a concurrent edit can't toggle the wrong task |
+| 2026-10-01 | Tasks in templates (and their sub-pages) are left out of the Tasks view; a task checked in the view stays listed until you switch tabs | Template checklists aren't real work. Leaving the row in place makes a misclick easy to undo |
+| 2026-10-01 | Daily notes are ordinary pages titled `YYYY-MM-DD` inside one Journal page, newest first. The journal and the daily template are remembered in a `settings` map in the meta doc | Nothing new to learn: they show up in the tree, search and links like any page. Keeping the choices in the meta doc means they'll sync with the workspace in Phase 8 |
+| 2026-10-01 | Templates stay in the page tree where they were made, marked with an icon and a banner. Using one copies its whole subtree, renumbering ids and repointing links and inline databases | One place for everything, and a template with an inline database gives each copy its own database instead of sharing the template's |
+| 2026-10-01 | `{{title}}` is the title a new page gets (the template's own title with the date filled in), or the current page's title when a template is inserted with `/` | A value that is known when the template is used, so nothing has to be rewritten after the fact. The starter Meeting and Weekly review templates put `{{date}}` in their titles so each copy has its own name |
+| 2026-10-01 | The welcome page and starter templates are added only to a workspace with no pages, once (`settings.welcomed`) | Existing notes are never touched, and a second device joining a synced workspace won't add them again. The command palette can still add the starter templates |
+| 2026-10-01 | `Ctrl+J` opens today's note | J for journal, and it's free in the editor and in both platforms' webviews |

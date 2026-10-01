@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { autoUpdate, computePosition, flip, offset, shift, type Placement } from '@floating-ui/dom';
+  import { autoUpdate, computePosition, flip, offset, shift, type Placement, type VirtualElement } from '@floating-ui/dom';
   import { onMount, type Snippet } from 'svelte';
 
   interface Props {
-    anchor: HTMLElement;
+    anchor: HTMLElement | VirtualElement;
     label: string;
     placement?: Placement;
     width?: string;
@@ -28,8 +28,9 @@
   });
 
   function close() {
+    const target = anchor;
     onClose();
-    if (anchor.isConnected) anchor.focus();
+    if (target instanceof HTMLElement && target.isConnected) target.focus();
   }
 
   function onKeydown(e: KeyboardEvent) {

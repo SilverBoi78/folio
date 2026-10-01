@@ -15,6 +15,7 @@ import type {
   MirrorStatus,
   SearchHit,
   TagCount,
+  TaskEntry,
   WorkspaceInfo,
 } from './Backend';
 
@@ -75,6 +76,10 @@ export class TauriBackend implements Backend {
 
   pagesWithTag(tag: string): Promise<string[]> {
     return invoke<string[]>('pages_with_tag', { tag });
+  }
+
+  tasks(): Promise<TaskEntry[]> {
+    return invoke<TaskEntry[]>('tasks');
   }
 
   queryDatabase(databaseId: string, query: DbQuery): Promise<DbRow[]> {

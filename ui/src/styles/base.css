@@ -222,3 +222,49 @@ kbd {
     break-inside: avoid;
   }
 }
+
+.due {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: var(--radius-tag);
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 0.86em;
+  font-weight: 500;
+  line-height: 1.55;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.due::before {
+  content: '';
+  flex: none;
+  width: 0.9em;
+  height: 0.9em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18M8 3v4M16 3v4'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.due[data-state='soon'] {
+  background: var(--tag-blue-bg);
+  color: var(--tag-blue-fg);
+}
+
+.due[data-state='today'] {
+  background: var(--tag-amber-bg);
+  color: var(--tag-amber-fg);
+}
+
+.due[data-state='overdue'] {
+  background: var(--tag-rose-bg);
+  color: var(--tag-rose-fg);
+}
+
+.due.done,
+[data-checked='true'] .due {
+  background: var(--hover);
+  color: var(--faint);
+}

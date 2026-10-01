@@ -9,14 +9,17 @@
     FilePlus,
     IndentDecrease,
     IndentIncrease,
+    LayoutTemplate,
     Printer,
     RotateCcw,
     SmilePlus,
     SquarePen,
     Trash,
+    Undo2,
   } from '@lucide/svelte';
   import { onMount, type Component } from 'svelte';
   import { getAppUi, type PageAction } from '../ui.svelte';
+  import { databaseOf } from '../workspace/pages';
   import { stepTarget } from './tree';
 
   interface Props {
@@ -54,6 +57,15 @@
       if (can('down')) list.push({ action: 'down', label: 'Move down', icon: ArrowDown, hint: 'Alt+Shift+↓' });
       if (can('indent')) list.push({ action: 'indent', label: 'Move into page above', icon: IndentIncrease });
       if (can('outdent')) list.push({ action: 'outdent', label: 'Move out of parent', icon: IndentDecrease });
+    }
+    const kind = ui.workspace.byId.get(pageId)?.kind;
+    if (kind === 'template') {
+      list.push(
+        { action: 'use-template', label: 'New page from this template', icon: LayoutTemplate },
+        { action: 'unmake-template', label: 'Stop using as template', icon: Undo2 },
+      );
+    } else if (kind === 'page' && !databaseOf(ui.workspace.byId, pageId) && ui.workspace.journalId !== pageId) {
+      list.push({ action: 'make-template', label: 'Use as template', icon: LayoutTemplate });
     }
     list.push(
       { action: 'export-markdown', label: 'Export as Markdown', icon: FileDown },

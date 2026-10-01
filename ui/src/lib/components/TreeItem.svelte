@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight, Database, Ellipsis, FileText, Plus } from '@lucide/svelte';
+  import { ChevronRight, Database, Ellipsis, FileText, LayoutTemplate, Plus } from '@lucide/svelte';
   import { tick } from 'svelte';
   import { getAppUi } from '../ui.svelte';
   import type { TreeNode } from '../workspace/pages';
@@ -115,7 +115,7 @@
     </button>
 
     {#if renaming}
-      <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else}<FileText size={15} />{/if}</span>
+      <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else if page.kind === 'template'}<LayoutTemplate size={15} />{:else}<FileText size={15} />{/if}</span>
       <input
         class="rename"
         aria-label="Page name"
@@ -135,8 +135,10 @@
         ondblclick={() => (ui.renamingId = page.id)}
         onkeydown={onKeydown}
       >
-        <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else}<FileText size={15} />{/if}</span>
+        <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else if page.kind === 'template'}<LayoutTemplate size={15} />{:else}<FileText size={15} />{/if}</span>
         <span class="title" class:untitled={!page.title.trim()}>{displayTitle(page)}</span>
+        {#if page.kind === 'template'}<span class="badge" title="Template"><LayoutTemplate size={13} /></span
+          ><span class="visually-hidden">(template)</span>{/if}
       </button>
     {/if}
 
@@ -167,6 +169,13 @@
 </li>
 
 <style>
+  .badge {
+    display: grid;
+    flex: none;
+    place-items: center;
+    color: var(--faint);
+  }
+
   li {
     list-style: none;
   }

@@ -17,12 +17,13 @@ export type {
   SearchHit,
   Segment,
   TagCount,
+  TaskEntry,
   WorkspaceInfo,
 } from './Backend';
 
 export function createBackend(): Backend {
   if (isTauri()) return new TauriBackend();
-  const mock = new MockBackend();
+  const mock = new MockBackend({ blank: new URLSearchParams(window.location.search).has('blank') });
   (window as { folioMock?: MockBackend }).folioMock = mock;
   return mock;
 }

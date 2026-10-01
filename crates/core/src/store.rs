@@ -7,7 +7,7 @@ use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use crate::database::{self, DbRow, Query};
-use crate::index::{self, Backlink, SearchHit, TagCount};
+use crate::index::{self, Backlink, SearchHit, TagCount, TaskEntry};
 use crate::{Error, Result};
 
 const MIGRATION_LIST: &[M<'static>] = &[
@@ -15,6 +15,7 @@ const MIGRATION_LIST: &[M<'static>] = &[
     M::up(include_str!("../migrations/0002_settings.sql")),
     M::up(include_str!("../migrations/0003_index.sql")),
     M::up(include_str!("../migrations/0004_databases.sql")),
+    M::up(include_str!("../migrations/0005_tasks.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_LIST);
 
@@ -22,7 +23,7 @@ pub const DEFAULT_COMPACT_THRESHOLD: usize = 200;
 
 const LOCAL_WORKSPACE_KEY: &str = "local_workspace_id";
 pub(crate) const INDEX_VERSION_KEY: &str = "index_version";
-const INDEX_VERSION: &str = "2";
+const INDEX_VERSION: &str = "3";
 
 pub struct DocStore {
     conn: Connection,
@@ -165,6 +166,10 @@ impl DocStore {
 
     pub fn pages_with_tag(&self, tag: &str) -> Result<Vec<String>> {
         index::pages_with_tag(&self.conn, tag)
+    }
+
+    pub fn tasks(&self) -> Result<Vec<TaskEntry>> {
+        index::tasks(&self.conn)
     }
 
     pub fn edited_at(&self, doc_id: &str) -> Result<Option<i64>> {

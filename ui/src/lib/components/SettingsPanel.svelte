@@ -6,6 +6,7 @@
   import type { AppInfo, MirrorStatus } from '../backend';
   import { exportWorkspace, importFolder, message, plural } from '../portability';
   import { getAppUi } from '../ui.svelte';
+  import { displayTitle } from '../workspace/workspace.svelte';
 
   interface Props {
     appearance: AppearanceStore;
@@ -51,7 +52,8 @@
   };
 
   const ui = getAppUi();
-  const backend = ui.workspace.backend;
+  const ws = ui.workspace;
+  const backend = ws.backend;
   let panel: HTMLElement;
   let mirror = $state<MirrorStatus | null>(null);
   let mirrorBusy = $state(false);
@@ -210,6 +212,27 @@
   </div>
 
   <p class="note">Saved on this computer only, so everyone you share notes with can pick their own look.</p>
+
+  <p class="group files">Daily notes</p>
+
+  <h3 id="daily-label">New days start from</h3>
+  <section aria-labelledby="daily-label">
+    <select
+      class="select"
+      aria-labelledby="daily-label"
+      value={ws.templates.some((t) => t.id === ws.settings.dailyTemplateId) ? ws.settings.dailyTemplateId : ''}
+      onchange={(e) => ws.setSetting('dailyTemplateId', e.currentTarget.value || null)}
+    >
+      <option value="">A blank page</option>
+      {#each ws.templates as t (t.id)}
+        <option value={t.id}>{displayTitle(t)}</option>
+      {/each}
+    </select>
+    <p class="hint">
+      <b>Today</b> in the sidebar (<kbd>Ctrl</kbd> <kbd>J</kbd>) opens a page for the date inside <b>Journal</b>. Pick a
+      template to start each day with the same headings or checklist.
+    </p>
+  </section>
 
   <p class="group files">Your files</p>
 
@@ -480,6 +503,16 @@
     margin-top: var(--space-5);
     padding-top: var(--space-4);
     border-top: 1px solid var(--line);
+  }
+
+  .select {
+    width: 100%;
+    min-height: var(--touch-min);
+    margin-bottom: var(--space-2);
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
   }
 
   .hint {
