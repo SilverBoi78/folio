@@ -1,0 +1,99 @@
+// Every node and mark here is listed, with its attributes, in docs/schema.md.
+// The Rust Markdown serializer (Phase 4) follows that file, so keep them in step.
+
+import type { AnyExtension, Editor } from '@tiptap/core';
+import BubbleMenu from '@tiptap/extension-bubble-menu';
+import Collaboration from '@tiptap/extension-collaboration';
+import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
+import DragHandle from '@tiptap/extension-drag-handle';
+import FileHandler from '@tiptap/extension-file-handler';
+import { TaskItem, TaskList } from '@tiptap/extension-list';
+import { TableKit } from '@tiptap/extension-table';
+import { Placeholder } from '@tiptap/extensions';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { NodeSelection } from '@tiptap/pm/state';
+import StarterKit from '@tiptap/starter-kit';
+import type * as Y from 'yjs';
+import { BlockShortcuts } from './blockActions';
+import { Callout } from './callout';
+import { CodeBlock } from './codeBlock';
+import { Image, IMAGE_TYPES } from './image';
+import { SlashCommand, type SlashOptions } from './slash';
+
+export interface EditorSetup {
+  /** The page doc; content lives in its `content` XML fragment. */
+  doc: Y.Doc;
+  resolveImageUrl: (attachment: string) => string;
+  /** Stores dropped or pasted images and inserts them (at `pos` when dropped). */
+  onImageFiles: (editor: Editor, files: File[], pos?: number) => void;
+  slash: SlashOptions;
+  dragHandle: HTMLElement;
+  onHandleNode: (node: PMNode | null, pos: number) => void;
+  formatMenu: HTMLElement;
+  onFormatMenuHide: () => void;
+  tableMenu: HTMLElement;
+  /** The element the table menu sits above (the table around the cursor). */
+  tableAnchor: () => HTMLElement | null;
+}
+
+export function editorExtensions(setup: EditorSetup): AnyExtension[] {
+  return [
+    StarterKit.configure({
+      heading: { levels: [1, 2, 3] },
+      codeBlock: false, // replaced by the highlighted CodeBlock below
+      undoRedo: false, // the Yjs undo manager (Collaboration) handles undo
+      link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
+      dropcursor: { color: 'var(--accent)', width: 2 },
+    }),
+    TaskList,
+    TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
+    CodeBlock,
+    Callout,
+    Details.configure({ persist: false, HTMLAttributes: { class: 'toggle' } }),
+    DetailsSummary,
+    DetailsContent,
+    TableKit.configure({ table: { resizable: false } }),
+    Image.configure({ resolveUrl: setup.resolveImageUrl }),
+    FileHandler.configure({
+      allowedMimeTypes: IMAGE_TYPES,
+      onPaste: (editor, files) => setup.onImageFiles(editor, files),
+      onDrop: (editor, files, pos) => setup.onImageFiles(editor, files, pos),
+    }),
+    Placeholder.configure({
+      includeChildren: true,
+      placeholder: ({ node }) => {
+        if (node.type.name === 'heading') return `Heading ${node.attrs.level}`;
+        if (node.type.name === 'detailsSummary') return 'Toggle';
+        return "Type '/' for commands";
+      },
+    }),
+    Collaboration.configure({ document: setup.doc, field: 'content' }),
+    DragHandle.configure({
+      render: () => setup.dragHandle,
+      // At runtime the callback also receives the block's position.
+      onNodeChange: (data) => {
+        const { node, pos } = data as typeof data & { pos: number };
+        setup.onHandleNode(node, pos);
+      },
+    }),
+    BubbleMenu.configure({
+      pluginKey: 'formatMenu',
+      element: setup.formatMenu,
+      options: { placement: 'top', offset: 8, flip: true, shift: { padding: 8 }, onHide: setup.onFormatMenuHide },
+      shouldShow: ({ editor, state, from, to }) => {
+        if (!editor.isEditable || from === to || state.selection instanceof NodeSelection) return false;
+        if (editor.isActive('codeBlock') || editor.isActive('image')) return false;
+        return state.doc.textBetween(from, to, ' ').trim().length > 0;
+      },
+    }),
+    BubbleMenu.extend({ name: 'tableMenu' }).configure({
+      pluginKey: 'tableMenu',
+      element: setup.tableMenu,
+      options: { placement: 'top-end', offset: 4, flip: true, shift: { padding: 8 } },
+      getReferencedVirtualElement: () => setup.tableAnchor(),
+      shouldShow: ({ editor, from, to }) => editor.isEditable && from === to && editor.isActive('table'),
+    }),
+    BlockShortcuts,
+    SlashCommand.configure(setup.slash),
+  ];
+}

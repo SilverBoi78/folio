@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Folio",
+  "identifier": "net.folio-notes.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev --workspace ui",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build --workspace ui",
+    "frontendDist": "../../../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Folio",
+        "width": 1200,
+        "height": 780,
+        "minWidth": 420,
+        "minHeight": 480,
+        "backgroundColor": "#121418"
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self' ipc: http://ipc.localhost",
+        "img-src": "'self' attachment: http://attachment.localhost data: blob:",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:"
+      },
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Productivity",
+    "shortDescription": "Notes you can share with friends, offline first.",
+    "longDescription": "Folio is a local-first notes app with pages, links, simple databases and real-time collaboration through a small self-hosted server.",
+    "license": "AGPL-3.0-or-later",
+    "licenseFile": "../../../LICENSE",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

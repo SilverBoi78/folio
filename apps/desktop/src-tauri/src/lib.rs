@@ -1,0 +1,372 @@
+//! Folio desktop app. Keep this crate thin: business logic belongs in
+//! `folio-core` and `folio-sync` so the Android app can reuse it later.
+
+mod commands;
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use folio_core::hub::DEFAULT_IDLE_COMPACTION;
+use folio_core::{AttachmentStore, DocHub, DocStore};
+use tauri::http::{Response, StatusCode, header};
+use tauri::{Builder, Manager, RunEvent, Runtime};
+
+/// The URI scheme images are served from: `attachment://localhost/<id>`
+/// (`http://attachment.localhost/<id>` on Windows).
+const ATTACHMENT_SCHEME: &str = "attachment";
+
+pub struct AppState {
+    pub hub: Mutex<DocHub>,
+    pub attachments: AttachmentStore,
+}
+
+impl AppState {
+    fn open(data_dir: &std::path::Path) -> folio_core::Result<Self> {
+        Ok(Self {
+            hub: Mutex::new(DocHub::new(DocStore::open(data_dir.join("folio.db"))?)),
+            attachments: AttachmentStore::open(data_dir.join("attachments"))?,
+        })
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = with_commands(Builder::default())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            app.manage(AppState::open(&data_dir)?);
+            spawn_compactor(app.handle().clone());
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("Folio failed to start");
+
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            // Fold every update log into its snapshot so the next start is fast.
+            if let Some(state) = app.try_state::<AppState>()
+                && let Ok(mut hub) = state.hub.lock()
+                && let Err(e) = hub.compact_all()
+            {
+                eprintln!("folio: compaction on exit failed: {e}");
+            }
+        }
+    });
+}
+
+fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
+    builder
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::local_workspace,
+            commands::load_doc,
+            commands::open_doc,
+            commands::close_doc,
+            commands::apply_update,
+            commands::delete_doc,
+            commands::put_attachment,
+        ])
+        .register_asynchronous_uri_scheme_protocol(ATTACHMENT_SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            // Reading files off the main thread keeps the window responsive.
+            std::thread::spawn(move || {
+                let response = match app.try_state::<AppState>() {
+                    Some(state) => attachment_response(&state.attachments, request.uri().path()),
+                    None => plain(StatusCode::SERVICE_UNAVAILABLE, "starting up"),
+                };
+                responder.respond(response);
+            });
+        })
+}
+
+/// Debounced compaction: folds the logs of documents that have gone quiet.
+fn spawn_compactor<R: Runtime>(app: tauri::AppHandle<R>) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let state = app.state::<AppState>();
+            let Ok(mut hub) = state.hub.lock() else {
+                return; // A panic poisoned the store; commands report it to the UI.
+            };
+            if let Err(e) = hub.compact_idle(Instant::now(), DEFAULT_IDLE_COMPACTION) {
+                eprintln!("folio: compaction failed: {e}");
+            }
+        }
+    });
+}
+
+fn attachment_response(store: &AttachmentStore, path: &str) -> Response<Vec<u8>> {
+    match store.get(path.trim_start_matches('/')) {
+        Ok(Some((bytes, mime))) => Response::builder()
+            .header(header::CONTENT_TYPE, mime)
+            // Content-addressed: the bytes behind an id never change.
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .header("X-Content-Type-Options", "nosniff")
+            .body(bytes)
+            .expect("static headers are valid"),
+        Ok(None) => plain(StatusCode::NOT_FOUND, "attachment not found"),
+        Err(folio_core::Error::InvalidAttachmentId) => {
+            plain(StatusCode::BAD_REQUEST, "invalid attachment id")
+        }
+        Err(e) => plain(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+fn plain(status: StatusCode, message: &str) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body(message.as_bytes().to_vec())
+        .expect("static headers are valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::http::{HeaderMap, HeaderValue};
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+    use tauri::test::{
+        INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
+    };
+    use tauri::webview::InvokeRequest;
+    use tauri::{App, WebviewWindow, WebviewWindowBuilder};
+    use yrs::updates::decoder::Decode;
+    use yrs::{GetString, ReadTxn, StateVector, Text, Transact, Update};
+
+    const DOC: &str = "0199a0c4-0000-7000-8000-0000000000aa";
+
+    struct TestApp {
+        app: App<MockRuntime>,
+        window: WebviewWindow<MockRuntime>,
+        _dir: tempfile::TempDir,
+    }
+
+    fn app() -> TestApp {
+        let dir = tempfile::tempdir().unwrap();
+        let app = with_commands(mock_builder())
+            .manage(AppState {
+                hub: Mutex::new(DocHub::new(DocStore::open_in_memory().unwrap())),
+                attachments: AttachmentStore::open(dir.path().join("attachments")).unwrap(),
+            })
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        TestApp {
+            app,
+            window,
+            _dir: dir,
+        }
+    }
+
+    fn invoke(
+        window: &WebviewWindow<MockRuntime>,
+        cmd: &str,
+        body: InvokeBody,
+        headers: HeaderMap,
+    ) -> Result<InvokeResponseBody, serde_json::Value> {
+        get_ipc_response(
+            window,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body,
+                headers,
+                invoke_key: INVOKE_KEY.into(),
+            },
+        )
+    }
+
+    fn doc_header(id: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("folio-doc-id", HeaderValue::from_str(id).unwrap());
+        headers
+    }
+
+    fn text_of(bytes: &[u8]) -> String {
+        let doc = yrs::Doc::new();
+        doc.transact_mut()
+            .apply_update(Update::decode_v1(bytes).unwrap())
+            .unwrap();
+        let text = doc.get_or_insert_text("content");
+        text.get_string(&doc.transact())
+    }
+
+    fn update_with_text(s: &str) -> Vec<u8> {
+        let doc = yrs::Doc::new();
+        doc.get_or_insert_text("content")
+            .insert(&mut doc.transact_mut(), 0, s);
+        doc.transact()
+            .encode_state_as_update_v1(&StateVector::default())
+    }
+
+    #[test]
+    fn updates_round_trip_through_ipc() {
+        let TestApp { window, .. } = app();
+
+        let sent = invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Raw(update_with_text("hello from the editor")),
+            doc_header(DOC),
+        );
+        assert!(sent.is_ok(), "apply_update failed: {sent:?}");
+
+        let loaded = invoke(
+            &window,
+            "load_doc",
+            InvokeBody::Json(serde_json::json!({ "docId": DOC })),
+            HeaderMap::new(),
+        )
+        .unwrap();
+        let InvokeResponseBody::Raw(bytes) = loaded else {
+            panic!("load_doc should return raw bytes, got {loaded:?}");
+        };
+        assert_eq!(text_of(&bytes), "hello from the editor");
+    }
+
+    #[test]
+    fn local_workspace_is_stable() {
+        let TestApp { window, .. } = app();
+        let get = || -> serde_json::Value {
+            invoke(
+                &window,
+                "local_workspace",
+                InvokeBody::default(),
+                HeaderMap::new(),
+            )
+            .unwrap()
+            .deserialize()
+            .unwrap()
+        };
+        let first = get();
+        assert!(
+            first["id"].as_str().is_some_and(|id| id.len() == 36),
+            "{first}"
+        );
+        assert_eq!(get()["id"], first["id"]);
+    }
+
+    #[test]
+    fn delete_doc_removes_content() {
+        let TestApp { window, .. } = app();
+        invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Raw(update_with_text("temporary")),
+            doc_header(DOC),
+        )
+        .unwrap();
+        invoke(
+            &window,
+            "delete_doc",
+            InvokeBody::Json(serde_json::json!({ "docId": DOC })),
+            HeaderMap::new(),
+        )
+        .unwrap();
+        let InvokeResponseBody::Raw(bytes) = invoke(
+            &window,
+            "load_doc",
+            InvokeBody::Json(serde_json::json!({ "docId": DOC })),
+            HeaderMap::new(),
+        )
+        .unwrap() else {
+            panic!("expected raw bytes");
+        };
+        assert_eq!(text_of(&bytes), "");
+    }
+
+    #[test]
+    fn attachments_are_stored_and_served() {
+        let TestApp { app, window, .. } = app();
+        let png = b"\x89PNG\r\n\x1a\nfake image body".to_vec();
+        let info: serde_json::Value = invoke(
+            &window,
+            "put_attachment",
+            InvokeBody::Raw(png.clone()),
+            HeaderMap::new(),
+        )
+        .unwrap()
+        .deserialize()
+        .unwrap();
+        assert_eq!(info["mime"], "image/png");
+        let id = info["id"].as_str().unwrap();
+
+        let state = app.state::<AppState>();
+        let ok = attachment_response(&state.attachments, &format!("/{id}"));
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert_eq!(ok.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(ok.body(), &png);
+
+        let missing = attachment_response(&state.attachments, &format!("/{}", "0".repeat(64)));
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let escape = attachment_response(&state.attachments, "/../folio.db");
+        assert_eq!(escape.status(), StatusCode::BAD_REQUEST);
+
+        let text = invoke(
+            &window,
+            "put_attachment",
+            InvokeBody::Raw(b"just text".to_vec()),
+            HeaderMap::new(),
+        )
+        .unwrap_err();
+        assert!(text.as_str().unwrap().contains("images"), "{text}");
+    }
+
+    #[test]
+    fn apply_update_needs_a_doc_id_header() {
+        let TestApp { window, .. } = app();
+        let err = invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Raw(update_with_text("x")),
+            HeaderMap::new(),
+        )
+        .unwrap_err();
+        assert!(err.as_str().unwrap().contains("folio-doc-id"), "{err}");
+    }
+
+    #[test]
+    fn apply_update_rejects_json_and_garbage() {
+        let TestApp { window, .. } = app();
+        let json = invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Json(serde_json::json!({ "update": [1, 2, 3] })),
+            doc_header(DOC),
+        );
+        assert!(json.is_err());
+
+        let garbage = invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Raw(vec![0xff, 0xff, 0xff]),
+            doc_header(DOC),
+        )
+        .unwrap_err();
+        assert!(
+            garbage
+                .as_str()
+                .unwrap()
+                .contains("invalid document update"),
+            "{garbage}"
+        );
+    }
+
+    #[test]
+    fn app_info_reports_versions() {
+        let TestApp { window, .. } = app();
+        let info: serde_json::Value =
+            invoke(&window, "app_info", InvokeBody::default(), HeaderMap::new())
+                .unwrap()
+                .deserialize()
+                .unwrap();
+        assert_eq!(info["protocolVersion"], folio_protocol::PROTOCOL_VERSION);
+        assert!(info["version"].is_string());
+    }
+}

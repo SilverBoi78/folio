@@ -1,0 +1,251 @@
+<script lang="ts">
+  import { FilePlus } from '@lucide/svelte';
+  import { onMount } from 'svelte';
+  import type { AppearanceStore } from '../appearance.svelte';
+  import type { AppInfo, Backend } from '../backend';
+  import type { SaveState, SyncedDoc } from '../sync/SyncedDoc';
+  import { AppUi, setAppUi } from '../ui.svelte';
+  import type { Workspace } from '../workspace/workspace.svelte';
+  import EmojiPicker from './EmojiPicker.svelte';
+  import PageMenu from './PageMenu.svelte';
+  import PageView from './PageView.svelte';
+  import SettingsPanel from './SettingsPanel.svelte';
+  import Sidebar from './Sidebar.svelte';
+  import TopBar from './TopBar.svelte';
+  import TrashPanel from './TrashPanel.svelte';
+
+  interface Props {
+    backend: Backend;
+    appearance: AppearanceStore;
+    workspace: Workspace;
+  }
+
+  let { backend, appearance, workspace }: Props = $props();
+  // App mounts one Shell per workspace, so capturing the initial value is intended.
+  // svelte-ignore state_referenced_locally
+  const ui = new AppUi(workspace);
+  setAppUi(ui);
+
+  const NARROW_QUERY = '(max-width: 760px)';
+  const SIDEBAR_KEY = 'folio.sidebar';
+
+  let narrow = $state(window.matchMedia?.(NARROW_QUERY).matches ?? false);
+  // Wide windows remember whether the sidebar is shown; narrow windows use a drawer that starts closed.
+  let sidebarPinned = $state(readSidebarPreference());
+  let drawerOpen = $state(false);
+  let sidebarVisible = $derived(narrow ? drawerOpen : sidebarPinned);
+  let settingsOpen = $state(false);
+  let trashAnchor = $state<HTMLElement | null>(null);
+  let info = $state<AppInfo | null>(null);
+
+  let metaState = $state<SaveState>('saved');
+  let pageState = $state<SaveState>('saved');
+  let pageDoc: SyncedDoc | null = null;
+  let saveState = $derived<SaveState>(
+    metaState === 'error' || pageState === 'error'
+      ? 'error'
+      : metaState === 'saving' || pageState === 'saving'
+        ? 'saving'
+        : 'saved',
+  );
+
+  onMount(() => {
+    const media = window.matchMedia?.(NARROW_QUERY);
+    const onChange = (e: MediaQueryListEvent) => {
+      narrow = e.matches;
+      drawerOpen = false;
+    };
+    media?.addEventListener('change', onChange);
+    const unsubscribe = workspace.meta.onSaveState((s) => (metaState = s));
+    backend
+      .appInfo()
+      .then((i) => (info = i))
+      .catch(() => (info = null));
+    return () => {
+      media?.removeEventListener('change', onChange);
+      unsubscribe();
+    };
+  });
+
+  // In the narrow layout, picking a page closes the drawer.
+  $effect(() => {
+    void ui.currentId;
+    if (narrow) drawerOpen = false;
+  });
+
+  function toggleSidebar() {
+    if (narrow) {
+      drawerOpen = !drawerOpen;
+      return;
+    }
+    sidebarPinned = !sidebarPinned;
+    try {
+      localStorage.setItem(SIDEBAR_KEY, sidebarPinned ? 'shown' : 'hidden');
+    } catch {
+      // Storage unavailable: keep the choice for this session only.
+    }
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key === '\\') {
+      e.preventDefault();
+      toggleSidebar();
+    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      ui.newPage();
+    } else if (e.key === 'Escape' && narrow && drawerOpen && !settingsOpen && !trashAnchor && !ui.menu) {
+      drawerOpen = false;
+    }
+  }
+
+  function openSettings() {
+    if (narrow) drawerOpen = false;
+    settingsOpen = true;
+  }
+
+  function retrySave() {
+    workspace.meta.retry();
+    pageDoc?.retry();
+  }
+
+  function readSidebarPreference(): boolean {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) !== 'hidden';
+    } catch {
+      return true;
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+
+<div class="shell" class:with-sidebar={sidebarVisible && !narrow}>
+  {#if sidebarVisible}
+    {#if narrow}
+      <button class="drawer-scrim" aria-label="Close sidebar" onclick={() => (drawerOpen = false)}></button>
+    {/if}
+    <Sidebar
+      drawer={narrow}
+      trashOpen={!!trashAnchor}
+      {settingsOpen}
+      onHide={toggleSidebar}
+      onOpenTrash={(anchor) => (trashAnchor = anchor)}
+      onOpenSettings={openSettings}
+    />
+  {/if}
+
+  <main class="main">
+    <TopBar
+      {sidebarVisible}
+      {settingsOpen}
+      {saveState}
+      onShowSidebar={toggleSidebar}
+      onOpenSettings={openSettings}
+      onRetrySave={retrySave}
+    />
+    {#if ui.currentId && workspace.byId.has(ui.currentId)}
+      {#key ui.currentId}
+        <PageView
+          pageId={ui.currentId}
+          {backend}
+          onSaveState={(s) => (pageState = s)}
+          onDoc={(d) => (pageDoc = d)}
+        />
+      {/key}
+    {:else}
+      <div class="empty">
+        <p>{workspace.tree.length ? 'Pick a page in the sidebar, or start a new one.' : 'Nothing here yet.'}</p>
+        <button class="primary" onclick={() => ui.newPage()}><FilePlus size={16} />New page</button>
+        <p class="hint"><kbd>Ctrl</kbd> <kbd>N</kbd> creates a page from anywhere.</p>
+      </div>
+    {/if}
+  </main>
+
+  {#if settingsOpen}
+    <SettingsPanel {appearance} {info} onClose={() => (settingsOpen = false)} />
+  {/if}
+  {#if trashAnchor}
+    <TrashPanel anchor={trashAnchor} onClose={() => (trashAnchor = null)} />
+  {/if}
+  {#if ui.menu}
+    <PageMenu pageId={ui.menu.pageId} anchor={ui.menu.anchor} inTree={ui.menu.inTree} />
+  {/if}
+  {#if ui.iconPicker}
+    {@const picker = ui.iconPicker}
+    <EmojiPicker
+      anchor={picker.anchor}
+      onPick={(emoji) => {
+        workspace.setIcon(picker.pageId, emoji);
+        ui.iconPicker = null;
+      }}
+      onClose={() => (ui.iconPicker = null)}
+    />
+  {/if}
+</div>
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    height: 100%;
+  }
+
+  .shell.with-sidebar {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  }
+
+  .main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .drawer-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    border: 0;
+    padding: 0;
+    background: var(--scrim);
+  }
+
+  .empty {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    padding: var(--space-8);
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .empty p {
+    margin: 0;
+  }
+
+  .primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--touch-min);
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+
+  .primary:hover {
+    filter: brightness(1.08);
+  }
+
+  .hint {
+    color: var(--faint);
+    font-size: var(--text-sm);
+  }
+</style>

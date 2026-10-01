@@ -1,0 +1,96 @@
+<script lang="ts">
+  import { computePosition, flip, offset, shift } from '@floating-ui/dom';
+  import {
+    ArrowDown,
+    ArrowUp,
+    FilePlus,
+    IndentDecrease,
+    IndentIncrease,
+    RotateCcw,
+    SmilePlus,
+    SquarePen,
+    Trash,
+  } from '@lucide/svelte';
+  import { onMount, type Component } from 'svelte';
+  import { getAppUi, type PageAction } from '../ui.svelte';
+  import { stepTarget } from './tree';
+
+  interface Props {
+    pageId: string;
+    anchor: HTMLElement;
+    /** Opened from the sidebar, where rename and move actions make sense. */
+    inTree: boolean;
+  }
+
+  let { pageId, anchor, inTree }: Props = $props();
+  const ui = getAppUi();
+  let menu: HTMLDivElement;
+
+  let trashed = $derived(ui.workspace.isTrashed(pageId));
+  let directlyTrashed = $derived(ui.workspace.byId.get(pageId)?.trashedAt != null);
+
+  type Item = { action: PageAction; label: string; icon: Component; hint?: string; danger?: boolean };
+  let items = $derived.by((): Item[] => {
+    if (trashed) {
+      return directlyTrashed
+        ? [
+            { action: 'restore', label: 'Restore', icon: RotateCcw },
+            { action: 'delete-forever', label: 'Delete forever', icon: Trash, danger: true },
+          ]
+        : [];
+    }
+    const tree = ui.workspace.tree;
+    const can = (step: 'up' | 'down' | 'indent' | 'outdent') => stepTarget(tree, pageId, step) !== null;
+    const list: Item[] = [{ action: 'add-subpage', label: 'Add a page inside', icon: FilePlus }];
+    if (inTree) list.push({ action: 'rename', label: 'Rename', icon: SquarePen, hint: 'F2' });
+    list.push({ action: 'icon', label: 'Change icon', icon: SmilePlus });
+    if (inTree) {
+      if (can('up')) list.push({ action: 'up', label: 'Move up', icon: ArrowUp, hint: 'Alt+Shift+↑' });
+      if (can('down')) list.push({ action: 'down', label: 'Move down', icon: ArrowDown, hint: 'Alt+Shift+↓' });
+      if (can('indent')) list.push({ action: 'indent', label: 'Move into page above', icon: IndentIncrease });
+      if (can('outdent')) list.push({ action: 'outdent', label: 'Move out of parent', icon: IndentDecrease });
+    }
+    list.push({ action: 'trash', label: 'Move to trash', icon: Trash, danger: true });
+    return list;
+  });
+
+  onMount(() => {
+    computePosition(anchor, menu, {
+      strategy: 'fixed',
+      placement: 'bottom-start',
+      middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 })],
+    }).then(({ x, y }) => Object.assign(menu.style, { left: `${x}px`, top: `${y}px` }));
+    menu.querySelector('button')?.focus();
+  });
+
+  function close() {
+    // Props read through to ui.menu, so take the anchor before clearing it.
+    const returnFocus = anchor;
+    ui.menu = null;
+    returnFocus.focus();
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      close();
+      return;
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const buttons = [...menu.querySelectorAll('button')];
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+  }
+</script>
+
+<button class="menu-backdrop" tabindex="-1" aria-label="Close menu" onclick={close}></button>
+<!-- svelte-ignore a11y_interactive_supports_focus -->
+<div class="menu page-menu" role="menu" aria-label="Page options" bind:this={menu} onkeydown={onKeydown}>
+  {#each items as item (item.action)}
+    <button type="button" role="menuitem" class:danger={item.danger} onclick={() => ui.run(item.action, pageId, anchor)}>
+      <item.icon size={15} />{item.label}
+      {#if item.hint}<kbd>{item.hint}</kbd>{/if}
+    </button>
+  {/each}
+</div>

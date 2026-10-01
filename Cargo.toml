@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/core",
+  "crates/protocol",
+  "crates/sync",
+  "crates/server",
+  "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+folio-core = { path = "crates/core" }
+folio-protocol = { path = "crates/protocol" }
+folio-sync = { path = "crates/sync" }
+
+blake3 = "1"
+rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite_migration = "2.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+uuid = { version = "1", features = ["v7"] }
+yrs = "0.28"
+
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

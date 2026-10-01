@@ -1,0 +1,413 @@
+/*
+ * Folio design tokens (locked in Phase 0, approved 2026-09-30).
+ * Reference mockup: design/mockups/look-book.html
+ *
+ * Two attributes on <html> drive everything:
+ *   data-style = "graphite" | "paper" | "soft"   (missing = graphite)
+ *   data-theme = "dark" | "light"                 (missing = dark)
+ * The app always writes a concrete data-theme. "System" in Settings is resolved
+ * in JS with matchMedia('(prefers-color-scheme: dark)') and kept in sync.
+ *
+ * Out of the box Folio is Graphite + dark: that is what bare :root holds.
+ *
+ * Cascade order matters. Each color block defines the complete color set,
+ * so switching style or theme never leaves a stale value behind:
+ *   :root                                    graphite dark   (0,1,0)
+ *   :root[data-theme="light"]                graphite light  (0,2,0)
+ *   :root[data-style="paper"]                paper dark      (0,2,0, comes later, wins)
+ *   :root[data-style="paper"][data-theme="light"]  paper light (0,3,0)
+ *   ...same for soft.
+ *
+ * Three more optional attributes come from Settings › Appearance (absent = default):
+ *   data-accent = "blue" | "violet" | "green" | "teal" | "orange" | "rose"
+ *   data-width  = "wide"             (editor column width)
+ *   data-text   = "small" | "large"  (editor text size)
+ * Accent blocks come after every style block so they win at equal specificity.
+ *
+ * Fonts are bundled locally (Fontsource packages) because the
+ * app must work offline. Never load them from a CDN.
+ */
+
+/* ============================== Shared scale ============================== */
+:root {
+  /* spacing (4px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* UI type scale (editor body and titles vary per style, see below) */
+  --text-xs: 11.5px;
+  --text-sm: 12.5px;
+  --text-ui: 13.5px;
+  --text-md: 14.5px;
+  --text-lg: 16px;
+
+  /* layout */
+  --sidebar-width: 252px;
+  --topbar-height: 46px;
+  --page-width-narrow: 760px;
+  --page-width-wide: 1040px;
+  --page-width: var(--page-width-narrow);
+  --editor-scale: 1;
+  --editor-size: calc(var(--body-size) * var(--editor-scale));
+  --touch-min: 32px;
+
+  /* motion */
+  --dur-fast: 120ms;
+  --dur: 180ms;
+  --dur-slow: 260ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* presence colors for collaborators (the local user uses --accent) */
+  --p1: #c4512c;
+  --p2: #12806f;
+  --p3: #9a5bc4;
+  --p4: #b8860b;
+}
+
+/* ============================== Shape & type per style ============================== */
+:root,
+:root[data-style="graphite"] {
+  --font-title: "Geist Variable", "Geist", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Geist Variable", "Geist", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, Consolas, monospace;
+  --title-size: 32px;
+  --title-weight: 650;
+  --title-track: -0.025em;
+  --h2-font: var(--font-body);
+  --h2-size: 17px;
+  --h2-weight: 600;
+  --body-size: 15px;
+  --body-lh: 1.6;
+  --side-size: 13.5px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-item: 5px;
+  --radius-check: 4px;
+  --radius-tag: 4px;
+}
+:root[data-style="paper"] {
+  --font-title: "Newsreader Variable", "Newsreader", "Iowan Old Style", Georgia, serif;
+  --font-body: "Source Sans 3 Variable", "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --title-size: 42px;
+  --title-weight: 500;
+  --title-track: -0.01em;
+  --h2-font: var(--font-title);
+  --h2-size: 23px;
+  --h2-weight: 500;
+  --body-size: 16.5px;
+  --body-lh: 1.65;
+  --side-size: 14px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-item: 5px;
+  --radius-check: 3px;
+  --radius-tag: 4px;
+}
+:root[data-style="soft"] {
+  --font-title: "Figtree Variable", "Figtree", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Figtree Variable", "Figtree", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --title-size: 36px;
+  --title-weight: 700;
+  --title-track: -0.015em;
+  --h2-font: var(--font-body);
+  --h2-size: 20px;
+  --h2-weight: 700;
+  --body-size: 15.5px;
+  --body-lh: 1.65;
+  --side-size: 14px;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 18px;
+  --radius-item: 10px;
+  --radius-check: 50%;
+  --radius-tag: 999px;
+}
+
+/* ============================== Colors: Graphite ============================== */
+/* Graphite dark: the default look */
+:root {
+  color-scheme: dark;
+  --bg: #121418;
+  --side: #0d0f12;
+  --raised: #1a1d22;
+  --fg: #e6e8ec;
+  --muted: #8b93a1;
+  --faint: #5a616d;
+  --line: #23262d;
+  --hover: #1b1e24;
+  --active-bg: #1f232a;
+  --active-fg: #ffffff;
+  --accent: #7b98ff;
+  --accent-soft: #1c2440;
+  --accent-fg: #0b1020;
+  --topbar-line: #23262d;
+  --callout: #171a20;
+  --callout-line: #23262d;
+  --code-bg: #0a0c0f;
+  --code-fg: #d6dae1;
+  --code-dim: #6b7380;
+  --code-hi: #8ea6ff;
+  --card-line: #23262d;
+  --card-shadow: none;
+  --shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --scrim: rgba(0, 0, 0, 0.55);
+  --tag-green-bg: #142a1d;
+  --tag-green-fg: #7fd39d;
+  --tag-amber-bg: #2e2412;
+  --tag-amber-fg: #f0c46a;
+  --tag-blue-bg: #18213d;
+  --tag-blue-fg: #9db2ff;
+  --tag-rose-bg: #33171c;
+  --tag-rose-fg: #f59aa8;
+  --p1: #e07a55;
+  --p2: #3fb3a3;
+  --p3: #c18ae6;
+  --p4: #e0b44a;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --side: #f5f6f8;
+  --raised: #ffffff;
+  --fg: #16181d;
+  --muted: #5e6573;
+  --faint: #9aa1ad;
+  --line: #e3e6eb;
+  --hover: #eceef2;
+  --active-bg: #e6e9ee;
+  --active-fg: #16181d;
+  --accent: #3157d5;
+  --accent-soft: #e6ecfc;
+  --accent-fg: #ffffff;
+  --topbar-line: #e3e6eb;
+  --callout: #f4f6f9;
+  --callout-line: #e3e6eb;
+  --code-bg: #14171c;
+  --code-fg: #d6dae1;
+  --code-dim: #6b7380;
+  --code-hi: #8ea6ff;
+  --card-line: #e3e6eb;
+  --card-shadow: none;
+  --shadow: 0 20px 50px -12px rgba(16, 20, 28, 0.3), 0 0 0 1px rgba(16, 20, 28, 0.06);
+  --scrim: rgba(16, 20, 28, 0.32);
+  --tag-green-bg: #e5f4ea;
+  --tag-green-fg: #1f6b3a;
+  --tag-amber-bg: #fcf0d9;
+  --tag-amber-fg: #8a5a0b;
+  --tag-blue-bg: #e6ecfc;
+  --tag-blue-fg: #2b4bb8;
+  --tag-rose-bg: #fbe6e8;
+  --tag-rose-fg: #a3283a;
+  --p1: #c4512c;
+  --p2: #12806f;
+  --p3: #9a5bc4;
+  --p4: #b8860b;
+}
+
+/* ============================== Colors: Paper ============================== */
+:root[data-style="paper"] {
+  color-scheme: dark;
+  --bg: #1e1c19;
+  --side: #191714;
+  --raised: #262420;
+  --fg: #ece6da;
+  --muted: #a79f92;
+  --faint: #6f685e;
+  --line: #34302a;
+  --hover: #2a2723;
+  --active-bg: #2e2b26;
+  --active-fg: #ece6da;
+  --accent: #8cc0ae;
+  --accent-soft: #24352f;
+  --accent-fg: #10201b;
+  --topbar-line: transparent;
+  --callout: #27241f;
+  --callout-line: transparent;
+  --code-bg: #24211d;
+  --code-fg: #dcd5c8;
+  --code-dim: #7f786c;
+  --code-hi: #8cc0ae;
+  --card-line: #34302a;
+  --card-shadow: 0 1px 0 rgba(0, 0, 0, 0.2);
+  --shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.6);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --tag-green-bg: #26321f;
+  --tag-green-fg: #a9c99a;
+  --tag-amber-bg: #3a2f1c;
+  --tag-amber-fg: #e3c38a;
+  --tag-blue-bg: #222c38;
+  --tag-blue-fg: #a9c1dd;
+  --tag-rose-bg: #3a2420;
+  --tag-rose-fg: #e7aa9e;
+  --p1: #e07a55;
+  --p2: #3fb3a3;
+  --p3: #c18ae6;
+  --p4: #e0b44a;
+}
+:root[data-style="paper"][data-theme="light"] {
+  color-scheme: light;
+  --bg: #fbf9f4;
+  --side: #f3f0e8;
+  --raised: #fffefb;
+  --fg: #2a2722;
+  --muted: #6e675c;
+  --faint: #a39b8e;
+  --line: #e4ded2;
+  --hover: #ebe6da;
+  --active-bg: #e6e0d3;
+  --active-fg: #2a2722;
+  --accent: #2f5d50;
+  --accent-soft: #dde8e2;
+  --accent-fg: #ffffff;
+  --topbar-line: transparent;
+  --callout: #f1ece0;
+  --callout-line: transparent;
+  --code-bg: #f3efe6;
+  --code-fg: #3a352d;
+  --code-dim: #9a9182;
+  --code-hi: #2f5d50;
+  --card-line: #e4ded2;
+  --card-shadow: 0 1px 0 rgba(60, 48, 30, 0.05);
+  --shadow: 0 18px 50px -12px rgba(60, 48, 30, 0.28), 0 2px 8px rgba(60, 48, 30, 0.08);
+  --scrim: rgba(52, 44, 30, 0.22);
+  --tag-green-bg: #e3ecdf;
+  --tag-green-fg: #3d5c30;
+  --tag-amber-bg: #f4e8cf;
+  --tag-amber-fg: #7a5419;
+  --tag-blue-bg: #e0e7ef;
+  --tag-blue-fg: #34506e;
+  --tag-rose-bg: #f3e1dc;
+  --tag-rose-fg: #80392e;
+  --p1: #c4512c;
+  --p2: #12806f;
+  --p3: #9a5bc4;
+  --p4: #b8860b;
+}
+
+/* ============================== Colors: Soft ============================== */
+:root[data-style="soft"] {
+  color-scheme: dark;
+  --bg: #1b1a22;
+  --side: #211f2b;
+  --raised: #24222e;
+  --fg: #eceaf4;
+  --muted: #a7a2ba;
+  --faint: #6c6780;
+  --line: #2e2b3a;
+  --hover: #2a2736;
+  --active-bg: #2e2850;
+  --active-fg: #d6ccff;
+  --accent: #b3a1ff;
+  --accent-soft: #2e2850;
+  --accent-fg: #17122e;
+  --topbar-line: transparent;
+  --callout: #2c2420;
+  --callout-line: transparent;
+  --code-bg: #23212c;
+  --code-fg: #dad6e8;
+  --code-dim: #77718c;
+  --code-hi: #b3a1ff;
+  --card-line: transparent;
+  --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 14px -6px rgba(0, 0, 0, 0.5);
+  --shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.7);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --tag-green-bg: #1e3a2e;
+  --tag-green-fg: #94e0bc;
+  --tag-amber-bg: #3d2a1e;
+  --tag-amber-fg: #ffc29a;
+  --tag-blue-bg: #1d2f44;
+  --tag-blue-fg: #9ccbff;
+  --tag-rose-bg: #3d2131;
+  --tag-rose-fg: #ffa8d0;
+  --p1: #e07a55;
+  --p2: #3fb3a3;
+  --p3: #c18ae6;
+  --p4: #e0b44a;
+}
+:root[data-style="soft"][data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --side: #f6f3fb;
+  --raised: #ffffff;
+  --fg: #2b2838;
+  --muted: #6d6880;
+  --faint: #a9a3ba;
+  --line: #ece8f3;
+  --hover: #eee9f7;
+  --active-bg: #eee8fd;
+  --active-fg: #5a3cc4;
+  --accent: #6d4fd8;
+  --accent-soft: #eee8fd;
+  --accent-fg: #ffffff;
+  --topbar-line: transparent;
+  --callout: #fff4e6;
+  --callout-line: transparent;
+  --code-bg: #f7f5fb;
+  --code-fg: #3b3650;
+  --code-dim: #a29cb5;
+  --code-hi: #6d4fd8;
+  --card-line: transparent;
+  --card-shadow: 0 1px 3px rgba(43, 40, 56, 0.08), 0 4px 14px -6px rgba(43, 40, 56, 0.12);
+  --shadow: 0 24px 60px -16px rgba(60, 40, 120, 0.3), 0 2px 10px rgba(60, 40, 120, 0.08);
+  --scrim: rgba(43, 40, 56, 0.24);
+  --tag-green-bg: #dcf5e9;
+  --tag-green-fg: #1e6b49;
+  --tag-amber-bg: #ffe8d8;
+  --tag-amber-fg: #97481a;
+  --tag-blue-bg: #ddeeff;
+  --tag-blue-fg: #235a90;
+  --tag-rose-bg: #fce2ef;
+  --tag-rose-fg: #96305f;
+  --p1: #c4512c;
+  --p2: #12806f;
+  --p3: #9a5bc4;
+  --p4: #b8860b;
+}
+
+/* ============================== Accent override ============================== */
+/* Dark values first; the light block for each accent has higher specificity. */
+:root[data-accent] {
+  --accent-fg: #10131a;
+  --accent-soft: color-mix(in srgb, var(--accent) 18%, var(--bg));
+}
+:root[data-accent][data-theme="light"] {
+  --accent-fg: #ffffff;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+:root[data-accent="blue"] { --accent: #7b98ff; }
+:root[data-accent="blue"][data-theme="light"] { --accent: #3157d5; }
+:root[data-accent="violet"] { --accent: #b3a1ff; }
+:root[data-accent="violet"][data-theme="light"] { --accent: #6d4fd8; }
+:root[data-accent="green"] { --accent: #7fd39d; }
+:root[data-accent="green"][data-theme="light"] { --accent: #1f7a45; }
+:root[data-accent="teal"] { --accent: #5fc4b5; }
+:root[data-accent="teal"][data-theme="light"] { --accent: #127566; }
+:root[data-accent="orange"] { --accent: #f0a066; }
+:root[data-accent="orange"][data-theme="light"] { --accent: #b4511a; }
+:root[data-accent="rose"] { --accent: #f58fa6; }
+:root[data-accent="rose"][data-theme="light"] { --accent: #c02c55; }
+
+/* ============================== Editor width & text size ============================== */
+:root[data-width="wide"] { --page-width: var(--page-width-wide); }
+:root[data-text="small"] { --editor-scale: 0.92; }
+:root[data-text="large"] { --editor-scale: 1.12; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
+  }
+}

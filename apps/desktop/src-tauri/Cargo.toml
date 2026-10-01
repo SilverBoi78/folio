@@ -1,0 +1,33 @@
+[package]
+name = "folio-desktop"
+description = "Folio desktop app (Tauri 2). A thin layer over folio-core and folio-sync."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The lib target lets the same code run as the Android app later.
+[lib]
+name = "folio_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+folio-core.workspace = true
+folio-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tauri-plugin-opener.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tauri = { workspace = true, features = ["test"] }
+yrs.workspace = true
+
+[lints]
+workspace = true

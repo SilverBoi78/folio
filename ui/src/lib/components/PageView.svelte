@@ -1,0 +1,282 @@
+<script lang="ts">
+  import { RotateCcw, SmilePlus, Trash } from '@lucide/svelte';
+  import { onMount, tick } from 'svelte';
+  import type { Backend } from '../backend';
+  import Editor from '../editor/Editor.svelte';
+  import { SyncedDoc, type SaveState } from '../sync/SyncedDoc';
+  import { getAppUi } from '../ui.svelte';
+
+  interface Props {
+    pageId: string;
+    backend: Backend;
+    onSaveState: (state: SaveState) => void;
+    /** Lets the app retry or flush this page's pending changes. */
+    onDoc: (doc: SyncedDoc | null) => void;
+  }
+
+  let { pageId, backend, onSaveState, onDoc }: Props = $props();
+  const ui = getAppUi();
+
+  let synced = $state.raw<SyncedDoc | null>(null);
+  let loadError = $state<string | null>(null);
+  let titleEl = $state<HTMLTextAreaElement>();
+  /** Mirrors the title so the box grows with it in CSS, whatever the font. */
+  let titleMirror = $state('');
+  let iconButton = $state<HTMLButtonElement>();
+  let editor = $state<ReturnType<typeof Editor>>();
+
+  let page = $derived(ui.workspace.byId.get(pageId));
+  let trashed = $derived(ui.workspace.isTrashed(pageId));
+  let trashedHere = $derived(page?.trashedAt != null);
+
+  onMount(() => {
+    let cancelled = false;
+    let unsubscribe = () => {};
+    SyncedDoc.open(backend, pageId)
+      .then((doc) => {
+        if (cancelled) {
+          void doc.close();
+          return;
+        }
+        synced = doc;
+        onDoc(doc);
+        unsubscribe = doc.onSaveState((s) => onSaveState(s));
+      })
+      .catch((e) => (loadError = e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      onDoc(null);
+      onSaveState('saved');
+      void synced?.close();
+    };
+  });
+
+  // Keep the title box in step with renames made elsewhere, without
+  // disturbing the cursor while the user is typing in it.
+  $effect(() => {
+    const title = page?.title ?? '';
+    if (titleEl && titleEl.value !== title && document.activeElement !== titleEl) {
+      titleEl.value = title;
+      titleMirror = title;
+    }
+  });
+
+  $effect(() => {
+    if (ui.focusTitleFor === pageId && titleEl) {
+      ui.focusTitleFor = null;
+      tick().then(() => titleEl?.focus());
+    }
+  });
+
+  function onTitleInput() {
+    if (!titleEl) return;
+    // A title is one line: pasted newlines become spaces.
+    if (titleEl.value.includes('\n')) titleEl.value = titleEl.value.replace(/\s*\n\s*/g, ' ');
+    ui.workspace.rename(pageId, titleEl.value);
+    titleMirror = titleEl.value;
+  }
+
+  function onTitleKeydown(e: KeyboardEvent) {
+    if (!titleEl) return;
+    const atEnd = titleEl.selectionStart === titleEl.value.length;
+    if (e.key === 'Enter' || (e.key === 'ArrowDown' && atEnd)) {
+      e.preventDefault();
+      editor?.focusStart();
+    }
+  }
+</script>
+
+<div class="scroll">
+  {#if trashed}
+    <div class="banner" role="status">
+      {#if trashedHere}
+        <span>This page is in the trash.</span>
+        <button onclick={() => ui.run('restore', pageId)}><RotateCcw size={14} />Restore</button>
+        <button class="danger" onclick={() => ui.run('delete-forever', pageId)}><Trash size={14} />Delete forever</button>
+      {:else}
+        <span>This page is in the trash with the page it's inside.</span>
+      {/if}
+    </div>
+  {/if}
+
+  <article class="page">
+    <div class="head">
+      {#if page?.icon}
+        <button
+          class="page-icon"
+          aria-label="Change icon"
+          title="Change icon"
+          disabled={trashed}
+          bind:this={iconButton}
+          onclick={() => iconButton && (ui.iconPicker = { pageId, anchor: iconButton })}>{page.icon}</button
+        >
+      {:else if !trashed}
+        <button
+          class="add-icon"
+          bind:this={iconButton}
+          onclick={() => iconButton && (ui.iconPicker = { pageId, anchor: iconButton })}
+          ><SmilePlus size={15} />Add icon</button
+        >
+      {/if}
+      <div class="title-wrap" data-value="{titleMirror} ">
+        <textarea
+          class="title"
+          rows="1"
+          placeholder="Untitled"
+          aria-label="Page title"
+          readonly={trashed}
+          bind:this={titleEl}
+          oninput={onTitleInput}
+          onkeydown={onTitleKeydown}
+        ></textarea>
+      </div>
+    </div>
+
+    {#if loadError}
+      <p class="error" role="alert">This page couldn't be opened: {loadError}</p>
+    {:else if synced}
+      <Editor bind:this={editor} doc={synced.doc} {backend} editable={!trashed} onExitTop={() => titleEl?.focus()} />
+    {/if}
+  </article>
+</div>
+
+<style>
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .page {
+    max-width: var(--page-width);
+    margin-inline: auto;
+    padding: var(--space-10) var(--space-16) var(--space-16);
+  }
+
+  .head {
+    margin-bottom: var(--space-5);
+  }
+
+  .page-icon {
+    display: block;
+    margin: 0 0 10px -6px;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
+    font-size: 44px;
+    line-height: 1.1;
+  }
+
+  .page-icon:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .add-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    margin: 0 0 6px -8px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--faint);
+    font-size: var(--text-sm);
+    opacity: 0.6;
+  }
+
+  .head:hover .add-icon,
+  .add-icon:focus-visible {
+    opacity: 1;
+  }
+
+  .add-icon:hover {
+    background: var(--hover);
+    color: var(--muted);
+  }
+
+  /* The textarea and a hidden copy of its text share one grid cell, so the
+     box is always exactly as tall as the wrapped title. */
+  .title-wrap {
+    display: grid;
+  }
+
+  .title-wrap::after {
+    content: attr(data-value);
+    visibility: hidden;
+    white-space: pre-wrap;
+  }
+
+  .title-wrap::after,
+  .title {
+    grid-area: 1 / 1;
+    min-width: 0;
+    margin: 0;
+    padding: 0 0 0.08em;
+    overflow-wrap: anywhere;
+    font-family: var(--font-title);
+    font-size: var(--title-size);
+    font-weight: var(--title-weight);
+    letter-spacing: var(--title-track);
+    line-height: 1.15;
+  }
+
+  .title {
+    overflow: hidden;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: none;
+  }
+
+  .title::placeholder {
+    color: var(--faint);
+  }
+
+  .banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2) var(--space-3);
+    padding: 8px 16px;
+    background: var(--tag-rose-bg);
+    color: var(--tag-rose-fg);
+    font-size: var(--text-ui);
+  }
+
+  .banner button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 10px;
+    border: 1px solid currentColor;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: inherit;
+  }
+
+  .banner button:hover {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+
+  .error {
+    color: var(--tag-rose-fg);
+  }
+
+  @media (max-width: 760px) {
+    .page {
+      padding: var(--space-8) var(--space-5) var(--space-12) calc(var(--space-5) + 44px);
+    }
+
+    .title-wrap::after,
+    .title {
+      font-size: calc(var(--title-size) * 0.8);
+    }
+  }
+</style>

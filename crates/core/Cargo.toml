@@ -1,0 +1,22 @@
+[package]
+name = "folio-core"
+description = "Folio core: documents, storage, indexing and search. No Tauri or desktop dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+blake3.workspace = true
+rusqlite.workspace = true
+rusqlite_migration.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+yrs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { MockBackend } from './MockBackend';
+
+function textOf(state: Uint8Array): string {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, state);
+  return doc.getText('content').toString();
+}
+
+describe('MockBackend', () => {
+  it('loads unknown documents as empty', async () => {
+    const backend = new MockBackend();
+    expect(textOf(await backend.loadDoc('new-page'))).toBe('');
+  });
+
+  it('stores editor updates and returns the merged state', async () => {
+    const backend = new MockBackend();
+    const editor = new Y.Doc();
+    editor.on('update', (update: Uint8Array) => void backend.applyUpdate('page-1', update));
+
+    editor.getText('content').insert(0, 'Hello');
+    editor.getText('content').insert(5, ', world');
+    await Promise.resolve();
+
+    expect(textOf(await backend.loadDoc('page-1'))).toBe('Hello, world');
+    expect(textOf(await backend.loadDoc('page-2'))).toBe('');
+  });
+
+  it('rejects malformed updates and empty ids', async () => {
+    const backend = new MockBackend();
+    await expect(backend.applyUpdate('page-1', new Uint8Array([0xff, 0xff, 0xff]))).rejects.toThrow();
+    await expect(backend.loadDoc('  ')).rejects.toThrow(/empty/);
+  });
+
+  it('forwards updates to other subscribers until they close', async () => {
+    const backend = new MockBackend();
+    const got: string[] = [];
+    await backend.openDoc('page-1', 'a', () => got.push('a'));
+    await backend.openDoc('page-1', 'b', () => got.push('b'));
+    const update = Y.encodeStateAsUpdate(new Y.Doc());
+
+    await backend.applyUpdate('page-1', update, 'a');
+    expect(got).toEqual(['b']);
+
+    await backend.closeDoc('page-1', 'b');
+    await backend.applyUpdate('page-1', update, 'a');
+    expect(got).toEqual(['b']);
+  });
+
+  it('stores images by content and rejects other files', async () => {
+    const backend = new MockBackend();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const a = await backend.putAttachment(png);
+    const b = await backend.putAttachment(png.slice());
+    expect(a).toEqual(b);
+    expect(a).toMatchObject({ mime: 'image/png', size: png.length });
+    expect(a.id).toMatch(/^[0-9a-f]{64}$/);
+    await expect(backend.putAttachment(new TextEncoder().encode('<svg/>'))).rejects.toThrow(/PNG/);
+  });
+
+  it('deletes documents', async () => {
+    const backend = new MockBackend();
+    const doc = new Y.Doc();
+    doc.getText('content').insert(0, 'bye');
+    await backend.applyUpdate('page-1', Y.encodeStateAsUpdate(doc));
+    await backend.deleteDoc('page-1');
+    expect(textOf(await backend.loadDoc('page-1'))).toBe('');
+  });
+});

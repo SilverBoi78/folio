@@ -1,0 +1,339 @@
+# Folio: Build Plan
+
+*"Folio" is a placeholder name. Renaming it later means a find-and-replace across crate and package names.*
+
+## Context
+
+Notion and Obsidian are powerful, but learning them takes real effort. Google Docs and Notepad are easy to pick up but rigid. Folio sits between them. It is a **local-first, open-source notes app** with a small set of features that cover most people's needs:
+
+- pages in a tree, written in a clean block editor
+- links and backlinks between pages
+- simple databases (table and board views)
+- tasks, daily notes and templates
+
+It works **fully offline**. It is native on **Linux and Windows**. People can **self-host a small server** (on a $5/month VPS, for example) so friends can collaborate in real time.
+
+**Guiding rule:** every feature has to be useful to most users, and learnable in under a minute without docs. If a feature needs a tutorial, it doesn't ship.
+
+### Decisions already made
+| Area | Decision |
+|---|---|
+| App shell | **Tauri 2** (Rust). Native windows on Linux and Windows, small binaries, Android support built in for later |
+| UI | **Svelte 5 + TypeScript + Vite**, styled with plain CSS and design tokens |
+| Appearance | Three built-in styles: **Graphite** (default), **Paper**, **Soft**. Each has Dark, Light and System themes. New installs open in **Graphite dark**. The accent color can be changed on top of any style. Appearance is saved per device |
+| Editor | **TipTap (ProseMirror)**, using a *hybrid block* style: reads like a clean doc, with markdown shortcuts, a `/` menu and drag handles |
+| Source of truth | **CRDT documents (Yjs format)**. `yrs` on the Rust side, Yjs in the editor. Stored in **SQLite** |
+| Portability | A plain **Markdown mirror folder** is always kept in sync, so users are never locked in |
+| Collaboration | **Real-time** (live cursors, presence), and offline edits merge automatically when you reconnect |
+| Sharing model | Invite-only server accounts. **Workspaces** with Owner / Editor / Viewer roles. Every user also has a private local workspace that never syncs |
+| Core features | Pages and the page tree, links/backlinks, search and quick switcher, simple databases, tasks, daily notes, templates |
+
+### Explicit non-goals (v1)
+These are left out on purpose. Each one adds learning cost for a minority of users:
+- graph view, canvas/whiteboard, plugin system, AI features, web publishing, web clipper
+- database formulas, relations or rollups; calendar or gallery views
+- per-page permissions, end-to-end encryption (the server can read workspace content, and TLS protects it in transit)
+- two-way editing of the Markdown mirror (it is export-only; you can import a folder explicitly)
+- mobile and web clients (they get a separate, later plan; see *Future-proofing rules*)
+
+---
+
+## Architecture
+
+```
+┌──────────────────────── Desktop app (Tauri 2) ────────────────────────┐
+│  ui/  (Svelte + TipTap + Yjs)                                         │
+│    └── lib/backend/Backend.ts  ← the ONLY way the UI talks to Rust    │
+│            │ Tauri IPC (commands + binary channels)                   │
+│  apps/desktop/src-tauri  (thin command layer, no business logic)      │
+│            │                                                          │
+│  crates/core   (docs, storage, indexing, search, markdown, templates) │
+│  crates/sync   (WebSocket sync client, offline queue, presence)       │
+└────────────┬──────────────────────────────────────────────────────────┘
+             │  WSS: Yjs sync protocol + awareness (crates/protocol)
+┌────────────▼────────────┐
+│ crates/server (axum)    │  SQLite + attachments dir, behind Caddy (HTTPS)
+└─────────────────────────┘
+```
+
+### Repository layout
+```
+notes/
+  PLAN.md
+  Cargo.toml                 # cargo workspace
+  crates/
+    core/                    # folio-core: no Tauri or desktop deps (must build for Android later)
+    protocol/                # folio-protocol: wire types, message framing, version constants
+    sync/                    # folio-sync: client sync engine
+    server/                  # folio-server: axum binary + admin CLI
+  apps/
+    desktop/src-tauri/       # Tauri 2 app, a thin wrapper around core + sync
+  ui/                        # Svelte frontend (a standalone package, reusable for web later)
+    src/lib/backend/         # Backend interface + TauriBackend + MockBackend
+    src/lib/editor/          # TipTap extensions (one file per node type)
+    src/lib/components/
+    src/styles/tokens.css    # design tokens locked in Phase 0
+  design/mockups/            # Phase 0 HTML mockups
+  docs/                      # schema.md, self-hosting.md, user-guide.md
+  deploy/                    # Dockerfile, docker-compose.yml, Caddyfile, systemd unit
+```
+
+### Data model
+- **IDs:** UUIDv7 everywhere (sortable, unique across devices).
+- **Workspace meta doc** (one Y.Doc per workspace):
+  - `pages`: `Y.Map<pageId, {title, icon, parentId, order, kind, createdAt, trashedAt}>`
+  - `kind` is one of `page | database | template`
+  - `order` is a fractional-index string. Using a parent id plus an order key instead of nested arrays means concurrent moves never duplicate pages.
+- **Page doc** (one Y.Doc per page):
+  - `content`: a `Y.XmlFragment` (ProseMirror tree)
+  - `props`: a `Y.Map` (database-row properties)
+  - Database pages also have `schema: Y.Map` and `views: Y.Array`
+- **Editor schema contract:** `docs/schema.md` lists every node and mark name with its attributes. The TipTap extensions and the Rust Markdown serializer both follow it. Golden-test fixtures (Yjs updates exported from the UI) keep the two sides in agreement.
+- **Local SQLite tables:**
+  - CRDT storage: `docs` (snapshot) and `doc_updates` (an append log, compacted periodically)
+  - derived indexes, which can always be rebuilt from the CRDTs: `pages_idx`, `links`, `tasks`, `tags`, `props_idx`, `fts` (FTS5)
+  - other: `attachments` (content-addressed by blake3), `sync_state`, `settings`
+- **How Rust and the UI share a doc:** the Rust core is the local "hub" and holds every doc. Each open editor is a Yjs *peer*. The two sides exchange binary Yjs updates over IPC. The server sync talks to the same hub. This is also exactly how a browser client would talk to the server later.
+
+### Key crates and libraries
+- **Rust:** `yrs`, `rusqlite` (bundled, FTS5), `rusqlite_migration`, `tokio`, `axum`, `tokio-tungstenite`, `serde`, `uuid` (v7), `blake3`, `argon2`, `keyring`, `pulldown-cmark`, `tracing`, `thiserror`/`anyhow`
+- **UI:** `@tiptap/*` (including the Collaboration and CollaborationCursor extensions), `yjs`, `y-prosemirror`, `lucide-svelte`, `fractional-indexing`, `vitest`, `playwright`
+
+### Future-proofing rules (follow these in every phase)
+1. `crates/core` and `crates/sync` must never depend on Tauri or desktop-only crates. Anything desktop-specific (file watching, the mirror folder picker, the keychain) lives in `apps/desktop` or behind a cargo feature.
+2. The UI talks to the backend **only** through `ui/src/lib/backend/Backend.ts`. A web build would later add a `WebBackend` that uses WebSocket and IndexedDB.
+3. The sync protocol stays **Yjs-wire-compatible**, so a future browser or mobile client can use stock Yjs.
+4. Layouts are responsive from day one:
+   - the sidebar collapses
+   - no action is reachable *only* by hover
+   - touch targets are at least 32px
+5. Version the server API (`/api/v1`) and the protocol messages (`PROTOCOL_VERSION`).
+6. Prefer Tauri plugins that also support Android.
+
+---
+
+## Phases
+
+Each phase ends with **exit criteria**. Don't start the next phase until they pass. Tick the checkboxes as you go, and log non-obvious decisions in the *Decision log* at the bottom.
+
+### Phase 0: Visual direction (feedback gate) ✋
+**Goal:** agree on the look before writing any app UI.
+- [x] Build **3 static HTML/CSS mockups** in `design/mockups/`. Each has light and dark modes, and they are also published as private shareable pages for easy viewing.
+  - **A: "Paper":** warm off-white background, serif page titles (Newsreader), Source Sans 3 body text, wide margins, quiet sidebar.
+  - **B: "Graphite":** cool neutral grays, crisp Geist type, one accent color, dark-first. **The default.**
+  - **C: "Soft":** lightly tinted sidebar, rounded surfaces, Figtree type, gentle pastel accents for tags and status.
+- [x] Each mockup shows 4 screens:
+  1. sidebar + page editor (headings, a checklist, a callout, a code block, a `[[link]]`)
+  2. a database as a board
+  3. the Ctrl+K quick switcher
+  4. two collaborators' cursors and avatars
+- [x] Collect feedback and iterate (mixing pieces from different mockups is fine).
+  - **Outcome:** Graphite is the default and dark is the default theme. All three ship as switchable styles.
+- [x] Lock the result into `ui/src/styles/tokens.css`:
+  - colors (light and dark), user-selectable accent
+  - type scale, spacing, radii, shadows, motion durations
+
+**Exit:** you approve one direction in writing, and the tokens file exists. ✅ Done 2026-10-01
+
+### Phase 1: Foundations
+**Goal:** an empty but real app that builds on Linux and Windows.
+- [x] Set up the cargo workspace with the crates above, the Tauri 2 app and the Svelte/Vite `ui/`.
+- [x] Bundle fonts locally with Fontsource packages so the app works offline: Geist, Geist Mono, Newsreader, Source Sans 3, Figtree, JetBrains Mono (all OFL). Never load fonts from a CDN.
+- [x] Choose a license before the first public push. **Chosen: AGPL-3.0-or-later.**
+- [x] Add `folio-core` storage:
+  - SQLite open and migrations
+  - the `docs`/`doc_updates` tables
+  - `DocStore` (load, apply update, compact)
+  - unit tests
+- [x] Define the `Backend.ts` interface, plus a `MockBackend` (in-memory, used for UI tests) and a `TauriBackend`.
+- [x] Build the app shell from the Phase 0 tokens: collapsible sidebar, top bar, empty page area.
+- [x] Appearance plumbing:
+  - an `appearance` store sets `data-style` and `data-theme` on `<html>`
+  - "System" is resolved through `matchMedia` and kept in sync
+  - the default is Graphite + dark
+  - set before first paint, so the window never flashes the wrong theme
+- [x] Set up CI with GitHub Actions (`.github/workflows/ci.yml`):
+  - `cargo fmt`, `clippy`, `test`
+  - `npm run check`, `vitest`
+  - Tauri builds for Linux (AppImage + .deb) and Windows (NSIS installer)
+
+**Exit:** `npm run dev` opens the styled shell on Linux, the CI artifacts install and launch on Windows, and all tests pass.
+- ✅ Shell opens on Linux in Graphite dark (checked 2026-10-01).
+- ✅ All tests pass: core storage, IPC round trip, UI.
+- ⏳ Windows: needs a push to GitHub so CI can build the installer, then a test run on a Windows machine.
+
+### Phase 2: Pages & the editor (local only)
+**Goal:** a pleasant single-user notes app.
+- [x] Workspace meta doc and page tree:
+  - create, rename, nest, drag to reorder, icon picker (emoji)
+  - trash with restore and permanent delete
+  - every drag action also works from the row's "⋯" menu (move up/down, into the page above, out of the parent) and with Alt+Shift+↑/↓
+- [x] Rust↔UI Yjs bridge:
+  - `open_doc` returns the state
+  - binary updates both ways over a Tauri channel
+  - persisted as an append log with debounced compaction (after 3s without writes, at 200 log entries, and on quit)
+- [x] TipTap editor bound to the Y.Doc (undo/redo through the Yjs UndoManager).
+- [x] Block types, written to `docs/schema.md`:
+  - paragraph, H1–H3, bullet/numbered lists, checklist, quote
+  - code (syntax highlighting), callout, divider, toggle, simple table, image
+- [x] Interactions:
+  - markdown input shortcuts (`#`, `-`, `[]`, `>`, ```` ``` ````)
+  - a `/` slash menu
+  - a drag handle on hover *and* via a keyboard shortcut (Alt+Shift+↑/↓ moves a block, Ctrl+Shift+D duplicates it)
+  - a floating format toolbar on text selection
+- [x] Attachments: paste or drop an image → it is stored content-addressed in the app data dir → it renders inline.
+- [x] Settings › Appearance:
+  - style picker (Graphite / Paper / Soft) with small previews
+  - theme (Dark / Light / System) and accent color
+  - editor width (narrow/wide) and font size
+
+**Exit:**
+- You can write and organize notes, restart the app, and everything is still there.
+- Core tests cover the persistence round-trip and compaction.
+- A Playwright smoke test against `MockBackend` creates a page, types, and uses the slash menu.
+
+**Status (2026-10-01):**
+- ✅ Core tests cover the persistence round-trip, compaction (threshold, idle and on quit) and a restart (`crates/core/src/hub.rs`).
+- ✅ Playwright tests (`ui/e2e/smoke.spec.ts`): create a page, type, slash menu, markdown shortcuts, nesting, trash/restore, drag to reorder.
+- ⏳ Manual check in the desktop app: write and organize notes, paste an image, quit, reopen.
+
+### Phase 3: Links, backlinks & search
+**Goal:** finding and connecting notes.
+- [ ] Indexer in core: on each doc change (debounced), extract plain text, links, tags and tasks into the derived tables. Add a "rebuild index" command.
+- [ ] `[[` autocomplete inserts a **link node that stores the pageId**, so renaming a page never breaks links. Typing an unknown name offers "create page".
+- [ ] Backlinks panel at the bottom of each page ("Linked from…", with a context snippet).
+- [ ] `#tags`: an inline tag mark, plus a tag list in the sidebar that filters pages.
+- [ ] Full-text search with SQLite FTS5: a search view with highlighted snippets.
+- [ ] **Ctrl+K quick switcher** (fuzzy match on titles, recent pages first) and a **Ctrl+Shift+P command palette** that lists every action, so the shortcuts can be discovered.
+
+**Exit:** with 1,000 generated pages, search results appear in under 50ms, and links survive renames and moves (tested in core).
+
+### Phase 4: Markdown mirror, import & export
+**Goal:** no lock-in.
+- [ ] Rust serializer: page doc → Markdown, with YAML frontmatter (`id`, `created`, database `props`). Wikilinks are written as `[[Title]]`, using relative paths when titles collide. Golden tests use fixtures exported from the UI.
+- [ ] Mirror writer (desktop crate):
+  - a user-chosen folder
+  - the folder structure matches the page tree
+  - debounced writes
+  - renames and moves move the files
+  - attachments are copied to `_attachments/`
+- [ ] Importer: a Markdown folder (including Obsidian vaults) → pages. It resolves wikilinks, converts frontmatter into props, and imports images.
+- [ ] Export a single page or the whole workspace as Markdown or HTML. PDF goes through the print dialog.
+
+**Exit:** round-trip test (import vault → export → diff) passes on a sample vault, and the mirror stays correct during a session of heavy editing.
+
+### Phase 5: Simple databases
+**Goal:** Notion-lite structure without the complexity.
+- [ ] A database is a page of `kind: database`, and its rows are child pages. Each row opens as a normal page that has a properties header.
+- [ ] Property types:
+  - text, number, select, multi-select, date, checkbox, URL
+  - auto properties: created and edited time
+- [ ] Views:
+  - **Table:** inline-editable cells, resizable columns, add or hide properties
+  - **Board:** grouped by a select property, drag cards between columns
+  - each view has simple filtering (property, operator, value) and one sort
+- [ ] Inline databases: embed a database view inside any page via `/database`.
+- [ ] Query layer in core over `props_idx`, so views stay fast without loading every row doc.
+
+**Exit:** a 500-row database scrolls smoothly, board drag-and-drop persists, and filter/sort have unit tests.
+
+### Phase 6: Tasks, daily notes & templates
+**Goal:** everyday workflow features.
+- [ ] Tasks view: every checklist item across the workspace, grouped by page. Shows open/done; an optional `@date` inline due date; you can toggle in place.
+- [ ] Daily notes: a "Today" button and shortcut that create or open `Journal/YYYY-MM-DD`, with an optional template and a small calendar for jumping between days.
+- [ ] Templates:
+  - any page can be marked as a template
+  - "New from template" in the sidebar and slash menu
+  - variables `{{date}}`, `{{time}}`, `{{title}}`
+  - ship 3 starter templates: meeting notes, project brief, weekly review
+- [ ] Welcome page on first launch. It is a real note that teaches the app in about 60 seconds of reading.
+
+**Exit:** a new user can find and use all three features from the UI alone (hallway-test it with one person).
+
+### Phase 7: Self-hosted server
+**Goal:** a single small binary that runs comfortably on a 1 vCPU / 1 GB VPS.
+- [ ] `folio-server` (axum + tokio + SQLite):
+  - users with argon2 password hashes
+  - opaque session tokens, stored hashed
+  - invite links; no open signup unless a config flag enables it
+- [ ] Workspaces, memberships and roles (Owner / Editor / Viewer). Owners can invite, change roles and remove members.
+- [ ] WebSocket `/api/v1/sync`:
+  - authenticated
+  - many docs multiplexed over one socket
+  - Yjs sync steps 1/2 + updates + awareness
+  - the server rejects updates from Viewers
+  - docs are persisted as update log + snapshots
+- [ ] Attachments: authenticated upload/download, content-addressed, with a per-workspace size quota.
+- [ ] Admin CLI: `folio-server init | user add | invite | backup`.
+- [ ] `deploy/`:
+  - a static musl binary
+  - Dockerfile + docker-compose with **Caddy** for automatic HTTPS
+  - a systemd unit as the alternative to Docker
+  - a backup script (SQLite `.backup` + attachments tarball)
+- [ ] `docs/self-hosting.md`: from a fresh VPS to running in about 15 minutes.
+
+**Exit:**
+- Integration tests: two simulated clients edit the same doc concurrently and converge, and a Viewer's write is rejected.
+- Idle RAM is under 50MB.
+- Deployed on a real VPS by following the guide word for word.
+
+### Phase 8: Sync & real-time collaboration in the app
+**Goal:** connecting the desktop app to the server.
+- [ ] Accounts screen:
+  - add a server URL, sign in, accept an invite link
+  - tokens stored in the OS keychain (Secret Service on Linux, Credential Manager on Windows)
+- [ ] `folio-sync` engine:
+  - one socket per server
+  - subscribes to the workspace's docs
+  - exchanges state vectors on connect, so offline edits upload automatically
+  - exponential-backoff reconnect
+  - attachment upload/download queue
+- [ ] Workspace switcher in the sidebar. The private local workspace is clearly marked and never syncs.
+- [ ] Presence:
+  - collaborators' cursors and selections in the editor (name + color)
+  - avatars in the page header
+  - "who's here" in the sidebar
+- [ ] Sync status indicator (synced / syncing / offline / error) and role-aware UI (Viewers get a read-only editor).
+- [ ] Page-tree conflict safety: detect cycles when concurrent moves would create a loop, and resolve them deterministically.
+
+**Exit:**
+- Two app instances + local server: live typing appears in under 200ms.
+- Disconnect both, edit the same page and the tree on each, reconnect: both converge with no lost text.
+- The same scenario passes against the real VPS.
+
+### Phase 9: Polish & 1.0 release
+- [ ] Performance:
+  - a 10k-page workspace starts in under 2s
+  - a 5k-block page types without lag
+  - lazy-load docs and virtualize the sidebar
+- [ ] Accessibility: full keyboard navigation, focus rings, contrast check on all themes, screen-reader labels.
+- [ ] Shortcut cheat sheet (`Ctrl+/`), empty states and error messages written for humans.
+- [ ] Auto-update via the Tauri updater (signed), with a GitHub Releases pipeline for Linux (AppImage, .deb; Flatpak optional) and Windows (NSIS).
+- [ ] Docs: user guide, self-hosting guide, CONTRIBUTING.md, architecture overview.
+- [ ] Crash-safe storage audit: SQLite WAL, a startup integrity check, and a "rebuild indexes" recovery path.
+
+**Exit:** tagged `v1.0.0` release, installers tested on fresh Linux and Windows VMs, and you plus at least 2 friends using it daily on your VPS for a week without data loss.
+
+---
+
+## Verification strategy (every phase)
+- **Rust:** `cargo test --workspace`. Core logic is tested without any UI. Server integration tests spin up a real server on a random port.
+- **UI:** `vitest` for logic, and Playwright against `MockBackend` for flows. This is the payoff of the `Backend` interface.
+- **Manual:** run `npm run dev` on Linux each phase, and run CI-built installers on Windows at each phase exit.
+- **Collaboration:** a scripted two-client convergence test (Phase 7+) that runs in CI.
+
+## Decision log
+| Date | Decision | Why |
+|---|---|---|
+| 2026-09-30 | Tauri 2 + Svelte, TipTap hybrid-block editor, Yjs/yrs CRDT in SQLite + Markdown mirror, real-time collab, workspace roles | Chosen together during planning |
+| 2026-10-01 | npm workspaces instead of pnpm; Tauri CLI from npm (`npm run dev`) | npm already ships with Node, so there's one less tool to install. The npm CLI is a prebuilt binary, so no `cargo install` step |
+| 2026-10-01 | Native window title bar for now (themed dark/light via Tauri) | Reliable on every Linux desktop and Windows. A custom title bar can come in Phase 9 polish |
+| 2026-10-01 | Ship all three Phase 0 styles as user-selectable presets. Graphite dark is the default | You liked all three. Since styles are only token sets, offering all of them costs almost nothing |
+| 2026-10-01 | Stay on npm (not Bun) | Switching would be easy, but it adds a tool to install for little gain at this size |
+| 2026-10-01 | Each page in the meta doc is a nested `Y.Map` (one entry per field) | A rename and a move made at the same time both survive, instead of one overwriting the other |
+| 2026-10-01 | The UI sends a Yjs update as soon as one is made; edits made while a send is in flight are merged into the next send. Compaction is what's debounced, in Rust | Nothing typed waits on a timer, so nothing is lost if the app closes, and fast typing still doesn't flood IPC |
+| 2026-10-01 | Attachments are files named by their BLAKE3 hash; the type is detected from the bytes (PNG, JPEG, GIF, WebP, AVIF only), served through an `attachment://` URI scheme. No `attachments` table yet | Content addressing dedupes for free, and nothing unchecked (like SVG) is ever served. The table arrives with sync, which is what needs it |
+| 2026-10-01 | Use TipTap 3's open-source DragHandle, Details (toggle), FileHandler and Table extensions | Maintained code instead of our own, and they understand Yjs positions |
+| 2026-10-01 | Whether a toggle is open is not saved in the document | Opening a toggle shouldn't open it for every collaborator |
+| 2026-10-01 | Ctrl+click opens links (Tauri opener plugin); a plain click edits | Links stay editable like any other text, and they open in the system browser, not inside Folio |
+| 2026-10-01 | Playwright runs against a production build (`vite preview`), not the dev server | The dev server can reload the page while it optimizes new dependencies, which made the first CI run flaky |
