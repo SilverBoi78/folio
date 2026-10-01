@@ -20,6 +20,11 @@ pub fn format_iso(ms: i64) -> String {
     )
 }
 
+pub fn civil_date(ms: i64) -> String {
+    let (y, m, d) = civil_from_days(ms.div_euclid(86_400_000));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 pub fn parse_iso(s: &str) -> Option<i64> {
     let s = s.trim();
     let date = s.get(..10)?;

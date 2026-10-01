@@ -1,4 +1,7 @@
+import { generateNKeysBetween } from 'fractional-indexing';
 import * as Y from 'yjs';
+import type { DbRow, Query } from '../database/query';
+import { addProperty, initDatabase, readProperties, rowProps, type PropValue } from '../database/schema';
 import { createPage, readPages } from '../workspace/pages';
 import type {
   AppInfo,
@@ -26,6 +29,7 @@ export class MockBackend implements Backend {
   #attachments = new Map<string, { bytes: Uint8Array; mime: string; url: string | null }>();
   #workspace: WorkspaceInfo = { id: crypto.randomUUID(), name: 'My Notes' };
   #index = new MockIndex();
+  #edited = new Map<string, number>();
   #unindexed = new Set<string>();
   #indexListeners = new Set<() => void>();
   #indexTimer: ReturnType<typeof setTimeout> | undefined;
@@ -70,6 +74,7 @@ export class MockBackend implements Backend {
     for (const [id, onUpdate] of this.#subscribers.get(docId) ?? []) {
       if (id !== subscriber) onUpdate(copy);
     }
+    this.#edited.set(docId, Date.now());
     this.#unindexed.add(docId);
     this.#scheduleIndex();
   }
@@ -77,6 +82,7 @@ export class MockBackend implements Backend {
   async deleteDoc(docId: string): Promise<void> {
     checkId(docId);
     this.#docs.delete(docId);
+    this.#edited.delete(docId);
     this.#subscribers.delete(docId);
     this.#unindexed.delete(docId);
     this.#index.remove(docId);
@@ -117,6 +123,52 @@ export class MockBackend implements Backend {
   async pagesWithTag(tag: string): Promise<string[]> {
     this.#flushIndex();
     return this.#index.pagesWithTag(tag);
+  }
+
+  async queryDatabase(databaseId: string, query: Query): Promise<DbRow[]> {
+    this.#flushIndex();
+    return this.#index.databaseRows(databaseId, query, this.#edited);
+  }
+
+  async pageEditedAt(pageId: string): Promise<number | null> {
+    return this.#edited.get(pageId) ?? null;
+  }
+
+  async seedDatabase(title: string, count: number): Promise<string> {
+    const meta = await this.#meta();
+    const before = Y.encodeStateVector(meta);
+    const id = crypto.randomUUID();
+    createPage(meta, { id, title, kind: 'database' });
+    const db = new Y.Doc();
+    initDatabase(db);
+    addProperty(db, 'number', 'Points');
+    addProperty(db, 'date', 'Due');
+    addProperty(db, 'checkbox', 'Done');
+    addProperty(db, 'text', 'Notes');
+    const [status, , points, due, done, notes] = readProperties(db);
+    await this.applyUpdate(id, Y.encodeStateAsUpdate(db));
+    const keys = generateNKeysBetween(null, null, count);
+    const rows: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const row = crypto.randomUUID();
+      rows.push(row);
+      createPage(meta, { id: row, parentId: id, title: `Item ${String(i + 1).padStart(3, '0')}` });
+      meta.getMap<Y.Map<unknown>>('pages').get(row)?.set('order', keys[i]);
+    }
+    await this.applyUpdate(this.#workspace.id, Y.encodeStateAsUpdate(meta, before));
+    for (let i = 0; i < count; i++) {
+      const doc = new Y.Doc();
+      const values: [string, PropValue][] = [
+        [status.id, status.options[i % status.options.length].id],
+        [points.id, (i * 7) % 13],
+        [due.id, `2026-10-${String((i % 28) + 1).padStart(2, '0')}`],
+        [done.id, i % 3 === 0],
+        [notes.id, `Row ${i + 1} notes`],
+      ];
+      for (const [key, value] of values) rowProps(doc).set(key, value);
+      await this.applyUpdate(rows[i], Y.encodeStateAsUpdate(doc));
+    }
+    return id;
   }
 
   async rebuildIndex(): Promise<void> {

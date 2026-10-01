@@ -1,4 +1,6 @@
 import * as Y from 'yjs';
+import { applyQuery, type DbRow, type Query } from '../database/query';
+import type { PropValue } from '../database/schema';
 import { extractPage, LINK_CLOSE, LINK_OPEN, type PageContent } from '../index/extract';
 import { normalizeTag } from '../index/tags';
 import { fold } from '../search/fuzzy';
@@ -8,6 +10,8 @@ interface Entry {
   title: string;
   parentId: string | null;
   trashedAt: number | null;
+  order: string;
+  createdAt: number;
 }
 
 const WORD = /[\p{L}\p{N}]+/gu;
@@ -16,6 +20,7 @@ export class MockIndex {
   #entries = new Map<string, Entry>();
   #workspaces = new Map<string, Set<string>>();
   #content = new Map<string, PageContent>();
+  #props = new Map<string, Record<string, PropValue>>();
 
   index(docId: string, doc: Y.Doc) {
     if (doc.share.has('pages')) {
@@ -29,6 +34,8 @@ export class MockIndex {
           title: typeof value.get('title') === 'string' ? (value.get('title') as string) : '',
           parentId: typeof parentId === 'string' ? parentId : null,
           trashedAt: typeof trashedAt === 'number' ? trashedAt : null,
+          order: typeof value.get('order') === 'string' ? (value.get('order') as string) : '',
+          createdAt: typeof value.get('createdAt') === 'number' ? (value.get('createdAt') as number) : 0,
         });
       }
       for (const old of this.#workspaces.get(docId) ?? []) {
@@ -38,10 +45,12 @@ export class MockIndex {
     }
     const content = extractPage(doc);
     if (content) this.#content.set(docId, content);
+    if (doc.share.has('props')) this.#props.set(docId, doc.getMap('props').toJSON() as Record<string, PropValue>);
   }
 
   remove(docId: string) {
     this.#content.delete(docId);
+    this.#props.delete(docId);
     this.#entries.delete(docId);
     for (const id of this.#workspaces.get(docId) ?? []) this.#entries.delete(id);
     this.#workspaces.delete(docId);
@@ -99,6 +108,23 @@ export class MockIndex {
       .filter(([id, content]) => this.#live(id) && content.tags.includes(name))
       .map(([id]) => id)
       .sort((a, b) => this.#title(a).localeCompare(this.#title(b)));
+  }
+
+  databaseRows(databaseId: string, query: Query, edited: Map<string, number>): DbRow[] {
+    const databaseTrashed = this.#entries.has(databaseId) && !this.#live(databaseId);
+    const rows: DbRow[] = [];
+    for (const [id, entry] of this.#entries) {
+      if (entry.parentId !== databaseId || !(databaseTrashed || this.#live(id))) continue;
+      rows.push({
+        id,
+        title: entry.title,
+        order: entry.order,
+        createdAt: entry.createdAt,
+        editedAt: Math.max(edited.get(id) ?? 0, entry.createdAt),
+        props: { ...this.#props.get(id) },
+      });
+    }
+    return applyQuery(rows, query);
   }
 
   #title(id: string): string {

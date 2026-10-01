@@ -3,6 +3,7 @@
   import {
     ArrowDown,
     ArrowUp,
+    Database,
     FileCode,
     FileDown,
     FilePlus,
@@ -43,7 +44,9 @@
     }
     const tree = ui.workspace.tree;
     const can = (step: 'up' | 'down' | 'indent' | 'outdent') => stepTarget(tree, pageId, step) !== null;
-    const list: Item[] = [{ action: 'add-subpage', label: 'Add a page inside', icon: FilePlus }];
+    const isDatabase = ui.workspace.byId.get(pageId)?.kind === 'database';
+    const list: Item[] = [{ action: 'add-subpage', label: isDatabase ? 'Add a row' : 'Add a page inside', icon: FilePlus }];
+    if (!isDatabase) list.push({ action: 'add-database', label: 'Add a database inside', icon: Database });
     if (inTree) list.push({ action: 'rename', label: 'Rename', icon: SquarePen, hint: 'F2' });
     list.push({ action: 'icon', label: 'Change icon', icon: SmilePlus });
     if (inTree) {

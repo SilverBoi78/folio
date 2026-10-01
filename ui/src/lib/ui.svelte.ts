@@ -15,6 +15,7 @@ const KEY = Symbol('app-ui');
 
 export type PageAction =
   | 'add-subpage'
+  | 'add-database'
   | 'rename'
   | 'icon'
   | 'up'
@@ -113,6 +114,24 @@ export class AppUi {
     this.focusTitleFor = id;
   }
 
+  async newDatabase(parentId: string | null = null, open = true): Promise<string | null> {
+    try {
+      const id = await this.workspace.createDatabase(parentId);
+      if (parentId) {
+        this.expanded.add(parentId);
+        this.#saveExpanded();
+      }
+      if (open) {
+        this.open(id);
+        this.focusTitleFor = id;
+      }
+      return id;
+    } catch (e) {
+      this.notify(`Couldn't create the database: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  }
+
   toggleExpanded(id: string) {
     if (this.expanded.has(id)) this.expanded.delete(id);
     else this.expanded.add(id);
@@ -135,6 +154,9 @@ export class AppUi {
     switch (action) {
       case 'add-subpage':
         this.newPage(pageId);
+        break;
+      case 'add-database':
+        await this.newDatabase(pageId);
         break;
       case 'rename':
         this.renamingId = pageId;

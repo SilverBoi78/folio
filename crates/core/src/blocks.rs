@@ -23,6 +23,7 @@ pub enum Block {
     Details(Vec<Inline>, Vec<Block>),
     Table(Vec<Vec<Cell>>),
     Image(String, String),
+    DatabaseView(String, Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,6 +224,10 @@ fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef, out: &mut Vec<Block>) {
             Some(id) => Block::Image(id, attr_string(txn, el, "alt").unwrap_or_default()),
             None => return,
         },
+        "databaseView" => match attr_string(txn, el, "databaseId") {
+            Some(id) => Block::DatabaseView(id, attr_string(txn, el, "viewId")),
+            None => return,
+        },
         _ => {
             let inner = blocks(el);
             if inner.is_empty() {
@@ -356,6 +361,7 @@ fn block_tag(block: &Block) -> &'static str {
         Block::Details(..) => "details",
         Block::Table(_) => "table",
         Block::Image(..) => "image",
+        Block::DatabaseView(..) => "databaseView",
     }
 }
 
@@ -448,6 +454,10 @@ fn write_block(txn: &mut TransactionMut, el: &XmlElementRef, block: &Block, utf1
         Block::Image(attachment, alt) => {
             el.insert_attribute(txn, "attachment", attachment.as_str());
             el.insert_attribute(txn, "alt", alt.as_str());
+        }
+        Block::DatabaseView(database, view) => {
+            el.insert_attribute(txn, "databaseId", database.as_str());
+            el.insert_attribute(txn, "viewId", view.as_deref().map_or(Any::Null, Any::from));
         }
     }
 }
@@ -579,12 +589,32 @@ mod tests {
                 ]),
                 Block::Image("ab".repeat(32), "alt".into()),
                 Block::HorizontalRule,
+                Block::DatabaseView("db1".into(), Some("v1".into())),
+                Block::DatabaseView("db2".into(), None),
             ],
             props: BTreeMap::from([("status".to_owned(), Any::from("draft"))]),
         };
         let doc = Doc::new();
         write_page(&doc, &body);
         assert_eq!(read_page(&doc), body);
+    }
+
+    #[test]
+    fn reads_inline_databases_written_by_the_editor() {
+        let doc = Doc::new();
+        doc.transact_mut()
+            .apply_update(
+                yrs::Update::decode_v1(include_bytes!("../fixtures/database-view.ydoc")).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            read_page(&doc).blocks,
+            vec![
+                Block::Paragraph(vec![Inline::text("Reading list:")]),
+                Block::DatabaseView("p-db".into(), Some("v-board".into())),
+                Block::DatabaseView("p-db2".into(), None),
+            ]
+        );
     }
 
     #[test]

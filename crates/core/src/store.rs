@@ -6,6 +6,7 @@ use rusqlite_migration::{M, Migrations};
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
+use crate::database::{self, DbRow, Query};
 use crate::index::{self, Backlink, SearchHit, TagCount};
 use crate::{Error, Result};
 
@@ -13,6 +14,7 @@ const MIGRATION_LIST: &[M<'static>] = &[
     M::up(include_str!("../migrations/0001_docs.sql")),
     M::up(include_str!("../migrations/0002_settings.sql")),
     M::up(include_str!("../migrations/0003_index.sql")),
+    M::up(include_str!("../migrations/0004_databases.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_LIST);
 
@@ -20,7 +22,7 @@ pub const DEFAULT_COMPACT_THRESHOLD: usize = 200;
 
 const LOCAL_WORKSPACE_KEY: &str = "local_workspace_id";
 pub(crate) const INDEX_VERSION_KEY: &str = "index_version";
-const INDEX_VERSION: &str = "1";
+const INDEX_VERSION: &str = "2";
 
 pub struct DocStore {
     conn: Connection,
@@ -165,6 +167,23 @@ impl DocStore {
         index::pages_with_tag(&self.conn, tag)
     }
 
+    pub fn edited_at(&self, doc_id: &str) -> Result<Option<i64>> {
+        check_id(doc_id)?;
+        let edited = self.conn.query_row(
+            "SELECT MAX(t) FROM (
+                 SELECT MAX(created_at) AS t FROM doc_updates WHERE doc_id = ?1
+                 UNION ALL SELECT updated_at FROM docs WHERE id = ?1)",
+            [doc_id],
+            |row| row.get(0),
+        )?;
+        Ok(edited)
+    }
+
+    pub fn database_rows(&self, database_id: &str, query: &Query) -> Result<Vec<DbRow>> {
+        check_id(database_id)?;
+        database::rows(&self.conn, database_id, query)
+    }
+
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         let value = self
             .conn
@@ -244,10 +263,16 @@ fn compact_in(tx: &Transaction<'_>, doc_id: &str) -> Result<()> {
     let snapshot = doc
         .transact()
         .encode_state_as_update_v1(&StateVector::default());
+    let edited: i64 = tx.query_row(
+        "SELECT MAX(created_at) FROM doc_updates WHERE doc_id = ?1 AND seq <= ?2",
+        params![doc_id, last_seq],
+        |row| row.get(0),
+    )?;
     tx.execute(
         "INSERT INTO docs (id, snapshot, updated_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT (id) DO UPDATE SET snapshot = excluded.snapshot, updated_at = excluded.updated_at",
-        params![doc_id, snapshot, now_ms()],
+         ON CONFLICT (id) DO UPDATE SET snapshot = excluded.snapshot,
+             updated_at = MAX(docs.updated_at, excluded.updated_at)",
+        params![doc_id, snapshot, edited],
     )?;
     tx.execute(
         "DELETE FROM doc_updates WHERE doc_id = ?1 AND seq <= ?2",

@@ -14,6 +14,7 @@ import type * as Y from 'yjs';
 import { BlockShortcuts } from './blockActions';
 import { Callout } from './callout';
 import { CodeBlock } from './codeBlock';
+import { DatabaseView, type RenderDatabase } from './databaseView';
 import { Image, IMAGE_TYPES } from './image';
 import { PageLink, PageLinkSuggestion, type LinkSuggestionOptions, type PageDirectory } from './pageLink';
 import { SlashCommand, type SlashOptions } from './slash';
@@ -33,11 +34,13 @@ export interface EditorSetup {
   onFormatMenuHide: () => void;
   tableMenu: HTMLElement;
   tableAnchor: () => HTMLElement | null;
+  renderDatabase: RenderDatabase;
 }
 
 export interface SchemaSetup {
   resolveImageUrl?: (attachment: string) => string;
   pages?: PageDirectory | null;
+  renderDatabase?: RenderDatabase | null;
 }
 
 export function schemaExtensions(setup: SchemaSetup = {}): AnyExtension[] {
@@ -59,6 +62,7 @@ export function schemaExtensions(setup: SchemaSetup = {}): AnyExtension[] {
     TableKit.configure({ table: { resizable: false } }),
     Image.configure({ resolveUrl: setup.resolveImageUrl ?? (() => '') }),
     PageLink.configure({ pages: setup.pages ?? null }),
+    DatabaseView.configure({ render: setup.renderDatabase ?? null }),
   ];
 }
 

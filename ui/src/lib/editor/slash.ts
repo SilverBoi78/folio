@@ -17,7 +17,8 @@ export type SlashIcon =
   | 'toggle'
   | 'table'
   | 'image'
-  | 'link';
+  | 'link'
+  | 'database';
 
 export interface SlashItem {
   id: string;
@@ -30,6 +31,7 @@ export interface SlashItem {
 
 export interface SlashContext {
   pickImage: () => void;
+  createDatabase: () => Promise<string | null>;
 }
 
 export function slashItems(ctx: SlashContext): SlashItem[] {
@@ -55,6 +57,19 @@ export function slashItems(ctx: SlashContext): SlashItem[] {
       icon: 'link',
       keywords: ['page', 'mention', 'wiki', 'backlink'],
       run: (e, r) => chain(e, r).insertContent('[[').run(),
+    },
+    {
+      id: 'database',
+      title: 'Database',
+      hint: '',
+      icon: 'database',
+      keywords: ['table', 'board', 'kanban', 'spreadsheet', 'tracker', 'inline'],
+      run: (e, r) => {
+        chain(e, r).run();
+        void ctx.createDatabase().then((databaseId) => {
+          if (databaseId && !e.isDestroyed) e.chain().focus().insertDatabaseView({ databaseId }).run();
+        });
+      },
     },
     {
       id: 'image',

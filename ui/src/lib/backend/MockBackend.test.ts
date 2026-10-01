@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { readPages } from '../workspace/pages';
+import { createPage, readPages } from '../workspace/pages';
 import { MockBackend } from './MockBackend';
 
 function textOf(state: Uint8Array): string {
@@ -124,6 +124,36 @@ describe('MockBackend', () => {
     expect(pages.map((p) => p.title).sort()).toEqual(['Ideas', 'Sample vault', 'Welcome']);
     expect(pages.find((p) => p.title === 'Welcome')?.parentId).toBe(result?.rootId);
     expect(await backend.backlinks(pages.find((p) => p.title === 'Ideas')!.id)).toHaveLength(1);
+  });
+
+  it('answers database queries from row properties, without page content', async () => {
+    const backend = new MockBackend();
+    const meta = new Y.Doc();
+    createPage(meta, { id: 'db', title: 'Books', kind: 'database', now: 1000 });
+    createPage(meta, { id: 'r1', parentId: 'db', title: 'Dune', now: 2000 });
+    createPage(meta, { id: 'r2', parentId: 'db', title: 'Emma', now: 3000 });
+    createPage(meta, { id: 'r3', parentId: 'db', title: 'Gone', now: 4000 });
+    meta.getMap<Y.Map<unknown>>('pages').get('r3')!.set('trashedAt', 5);
+    await backend.applyUpdate('ws', Y.encodeStateAsUpdate(meta));
+    const row = new Y.Doc();
+    row.getMap('props').set('pts', 7);
+    await backend.applyUpdate('r2', Y.encodeStateAsUpdate(row));
+
+    const query = {
+      properties: { pts: { type: 'number' as const } },
+      filters: [],
+      sort: { property: 'pts', descending: true },
+      utcOffset: 0,
+    };
+    const rows = await backend.queryDatabase('db', query);
+    expect(rows.map((r) => [r.id, r.props.pts ?? null])).toEqual([
+      ['r2', 7],
+      ['r1', null],
+    ]);
+    expect(rows[0].editedAt).toBe(await backend.pageEditedAt('r2'));
+    expect(rows[1].editedAt).toBe(2000);
+    expect(await backend.pageEditedAt('r1')).toBeNull();
+    expect(await backend.queryDatabase('db', { ...query, filters: [{ property: 'pts', op: 'lt', value: 7 }] })).toEqual([]);
   });
 
   it('keeps the mirror status and tells listeners', async () => {

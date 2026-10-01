@@ -474,6 +474,22 @@
   margin: 6px 0 16px;
 }
 
+.prose .database-block {
+  white-space: normal;
+  cursor: default;
+  user-select: none;
+}
+
+.prose .database-block.ProseMirror-selectednode {
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.prose .database-block input,
+.prose .database-block textarea {
+  user-select: text;
+}
+
 .prose figure.image img {
   display: block;
   max-width: 100%;

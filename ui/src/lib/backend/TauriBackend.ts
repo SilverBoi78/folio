@@ -7,6 +7,8 @@ import type {
   AttachmentInfo,
   Backend,
   Backlink,
+  DbQuery,
+  DbRow,
   ExportFormat,
   ExportResult,
   ImportResult,
@@ -73,6 +75,14 @@ export class TauriBackend implements Backend {
 
   pagesWithTag(tag: string): Promise<string[]> {
     return invoke<string[]>('pages_with_tag', { tag });
+  }
+
+  queryDatabase(databaseId: string, query: DbQuery): Promise<DbRow[]> {
+    return invoke<DbRow[]>('database_rows', { databaseId, query });
+  }
+
+  pageEditedAt(pageId: string): Promise<number | null> {
+    return invoke<number | null>('page_edited_at', { pageId });
   }
 
   async rebuildIndex(): Promise<void> {

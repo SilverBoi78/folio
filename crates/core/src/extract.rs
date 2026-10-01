@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use yrs::types::text::YChange;
 use yrs::{
@@ -97,6 +97,39 @@ pub fn page_content(doc: &Doc) -> Option<PageContent> {
         walker.node(&txn, child, false);
     }
     Some(walker.finish())
+}
+
+pub fn page_props(doc: &Doc) -> Option<BTreeMap<String, serde_json::Value>> {
+    let txn = doc.transact();
+    let props = txn.get_map("props")?;
+    Some(
+        props
+            .iter(&txn)
+            .filter_map(|(key, value)| match value {
+                Out::Any(any) => Some((key.to_owned(), any_to_json(&any))),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+pub fn any_to_json(any: &Any) -> serde_json::Value {
+    use serde_json::Value;
+    match any {
+        Any::Null | Any::Undefined | Any::Buffer(_) => Value::Null,
+        Any::Bool(b) => Value::Bool(*b),
+        Any::Number(n) => n
+            .as_f64()
+            .and_then(serde_json::Number::from_f64)
+            .map_or(Value::Null, Value::Number),
+        Any::String(s) => Value::String(s.to_string()),
+        Any::Array(items) => Value::Array(items.iter().map(any_to_json).collect()),
+        Any::Map(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), any_to_json(v)))
+                .collect(),
+        ),
+    }
 }
 
 pub fn scan_tags(text: &str) -> Vec<(usize, usize, String)> {

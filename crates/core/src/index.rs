@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -45,8 +45,15 @@ pub(crate) fn index_doc(conn: &Connection, doc_id: &str, doc: &Doc) -> Result<()
     if let Some(entries) = extract::page_entries(doc) {
         index_workspace(conn, doc_id, &entries)?;
     }
-    if let Some(content) = extract::page_content(doc) {
-        index_page(conn, doc_id, &content)?;
+    let content = extract::page_content(doc);
+    let props = extract::page_props(doc);
+    if content.is_some() || props.is_some() {
+        index_page(
+            conn,
+            doc_id,
+            &content.unwrap_or_default(),
+            &props.unwrap_or_default(),
+        )?;
     }
     conn.execute("DELETE FROM index_queue WHERE doc_id = ?1", [doc_id])?;
     Ok(())
@@ -85,6 +92,7 @@ pub(crate) fn reset(conn: &Connection) -> Result<()> {
          DELETE FROM links;
          DELETE FROM tags;
          DELETE FROM tasks;
+         DELETE FROM props_idx;
          INSERT OR IGNORE INTO index_queue (doc_id)
              SELECT id FROM docs UNION SELECT doc_id FROM doc_updates;",
     )?;
@@ -96,6 +104,7 @@ struct Row {
     title: String,
     icon: String,
     parent_id: Option<String>,
+    ord: String,
     kind: String,
     created_at: i64,
     trashed: bool,
@@ -106,7 +115,7 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
     let mut existing: HashMap<String, Row> = HashMap::new();
     {
         let mut stmt = conn.prepare_cached(
-            "SELECT id, rid, title, icon, parent_id, kind, created_at, trashed, listed
+            "SELECT id, rid, title, icon, parent_id, ord, kind, created_at, trashed, listed
              FROM pages_idx WHERE workspace_id = ?1",
         )?;
         let rows = stmt.query_map([workspace_id], |row| {
@@ -117,10 +126,11 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
                     title: row.get(2)?,
                     icon: row.get(3)?,
                     parent_id: row.get(4)?,
-                    kind: row.get(5)?,
-                    created_at: row.get(6)?,
-                    trashed: row.get(7)?,
-                    listed: row.get(8)?,
+                    ord: row.get(5)?,
+                    kind: row.get(6)?,
+                    created_at: row.get(7)?,
+                    trashed: row.get(8)?,
+                    listed: row.get(9)?,
                 },
             ))
         })?;
@@ -139,6 +149,7 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
                     && row.title == entry.title
                     && row.icon == entry.icon
                     && row.parent_id == entry.parent_id
+                    && row.ord == entry.order
                     && row.kind == entry.kind
                     && row.created_at == entry.created_at
                     && row.trashed == is_trashed;
@@ -158,7 +169,7 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
         };
         conn.execute(
             "UPDATE pages_idx SET workspace_id = ?2, title = ?3, icon = ?4, parent_id = ?5,
-                 kind = ?6, created_at = ?7, trashed = ?8, listed = 1
+                 kind = ?6, created_at = ?7, trashed = ?8, ord = ?9, listed = 1
              WHERE rid = ?1",
             params![
                 rid,
@@ -168,7 +179,8 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
                 entry.parent_id,
                 entry.kind,
                 entry.created_at,
-                is_trashed
+                is_trashed,
+                entry.order
             ],
         )?;
         if old_title.as_deref() != Some(entry.title.as_str()) {
@@ -185,13 +197,35 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
     Ok(())
 }
 
-fn index_page(conn: &Connection, page_id: &str, content: &PageContent) -> Result<()> {
+fn index_page(
+    conn: &Connection,
+    page_id: &str,
+    content: &PageContent,
+    props: &BTreeMap<String, serde_json::Value>,
+) -> Result<()> {
     let rid = ensure_row(conn, page_id)?;
     let body = content.body.replace([HIT_OPEN, HIT_CLOSE], " ");
     conn.execute(
         "UPDATE fts SET body = ?2 WHERE rowid = ?1",
         params![rid, body],
     )?;
+    conn.execute(
+        "UPDATE pages_idx SET edited_at = COALESCE((
+             SELECT MAX(t) FROM (
+                 SELECT MAX(created_at) AS t FROM doc_updates WHERE doc_id = ?2
+                 UNION ALL SELECT updated_at FROM docs WHERE id = ?2)), 0)
+         WHERE rid = ?1",
+        params![rid, page_id],
+    )?;
+
+    conn.execute("DELETE FROM props_idx WHERE page_id = ?1", [page_id])?;
+    let mut insert =
+        conn.prepare_cached("INSERT INTO props_idx (page_id, key, value) VALUES (?1, ?2, ?3)")?;
+    for (key, value) in props {
+        if !value.is_null() {
+            insert.execute(params![page_id, key, value.to_string()])?;
+        }
+    }
 
     conn.execute("DELETE FROM links WHERE source_id = ?1", [page_id])?;
     let mut insert = conn.prepare_cached(
@@ -250,6 +284,7 @@ fn remove_page(conn: &Connection, page_id: &str) -> Result<()> {
     conn.execute("DELETE FROM links WHERE source_id = ?1", [page_id])?;
     conn.execute("DELETE FROM tags WHERE page_id = ?1", [page_id])?;
     conn.execute("DELETE FROM tasks WHERE page_id = ?1", [page_id])?;
+    conn.execute("DELETE FROM props_idx WHERE page_id = ?1", [page_id])?;
     Ok(())
 }
 

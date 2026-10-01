@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight, Ellipsis, FileText, Plus } from '@lucide/svelte';
+  import { ChevronRight, Database, Ellipsis, FileText, Plus } from '@lucide/svelte';
   import { tick } from 'svelte';
   import { getAppUi } from '../ui.svelte';
   import type { TreeNode } from '../workspace/pages';
@@ -115,7 +115,7 @@
     </button>
 
     {#if renaming}
-      <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else}<FileText size={15} />{/if}</span>
+      <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else}<FileText size={15} />{/if}</span>
       <input
         class="rename"
         aria-label="Page name"
@@ -135,7 +135,7 @@
         ondblclick={() => (ui.renamingId = page.id)}
         onkeydown={onKeydown}
       >
-        <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else}<FileText size={15} />{/if}</span>
+        <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else}<FileText size={15} />{/if}</span>
         <span class="title" class:untitled={!page.title.trim()}>{displayTitle(page)}</span>
       </button>
     {/if}
@@ -148,8 +148,11 @@
         bind:this={menuButton}
         onclick={(e) => openMenu(e.currentTarget)}><Ellipsis size={15} /></button
       >
-      <button class="act" aria-label="Add a page inside" title="Add a page inside" onclick={() => ui.newPage(page.id)}
-        ><Plus size={15} /></button
+      <button
+        class="act"
+        aria-label={page.kind === 'database' ? 'Add a row' : 'Add a page inside'}
+        title={page.kind === 'database' ? 'Add a row' : 'Add a page inside'}
+        onclick={() => ui.newPage(page.id)}><Plus size={15} /></button
       >
     </span>
   </div>

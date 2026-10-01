@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use folio_core::blocks;
-use folio_core::export::{self, Format, Images, Rendered};
+use folio_core::export::{self, Databases, Format, Images, Rendered};
 use folio_core::layout::{ATTACHMENTS_DIR, Layout, sanitize};
 use folio_core::{AttachmentStore, DocStore};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,7 @@ struct Snapshot {
     title: String,
     icon: String,
     created_at: i64,
+    rows: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -74,6 +75,7 @@ pub struct Mirror {
     snapshots: HashMap<String, Snapshot>,
     labels: HashMap<String, (String, String)>,
     deps: HashMap<String, BTreeSet<String>>,
+    doc_deps: HashMap<String, BTreeSet<String>>,
     images: HashMap<String, BTreeSet<String>>,
     pending: HashSet<String>,
     first_change: Option<Instant>,
@@ -100,6 +102,7 @@ impl Mirror {
             snapshots: HashMap::new(),
             labels: HashMap::new(),
             deps: HashMap::new(),
+            doc_deps: HashMap::new(),
             images: HashMap::new(),
             pending: HashSet::new(),
             first_change: None,
@@ -180,18 +183,28 @@ impl Mirror {
         let full = std::mem::take(&mut self.full);
         let mut render: BTreeSet<String> = BTreeSet::new();
         for page in layout.pages() {
+            let is_database = map.get(&page.id).is_some_and(|e| e.kind == "database");
             let snapshot = Snapshot {
                 path: page.path("md"),
                 title: page.title.clone(),
                 icon: page.icon.clone(),
                 created_at: page.created_at,
+                rows: if is_database {
+                    layout.children(page).map(|c| c.id.clone()).collect()
+                } else {
+                    Vec::new()
+                },
             };
             let changed = self.snapshots.get(&page.id) != Some(&snapshot);
             let linked = self
                 .deps
                 .get(&page.id)
                 .is_some_and(|deps| deps.iter().any(|d| relabeled.contains(d)));
-            if full || changed || linked || self.pending.contains(&page.id) {
+            let reads_changed = self
+                .doc_deps
+                .get(&page.id)
+                .is_some_and(|docs| docs.iter().any(|d| self.pending.contains(d)));
+            if full || changed || linked || reads_changed || self.pending.contains(&page.id) {
                 render.insert(page.id.clone());
             }
             self.snapshots.insert(page.id.clone(), snapshot);
@@ -202,8 +215,10 @@ impl Mirror {
         self.labels = labels;
         self.snapshots.retain(|id, _| layout.get(id).is_some());
         self.deps.retain(|id, _| layout.get(id).is_some());
+        self.doc_deps.retain(|id, _| layout.get(id).is_some());
         self.images.retain(|id, _| layout.get(id).is_some());
 
+        let databases = Databases::new(store);
         let mut writes = Vec::new();
         for id in &render {
             let page = layout.get(id).expect("rendered pages are in the layout");
@@ -212,8 +227,18 @@ impl Mirror {
                 text,
                 images: used,
                 links,
-            } = export::render_in_layout(&layout, &map, page, &body, Format::Markdown, &images);
+                docs,
+            } = export::render_in_layout(
+                &layout,
+                &map,
+                page,
+                body,
+                Format::Markdown,
+                &images,
+                &databases,
+            )?;
             self.deps.insert(id.clone(), links);
+            self.doc_deps.insert(id.clone(), docs);
             self.images.insert(id.clone(), used);
             writes.push((id.clone(), page.path("md"), text));
         }
@@ -400,7 +425,10 @@ mod tests {
     use folio_core::blocks::{Block, Inline, PageBody};
     use folio_core::extract::page_entries;
     use folio_core::{DocHub, order_key};
-    use yrs::{Any, Doc, Map, MapPrelim, MapRef, ReadTxn, Transact, TransactionMut, XmlFragment};
+    use yrs::{
+        Any, ArrayPrelim, Doc, In, Map, MapPrelim, MapRef, ReadTxn, Transact, TransactionMut,
+        XmlFragment,
+    };
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nmirror test image";
     const TITLES: &[&str] = &[
@@ -465,6 +493,10 @@ mod tests {
         }
 
         fn create(&mut self, id: &str, title: &str, parent: Option<&str>) {
+            self.create_kind(id, title, parent, "page");
+        }
+
+        fn create_kind(&mut self, id: &str, title: &str, parent: Option<&str>, kind: &str) {
             let parent: Any = parent.map_or(Any::Null, Any::from);
             self.edit_meta(|pages, txn| {
                 pages.insert(
@@ -475,7 +507,7 @@ mod tests {
                         ("icon".to_owned(), Any::from("")),
                         ("parentId".to_owned(), parent),
                         ("order".to_owned(), Any::from(order_key::key_after(None))),
-                        ("kind".to_owned(), Any::from("page")),
+                        ("kind".to_owned(), Any::from(kind)),
                         ("createdAt".to_owned(), Any::from(1_790_000_000_000.0)),
                         ("trashedAt".to_owned(), Any::Null),
                     ]),
@@ -507,6 +539,60 @@ mod tests {
             let clear = doc.transact().encode_state_as_update_v1(&before);
             self.hub.apply_update(id, &clear, Some("ui")).unwrap();
             self.hub.apply_update(id, &update, Some("ui")).unwrap();
+        }
+
+        fn edit_doc(&mut self, id: &str, f: impl FnOnce(&Doc, &mut TransactionMut)) {
+            let doc = self.hub.store().load(id).unwrap();
+            doc.get_or_insert_map("schema");
+            doc.get_or_insert_map("props");
+            let before = doc.transact().state_vector();
+            {
+                let mut txn = doc.transact_mut();
+                f(&doc, &mut txn);
+            }
+            let update = doc.transact().encode_state_as_update_v1(&before);
+            self.hub.apply_update(id, &update, Some("ui")).unwrap();
+        }
+
+        fn set_property(
+            &mut self,
+            db: &str,
+            prop: &str,
+            name: &str,
+            kind: &str,
+            options: &[(&str, &str)],
+        ) {
+            let options: ArrayPrelim = options
+                .iter()
+                .map(|(id, name)| {
+                    In::from(MapPrelim::from_iter([
+                        ("id", In::from(Any::from(*id))),
+                        ("name", In::from(Any::from(*name))),
+                        ("color", In::from(Any::from("blue"))),
+                    ]))
+                })
+                .collect();
+            let entry = MapPrelim::from_iter([
+                ("name", In::from(Any::from(name))),
+                ("type", In::from(Any::from(kind))),
+                ("order", In::from(Any::from(prop))),
+                ("options", In::from(options)),
+            ]);
+            self.edit_doc(db, |doc, txn| {
+                let schema = txn
+                    .get_map("schema")
+                    .unwrap_or_else(|| doc.get_or_insert_map("schema"));
+                schema.insert(txn, prop, entry);
+            });
+        }
+
+        fn set_props(&mut self, id: &str, props: Vec<(&str, Any)>) {
+            self.edit_doc(id, |_, txn| {
+                let map = txn.get_map("props").expect("created above");
+                for (k, v) in props {
+                    map.insert(txn, k, v);
+                }
+            });
         }
 
         fn delete(&mut self, id: &str) {
@@ -650,20 +736,76 @@ mod tests {
             let mut env = Env::new();
             let mut rng = Rng(seed);
             let mut next_id = 0;
+            let mut databases: Vec<String> = Vec::new();
             for step in 0..160 {
                 let pages = env.live();
+                databases.retain(|d| pages.iter().any(|p| p.0 == *d));
                 let pick =
                     |rng: &mut Rng| pages.get(rng.next(pages.len().max(1))).map(|p| p.0.clone());
-                match rng.next(10) {
+                match rng.next(13) {
                     0 | 1 => {
                         next_id += 1;
                         let id = format!("0199a0c4-0000-7000-8000-{next_id:012}");
-                        let parent = if rng.next(2) == 0 {
-                            pick(&mut rng)
-                        } else {
-                            None
+                        let parent = match rng.next(4) {
+                            0 if !databases.is_empty() => {
+                                Some(databases[rng.next(databases.len())].clone())
+                            }
+                            0 | 1 => pick(&mut rng),
+                            _ => None,
                         };
-                        env.create(&id, TITLES[rng.next(TITLES.len())], parent.as_deref());
+                        let title = TITLES[rng.next(TITLES.len())];
+                        if rng.next(4) == 0 {
+                            env.create_kind(&id, title, parent.as_deref(), "database");
+                            env.set_property(
+                                &id,
+                                "p1",
+                                "Status",
+                                "select",
+                                &[("o1", "Todo"), ("o2", "Done")],
+                            );
+                            env.set_property(&id, "p2", "Points", "number", &[]);
+                            env.set_property(
+                                &id,
+                                "p3",
+                                "Tags",
+                                "multiSelect",
+                                &[("t1", "home"), ("t2", "work")],
+                            );
+                            databases.push(id);
+                        } else {
+                            env.create(&id, title, parent.as_deref());
+                        }
+                    }
+                    10 | 11 => {
+                        if let Some(id) = pick(&mut rng) {
+                            let status = ["o1", "o2", "gone"][rng.next(3)];
+                            let tags: Vec<Any> = ["t1", "t2"][..rng.next(3)]
+                                .iter()
+                                .map(|t| Any::from(*t))
+                                .collect();
+                            env.set_props(
+                                &id,
+                                vec![
+                                    ("p1", Any::from(status)),
+                                    ("p2", Any::from(rng.next(100) as f64)),
+                                    ("p3", Any::from(tags)),
+                                ],
+                            );
+                        }
+                    }
+                    12 => {
+                        if !databases.is_empty() {
+                            let db = databases[rng.next(databases.len())].clone();
+                            let name = ["Status", "State", "Stage"][rng.next(3)];
+                            let done = ["Done", "Finished"][rng.next(2)];
+                            env.set_property(
+                                &db,
+                                "p1",
+                                name,
+                                "select",
+                                &[("o1", "Todo"), ("o2", done)],
+                            );
+                        }
                     }
                     2 => {
                         if let Some(id) = pick(&mut rng) {

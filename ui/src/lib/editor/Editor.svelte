@@ -6,6 +6,7 @@
     Bold,
     Code,
     CopyPlus,
+    Database,
     ExternalLink,
     Heading1,
     Heading2,
@@ -34,7 +35,8 @@
   import type { Node as PMNode } from '@tiptap/pm/model';
   import { Selection } from '@tiptap/pm/state';
   import type { SuggestionProps } from '@tiptap/suggestion';
-  import { onDestroy, onMount, type Component } from 'svelte';
+  import { getAllContexts, mount, onDestroy, onMount, unmount, type Component } from 'svelte';
+  import DatabaseView from '../database/DatabaseView.svelte';
   import type { Backend } from '../backend';
   import { blockAt, deleteBlock, duplicateBlock, insertParagraphAfter, moveBlock } from './blockActions';
   import { editorExtensions } from './extensions';
@@ -51,12 +53,14 @@
     pages: PageDirectory;
     linkItems: (query: string) => LinkItem[];
     createPage: (title: string) => string;
+    createDatabase: () => Promise<string | null>;
     onOpenTag: (tag: string) => void;
     editable: boolean;
     onExitTop?: () => void;
   }
 
-  let { doc, backend, pages, linkItems, createPage, onOpenTag, editable, onExitTop }: Props = $props();
+  let { doc, backend, pages, linkItems, createPage, createDatabase, onOpenTag, editable, onExitTop }: Props = $props();
+  const contexts = getAllContexts();
 
   type Menu<T> = { items: T[]; index: number; rect: DOMRect | null; run: (item: T) => void };
 
@@ -91,6 +95,7 @@
     table: Table,
     image: ImageIcon,
     link: FileSymlink,
+    database: Database,
   };
 
   let handleBlock: { node: PMNode; pos: number } | null = null;
@@ -100,7 +105,7 @@
   let linkEditing = $state(false);
   let linkValue = $state('');
 
-  const items = slashItems({ pickImage: () => fileInput.click() });
+  const items = slashItems({ pickImage: () => fileInput.click(), createDatabase: () => createDatabase() });
 
   function isActive(name: string, attrs?: Record<string, unknown>): boolean {
     void tick;
@@ -252,6 +257,14 @@
           }),
         },
         onOpenTag: (tag) => onOpenTag(tag),
+        renderDatabase: (target, attrs, isEditable) => {
+          const view = mount(DatabaseView, {
+            target,
+            props: { databaseId: attrs.databaseId, inline: true, readonly: !isEditable, initialView: attrs.viewId },
+            context: contexts,
+          });
+          return () => void unmount(view);
+        },
       }),
       editorProps: {
         attributes: { class: 'prose', 'aria-label': 'Page content', spellcheck: 'true' },
@@ -315,8 +328,12 @@
     el.querySelector<HTMLElement>('button')?.focus();
   });
 
-  export function focusStart() {
-    editor?.chain().focus('start').run();
+  export function focusStart(text = '') {
+    if (!editor) return;
+    editor.view.focus();
+    const chain = editor.chain().focus('start');
+    if (text) chain.insertContent(text);
+    chain.run();
   }
 
   function startLinkEdit() {

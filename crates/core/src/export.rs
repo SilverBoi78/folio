@@ -1,12 +1,14 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use yrs::Any;
 
 use crate::attachments::{self, AttachmentStore};
-use crate::blocks::{self, PageBody};
+use crate::blocks::{self, Block, Cell, Inline, PageBody};
+use crate::database::{self, Schema};
 use crate::extract::{self, PageEntry};
 use crate::layout::{ATTACHMENTS_DIR, Layout, PlannedPage, encode_path, relative_path, sanitize};
 use crate::markdown::{self, LinkContext, LinkedPage, display_title, frontmatter};
@@ -42,6 +44,101 @@ pub struct Rendered {
     pub text: String,
     pub images: BTreeSet<String>,
     pub links: BTreeSet<String>,
+    pub docs: BTreeSet<String>,
+}
+
+pub struct Prepared {
+    pub props: frontmatter::Entries,
+    pub blocks: Vec<Block>,
+    pub docs: BTreeSet<String>,
+}
+
+pub struct Databases<'a> {
+    store: &'a DocStore,
+    schemas: RefCell<HashMap<String, Option<Rc<Schema>>>>,
+}
+
+impl<'a> Databases<'a> {
+    pub fn new(store: &'a DocStore) -> Self {
+        Self {
+            store,
+            schemas: RefCell::default(),
+        }
+    }
+
+    fn schema(&self, database_id: &str) -> Result<Rc<Schema>> {
+        if let Some(cached) = self.schemas.borrow().get(database_id) {
+            return Ok(cached.clone().unwrap_or_default());
+        }
+        let schema = database::read_schema(&self.store.load(database_id)?).map(Rc::new);
+        self.schemas
+            .borrow_mut()
+            .insert(database_id.to_owned(), schema.clone());
+        Ok(schema.unwrap_or_default())
+    }
+
+    pub fn prepare(
+        &self,
+        entries: &HashMap<String, PageEntry>,
+        page_id: &str,
+        rows: &[&str],
+        body: PageBody,
+    ) -> Result<Prepared> {
+        let is_database = |id: &str| entries.get(id).is_some_and(|e| e.kind == "database");
+        let mut docs = BTreeSet::new();
+        let parent = entries.get(page_id).and_then(|e| e.parent_id.as_deref());
+        let props = match parent.filter(|p| is_database(p)) {
+            Some(database) => {
+                docs.insert(database.to_owned());
+                self.schema(database)?.frontmatter(&body.props)
+            }
+            None => body
+                .props
+                .iter()
+                .filter(|(key, _)| !FRONTMATTER_KEYS.contains(&key.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        };
+        let mut blocks = body.blocks;
+        if is_database(page_id) && !rows.is_empty() {
+            let schema = self.schema(page_id)?;
+            let mut loaded = Vec::new();
+            for row in rows {
+                docs.insert((*row).to_owned());
+                loaded.push((*row, blocks::read_page(&self.store.load(row)?).props));
+            }
+            blocks.push(rows_table(&schema, &loaded));
+        }
+        Ok(Prepared {
+            props,
+            blocks,
+            docs,
+        })
+    }
+}
+
+fn rows_table(schema: &Schema, rows: &[(&str, BTreeMap<String, Any>)]) -> Block {
+    let columns: Vec<&database::Property> = schema
+        .properties
+        .iter()
+        .filter(|p| !p.kind.is_auto())
+        .collect();
+    let text = |s: &str| vec![Block::Paragraph(vec![Inline::text(s)])];
+    let mut header = vec![Cell::new(true, text("Name"))];
+    header.extend(columns.iter().map(|p| Cell::new(true, text(&p.name))));
+    let mut table = vec![header];
+    for (id, props) in rows {
+        let mut row = vec![Cell::new(
+            false,
+            vec![Block::Paragraph(vec![Inline::PageLink((*id).to_owned())])],
+        )];
+        row.extend(columns.iter().map(|p| {
+            let value = props.get(&p.id).map(|v| p.display(v)).unwrap_or_default();
+            Cell::new(false, text(&value))
+        }));
+        table.push(row);
+    }
+    Block::Table(table)
 }
 
 #[derive(Debug, Default)]
@@ -160,11 +257,12 @@ impl<'a> PageContext<'a> {
         )
     }
 
-    pub fn finish(self, text: String) -> Rendered {
+    pub fn finish(self, text: String, docs: BTreeSet<String>) -> Rendered {
         Rendered {
             text,
             images: self.images.into_inner(),
             links: self.links.into_inner(),
+            docs,
         }
     }
 }
@@ -205,7 +303,12 @@ pub fn entry_map(entries: &[PageEntry]) -> HashMap<String, PageEntry> {
     entries.iter().map(|e| (e.id.clone(), e.clone())).collect()
 }
 
-pub fn markdown_file(page: &PlannedPage, body: &PageBody, ctx: &dyn LinkContext) -> String {
+pub fn markdown_file(
+    page: &PlannedPage,
+    props: &frontmatter::Entries,
+    blocks: &[Block],
+    ctx: &dyn LinkContext,
+) -> String {
     let mut fm: frontmatter::Entries = vec![
         ("id".into(), Any::from(page.id.as_str())),
         (
@@ -219,12 +322,8 @@ pub fn markdown_file(page: &PlannedPage, body: &PageBody, ctx: &dyn LinkContext)
     if !page.icon.is_empty() {
         fm.push(("icon".into(), Any::from(page.icon.as_str())));
     }
-    for (key, value) in &body.props {
-        if !FRONTMATTER_KEYS.contains(&key.as_str()) {
-            fm.push((key.clone(), value.clone()));
-        }
-    }
-    let body = markdown::to_markdown(&body.blocks, ctx);
+    fm.extend(props.iter().cloned());
+    let body = markdown::to_markdown(blocks, ctx);
     let fm = frontmatter::write(&fm);
     if body.is_empty() {
         fm
@@ -233,11 +332,11 @@ pub fn markdown_file(page: &PlannedPage, body: &PageBody, ctx: &dyn LinkContext)
     }
 }
 
-pub fn html_file(title: &str, icon: &str, body: &PageBody, ctx: &dyn LinkContext) -> String {
+pub fn html_file(title: &str, icon: &str, blocks: &[Block], ctx: &dyn LinkContext) -> String {
     html::document(
         display_title(title),
         icon,
-        &html::render_blocks(&body.blocks, ctx),
+        &html::render_blocks(blocks, ctx),
     )
 }
 
@@ -245,16 +344,19 @@ pub fn render_in_layout(
     layout: &Layout,
     entries: &HashMap<String, PageEntry>,
     page: &PlannedPage,
-    body: &PageBody,
+    body: PageBody,
     format: Format,
     images: &Images<'_>,
-) -> Rendered {
+    databases: &Databases<'_>,
+) -> Result<Rendered> {
+    let rows: Vec<&str> = layout.children(page).map(|c| c.id.as_str()).collect();
+    let prepared = databases.prepare(entries, &page.id, &rows, body)?;
     let ctx = PageContext::in_layout(layout, entries, page, format, images);
     let text = match format {
-        Format::Markdown => markdown_file(page, body, &ctx),
-        Format::Html => html_file(&page.title, &page.icon, body, &ctx),
+        Format::Markdown => markdown_file(page, &prepared.props, &prepared.blocks, &ctx),
+        Format::Html => html_file(&page.title, &page.icon, &prepared.blocks, &ctx),
     };
-    ctx.finish(text)
+    Ok(ctx.finish(text, prepared.docs))
 }
 
 pub fn workspace(
@@ -268,10 +370,11 @@ pub fn workspace(
     let map = entry_map(&entries);
     let layout = Layout::plan(&entries, format.reserved());
     let images = Images::new(attachments);
+    let databases = Databases::new(store);
     let mut bundle = Bundle::default();
     for page in layout.pages() {
         let body = blocks::read_page(&store.load(&page.id)?);
-        let rendered = render_in_layout(&layout, &map, page, &body, format, &images);
+        let rendered = render_in_layout(&layout, &map, page, body, format, &images, &databases)?;
         bundle.images.extend(rendered.images);
         bundle.files.push((page.path(format.ext()), rendered.text));
     }
@@ -358,7 +461,12 @@ pub fn single_page(
     });
     page.stem = sanitize(&page.title);
     page.dir = Vec::new();
+    let rows: Vec<&str> = layout
+        .get(page_id)
+        .map(|p| layout.children(p).map(|c| c.id.as_str()).collect())
+        .unwrap_or_default();
     let body = blocks::read_page(&store.load(page_id)?);
+    let prepared = Databases::new(store).prepare(&map, page_id, &rows, body)?;
     let images = Images::new(attachments);
     let image: Box<dyn Fn(&str) -> String> = match format {
         Format::Markdown => Box::new(|id| encode_path(&images.path(id))),
@@ -366,10 +474,10 @@ pub fn single_page(
     };
     let ctx = PageContext::new(&layout, &map, Vec::new(), format.ext(), image);
     let text = match format {
-        Format::Markdown => markdown_file(&page, &body, &ctx),
-        Format::Html => html_file(&page.title, &page.icon, &body, &ctx),
+        Format::Markdown => markdown_file(&page, &prepared.props, &prepared.blocks, &ctx),
+        Format::Html => html_file(&page.title, &page.icon, &prepared.blocks, &ctx),
     };
-    let rendered = ctx.finish(text);
+    let rendered = ctx.finish(text, prepared.docs);
     Ok(SinglePage {
         file_name: format!("{}.{}", page.stem, format.ext()),
         text: rendered.text,
@@ -432,6 +540,125 @@ pub fn unique_dir(parent: &Path, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yrs::{ArrayPrelim, Doc, In, Map, MapPrelim, ReadTxn, StateVector, Transact};
+
+    fn put(store: &DocStore, id: &str, doc: &Doc) {
+        let update = doc
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default());
+        store.apply_update(id, &update).unwrap();
+    }
+
+    fn page(title: &str, parent: Option<&str>, order: &str, kind: &str) -> MapPrelim {
+        MapPrelim::from_iter([
+            ("title", In::from(Any::from(title))),
+            ("icon", In::from(Any::from(""))),
+            ("parentId", In::from(parent.map_or(Any::Null, Any::from))),
+            ("order", In::from(Any::from(order))),
+            ("kind", In::from(Any::from(kind))),
+            ("createdAt", In::from(Any::from(1_790_000_000_000.0))),
+            ("trashedAt", In::from(Any::Null)),
+        ])
+    }
+
+    fn property(name: &str, kind: &str, order: &str, options: &[(&str, &str)]) -> MapPrelim {
+        let options: ArrayPrelim = options
+            .iter()
+            .map(|(id, name)| {
+                In::from(MapPrelim::from_iter([
+                    ("id", In::from(Any::from(*id))),
+                    ("name", In::from(Any::from(*name))),
+                    ("color", In::from(Any::from("green"))),
+                ]))
+            })
+            .collect();
+        MapPrelim::from_iter([
+            ("name", In::from(Any::from(name))),
+            ("type", In::from(Any::from(kind))),
+            ("order", In::from(Any::from(order))),
+            ("options", In::from(options)),
+        ])
+    }
+
+    #[test]
+    fn databases_export_their_rows_as_a_table_and_rows_as_properties() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DocStore::open_in_memory().unwrap();
+        let attachments = AttachmentStore::open(dir.path()).unwrap();
+        let meta = Doc::new();
+        let pages = meta.get_or_insert_map("pages");
+        {
+            let mut txn = meta.transact_mut();
+            pages.insert(&mut txn, "db", page("Reading list", None, "a0", "database"));
+            pages.insert(&mut txn, "r1", page("Dune", Some("db"), "a0", "page"));
+            pages.insert(
+                &mut txn,
+                "r2",
+                page("Emma | Austen", Some("db"), "a1", "page"),
+            );
+        }
+        put(&store, "ws", &meta);
+
+        let db = Doc::new();
+        let schema = db.get_or_insert_map("schema");
+        {
+            let mut txn = db.transact_mut();
+            schema.insert(
+                &mut txn,
+                "s",
+                property(
+                    "Status",
+                    "select",
+                    "a0",
+                    &[("o1", "Reading"), ("o2", "Done")],
+                ),
+            );
+            schema.insert(&mut txn, "n", property("Rating", "number", "a1", &[]));
+            schema.insert(&mut txn, "c", property("Created", "created", "a2", &[]));
+            schema.insert(&mut txn, "x", property("Started", "date", "a3", &[]));
+        }
+        put(&store, "db", &db);
+        let r1 = Doc::new();
+        let props = r1.get_or_insert_map("props");
+        {
+            let mut txn = r1.transact_mut();
+            props.insert(&mut txn, "s", "o2");
+            props.insert(&mut txn, "n", 4.5);
+            props.insert(&mut txn, "x", "2026-09-01");
+        }
+        put(&store, "r1", &r1);
+
+        let bundle = workspace(&store, &attachments, "ws", "Notes", Format::Markdown).unwrap();
+        let file = |path: &str| {
+            bundle
+                .files
+                .iter()
+                .find(|(p, _)| p == path)
+                .map(|(_, text)| text.as_str())
+                .unwrap_or_else(|| panic!("{path} missing"))
+        };
+        assert_eq!(
+            file("Reading list.md"),
+            "---\nid: db\ncreated: 2026-09-21T14:13:20Z\n---\n\n\
+             | Name | Status | Rating | Started |\n\
+             | --- | --- | --- | --- |\n\
+             | [[Dune]] | Done | 4.5 | 2026-09-01 |\n\
+             | [[Emma - Austen]] |  |  |  |\n"
+        );
+        assert_eq!(
+            file("Reading list/Dune.md"),
+            "---\nid: r1\ncreated: 2026-09-21T14:13:20Z\nStatus: Done\nRating: 4.5\nStarted: 2026-09-01\n---\n"
+        );
+
+        let html = workspace(&store, &attachments, "ws", "Notes", Format::Html).unwrap();
+        let (_, page) = html
+            .files
+            .iter()
+            .find(|(p, _)| p == "Reading list.html")
+            .unwrap();
+        assert!(page.contains("<th>Status</th>"), "{page}");
+        assert!(page.contains("<a class=\"page-link\" href=\"Reading%20list/Dune.html\">Dune</a></td><td>Done</td>"), "{page}");
+    }
 
     #[test]
     fn encodes_base64() {

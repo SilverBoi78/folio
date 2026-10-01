@@ -8,6 +8,8 @@ export type {
   AttachmentInfo,
   Backend,
   Backlink,
+  DbQuery,
+  DbRow,
   ExportFormat,
   ExportResult,
   ImportResult,
@@ -19,5 +21,8 @@ export type {
 } from './Backend';
 
 export function createBackend(): Backend {
-  return isTauri() ? new TauriBackend() : new MockBackend();
+  if (isTauri()) return new TauriBackend();
+  const mock = new MockBackend();
+  (window as { folioMock?: MockBackend }).folioMock = mock;
+  return mock;
 }

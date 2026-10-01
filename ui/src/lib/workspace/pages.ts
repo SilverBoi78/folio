@@ -49,7 +49,9 @@ export function compareSiblings(a: PageMeta, b: PageMeta): number {
 export function buildTree(pages: PageMeta[]): TreeNode[] {
   const byId = new Map(pages.map((p) => [p.id, p]));
   const nodes = new Map<string, TreeNode>();
-  for (const p of pages) if (!isTrashed(byId, p.id)) nodes.set(p.id, { page: p, children: [] });
+  for (const p of pages) {
+    if (!isTrashed(byId, p.id) && !insideDatabase(byId, p.id)) nodes.set(p.id, { page: p, children: [] });
+  }
 
   const roots: TreeNode[] = [];
   for (const node of nodes.values()) {
@@ -71,6 +73,15 @@ export function isTrashed(byId: Map<string, PageMeta>, id: string): boolean {
     seen.add(p.id);
   }
   return false;
+}
+
+export function insideDatabase(byId: Map<string, PageMeta>, id: string): boolean {
+  return ancestors(byId, id).some((p) => p.kind === 'database');
+}
+
+export function databaseOf(byId: Map<string, PageMeta>, id: string): string | null {
+  const parentId = byId.get(id)?.parentId;
+  return parentId && byId.get(parentId)?.kind === 'database' ? parentId : null;
 }
 
 export function ancestors(byId: Map<string, PageMeta>, id: string): PageMeta[] {
@@ -104,10 +115,14 @@ export interface NewPage {
   index?: number;
   title?: string;
   icon?: string;
+  kind?: PageKind;
   now?: number;
 }
 
-export function createPage(doc: Y.Doc, { id, parentId = null, index, title = '', icon = '', now = Date.now() }: NewPage) {
+export function createPage(
+  doc: Y.Doc,
+  { id, parentId = null, index, title = '', icon = '', kind = 'page', now = Date.now() }: NewPage,
+) {
   doc.transact(() => {
     const order = orderAt(doc, parentId, index ?? Infinity, id);
     const entry = new Y.Map<unknown>();
@@ -116,7 +131,7 @@ export function createPage(doc: Y.Doc, { id, parentId = null, index, title = '',
     entry.set('icon', icon);
     entry.set('parentId', parentId);
     entry.set('order', order);
-    entry.set('kind', 'page');
+    entry.set('kind', kind);
     entry.set('createdAt', now);
     entry.set('trashedAt', null);
   });

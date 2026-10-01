@@ -1,3 +1,5 @@
+import type { DbRow, Query as DbQuery } from '../database/query';
+
 export interface AppInfo {
   version: string;
   protocolVersion: number;
@@ -55,6 +57,8 @@ export interface MirrorStatus {
   conflicts: string[];
 }
 
+export type { DbQuery, DbRow };
+
 export interface Backend {
   readonly kind: 'tauri' | 'mock';
 
@@ -83,6 +87,10 @@ export interface Backend {
   tags(): Promise<TagCount[]>;
 
   pagesWithTag(tag: string): Promise<string[]>;
+
+  queryDatabase(databaseId: string, query: DbQuery): Promise<DbRow[]>;
+
+  pageEditedAt(pageId: string): Promise<number | null>;
 
   rebuildIndex(): Promise<void>;
 

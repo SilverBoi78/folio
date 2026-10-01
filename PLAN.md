@@ -238,18 +238,25 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 
 ### Phase 5: Simple databases
 **Goal:** Notion-lite structure without the complexity.
-- [ ] A database is a page of `kind: database`, and its rows are child pages. Each row opens as a normal page that has a properties header.
-- [ ] Property types:
+- [x] A database is a page of `kind: database`, and its rows are child pages. Each row opens as a normal page that has a properties header.
+- [x] Property types:
   - text, number, select, multi-select, date, checkbox, URL
   - auto properties: created and edited time
-- [ ] Views:
+- [x] Views:
   - **Table:** inline-editable cells, resizable columns, add or hide properties
   - **Board:** grouped by a select property, drag cards between columns
   - each view has simple filtering (property, operator, value) and one sort
-- [ ] Inline databases: embed a database view inside any page via `/database`.
-- [ ] Query layer in core over `props_idx`, so views stay fast without loading every row doc.
+- [x] Inline databases: embed a database view inside any page via `/database`.
+- [x] Query layer in core over `props_idx`, so views stay fast without loading every row doc.
 
 **Exit:** a 500-row database scrolls smoothly, board drag-and-drop persists, and filter/sort have unit tests.
+
+**Status (2026-10-01):**
+- ✅ 500 rows: Playwright seeds a 500-row database, scrolls the table top to bottom one frame at a time, and checks that no frame or long task takes 100ms (`ui/e2e/databases.spec.ts`). The query behind a view takes about 9ms for 500 rows in a debug build (`five_hundred_rows_query_quickly` in `crates/core/src/database.rs`).
+- ✅ Board drag-and-drop: dragging a card and moving it with Alt+Shift+arrows change the row's Status and page order; the table view and the row's own page show the new values. The value lives in the row's page doc, so it is saved like any other edit.
+- ✅ Filter and sort: 46 cases in `crates/core/fixtures/query.json` (every operator for every type, empty values, deleted options, time zones, ties) run against both the Rust query and the TypeScript one, plus IPC and store tests.
+- ✅ Markdown: rows export their values as named frontmatter and the database file holds a table of its rows. The mirror's heavy-editing test now also creates databases, edits row values and renames properties and options.
+- ⏳ Manual check in the desktop app: build a database, switch views, drag cards, restart, and look at the mirror folder.
 
 ### Phase 6: Tasks, daily notes & templates
 **Goal:** everyday workflow features.
@@ -368,3 +375,12 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-10-01 | File and folder dialogs for export, import and the mirror are opened from Rust, so the webview never hands Rust a file path | A bug in page rendering can't be turned into writing arbitrary files |
 | 2026-10-01 | An imported folder becomes one new page (named after the folder) holding everything inside. Frontmatter `id`s are kept when they're free, and every other frontmatter key becomes a page property | Importing never scatters pages across the top level. Keeping ids makes export → import → export a fixed point |
 | 2026-10-01 | Exported HTML drops links that aren't http(s), mailto or tel, and single-page HTML embeds images as data URIs | Exported pages are meant to be shared, so a `javascript:` link in a note can't ride along. One file is easier to send |
+| 2026-10-01 | Row values are keyed by property id, and select values store option ids. Names only appear in exports | Renaming a property or an option changes one place instead of every row doc, and a rename and a value edit made at the same time both survive |
+| 2026-10-01 | A value that doesn't fit its property's type counts as empty but is kept. Changing a type never rewrites rows | Switching a type back restores the values, and nothing has to touch 500 row docs at once |
+| 2026-10-01 | The UI sends the property types and option order along with each query instead of Rust reading the database doc | A schema edit and the query that follows travel over separate IPC calls, so reading the stored doc could see the schema from before the edit |
+| 2026-10-01 | "Edited" is the time of the last update to the row's own doc, read from the update log (compaction keeps it). Renaming a row doesn't count | Titles live in the workspace meta doc, and tracking edits there would write to the meta doc on every keystroke in every page |
+| 2026-10-01 | Rows are hidden from the sidebar; the database is a single entry | A 500-row database would bury the rest of the tree. Rows are reached through the database, search and the quick switcher |
+| 2026-10-01 | Views are one `Y.Map` each with plain values for filters, sort, hidden and widths; select options are a `Y.Array` of `Y.Map`s | Two people changing the same filter at once is rare and last-writer-wins is fine there, but two people adding options at once is common and both must survive |
+| 2026-10-01 | Inline databases are child pages of the page they're in; deleting the block keeps the database | The database has the same rows, views and export whether it's opened inline or as a page. Losing a whole database by deleting one block would be a nasty surprise |
+| 2026-10-01 | No virtualized table: rows use `content-visibility: auto`, and cell pickers render outside the rows | 500 rows scroll smoothly without it, and real DOM keeps find-in-page, printing and screen readers working. Containment makes each row a containing block for fixed elements, so popovers can't live inside rows |
+| 2026-10-01 | No Markdown import of databases: the database's file is a table, and its folder imports as ordinary pages with name-keyed properties | Rebuilding a schema from frontmatter guesses types. Export is what keeps users free to leave |

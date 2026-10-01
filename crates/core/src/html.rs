@@ -129,6 +129,12 @@ fn render_block(block: &Block, ctx: &dyn LinkContext, out: &mut String) {
                 escape(alt)
             ));
         }
+        Block::DatabaseView(database, _) => {
+            out.push_str(&format!(
+                "<p class=\"database\">{}</p>\n",
+                render_inline(&[Inline::PageLink(database.clone())], ctx)
+            ));
+        }
     }
 }
 

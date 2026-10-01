@@ -1,5 +1,17 @@
 <script lang="ts">
-  import { ChevronRight, FileText, Hash, HardDrive, PanelLeftClose, Plus, Search, Settings, Trash, X } from '@lucide/svelte';
+  import {
+    ChevronRight,
+    Database,
+    FileText,
+    Hash,
+    HardDrive,
+    PanelLeftClose,
+    Plus,
+    Search,
+    Settings,
+    Trash,
+    X,
+  } from '@lucide/svelte';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import TreeItem from './TreeItem.svelte';
@@ -75,7 +87,11 @@
                   aria-current={ui.currentId === page.id ? 'page' : undefined}
                   onclick={() => ui.open(page.id)}
                 >
-                  <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else}<FileText size={15} />{/if}</span>
+                  <span class="icon" aria-hidden="true"
+                    >{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else}<FileText
+                        size={15}
+                      />{/if}</span
+                  >
                   <span class="title">{displayTitle(page)}</span>
                 </button>
               </li>
@@ -88,9 +104,14 @@
     {:else}
       <div class="section">
         <span>Pages</span>
-        <button class="section-btn" aria-label="New page" title="New page (Ctrl+N)" onclick={() => ui.newPage()}
-          ><Plus size={15} /></button
-        >
+        <span class="section-actions">
+          <button class="section-btn" aria-label="New database" title="New database (a table or board)" onclick={() => ui.newDatabase()}
+            ><Database size={14} /></button
+          >
+          <button class="section-btn" aria-label="New page" title="New page (Ctrl+N)" onclick={() => ui.newPage()}
+            ><Plus size={15} /></button
+          >
+        </span>
       </div>
 
       <nav class="pages" aria-label="Pages">
@@ -252,6 +273,11 @@
     font-size: var(--text-sm);
     font-weight: 600;
     letter-spacing: 0.02em;
+  }
+
+  .section-actions {
+    display: flex;
+    gap: 2px;
   }
 
   .section-btn {

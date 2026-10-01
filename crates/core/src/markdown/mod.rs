@@ -155,6 +155,10 @@ fn render_block(block: &Block, ctx: &dyn LinkContext) -> Option<String> {
             escape_text(alt, false, Mode::Heading),
             destination(&ctx.image_src(attachment))
         ),
+        Block::DatabaseView(database, _) => match ctx.page(database) {
+            Some(page) => format!("![[{}]]", page.wiki),
+            None => DELETED_PAGE.to_owned(),
+        },
         Block::BulletList(_) | Block::OrderedList(..) | Block::TaskList(_) => {
             render_blocks(std::slice::from_ref(block), ctx)
         }
@@ -923,5 +927,19 @@ pub(crate) mod tests {
             "##\n"
         );
         assert_eq!(md(&[]), "");
+    }
+
+    #[test]
+    fn inline_databases_become_embeds() {
+        let blocks = [
+            Block::DatabaseView("p2".into(), Some("v1".into())),
+            Block::DatabaseView("gone".into(), None),
+        ];
+        assert_eq!(md(&blocks), "![[Projects/Notes]]\n\nDeleted page\n");
+        assert_eq!(
+            parse("![[Projects/Notes]]", &mut Res),
+            vec![p(vec![Inline::PageLink("p2".into())])],
+            "importing the embed gives a link to the database"
+        );
     }
 }

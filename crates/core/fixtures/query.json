@@ -1,0 +1,895 @@
+{
+  "properties": {
+    "name": {
+      "type": "title"
+    },
+    "status": {
+      "type": "select",
+      "options": [
+        "s-todo",
+        "s-doing",
+        "s-done"
+      ]
+    },
+    "tags": {
+      "type": "multiSelect",
+      "options": [
+        "t-home",
+        "t-work",
+        "t-urgent"
+      ]
+    },
+    "points": {
+      "type": "number"
+    },
+    "due": {
+      "type": "date"
+    },
+    "done": {
+      "type": "checkbox"
+    },
+    "link": {
+      "type": "url"
+    },
+    "note": {
+      "type": "text"
+    },
+    "created": {
+      "type": "created"
+    },
+    "edited": {
+      "type": "edited"
+    }
+  },
+  "rows": [
+    {
+      "id": "r1",
+      "title": "Buy milk",
+      "order": "a0",
+      "createdAt": 1790902800000,
+      "editedAt": 1791766800000,
+      "props": {
+        "status": "s-todo",
+        "tags": [
+          "t-home"
+        ],
+        "points": 1,
+        "due": "2026-10-03",
+        "done": false,
+        "note": "Whole milk"
+      }
+    },
+    {
+      "id": "r2",
+      "title": "Write report",
+      "order": "a1",
+      "createdAt": 1790888400000,
+      "editedAt": 0,
+      "props": {
+        "status": "s-doing",
+        "tags": [
+          "t-work",
+          "t-urgent"
+        ],
+        "points": 5,
+        "due": "2026-10-01",
+        "done": false,
+        "link": "https://example.com"
+      }
+    },
+    {
+      "id": "r3",
+      "title": "file taxes",
+      "order": "a2",
+      "createdAt": 1790895600000,
+      "editedAt": 0,
+      "props": {
+        "status": "s-done",
+        "tags": [
+          "t-home",
+          "t-urgent"
+        ],
+        "points": 3,
+        "due": "2026-09-15",
+        "done": true
+      }
+    },
+    {
+      "id": "r4",
+      "title": "Call Ana",
+      "order": "a3",
+      "createdAt": 1790892000000,
+      "editedAt": 0,
+      "props": {
+        "status": "s-deleted",
+        "points": 5,
+        "note": "about the trip"
+      }
+    },
+    {
+      "id": "r5",
+      "title": "",
+      "order": "a4",
+      "createdAt": 1790899200000,
+      "editedAt": 0,
+      "props": {}
+    },
+    {
+      "id": "r6",
+      "title": "Plan trip",
+      "order": "a5",
+      "createdAt": 1790884800000,
+      "editedAt": 0,
+      "props": {
+        "status": "s-todo",
+        "tags": [
+          "t-work"
+        ],
+        "points": "8",
+        "due": "2026-10-01T09:00",
+        "done": true,
+        "link": ""
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "no filters keep the page order",
+      "query": {},
+      "expected": [
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "title contains, ignoring case",
+      "query": {
+        "filters": [
+          {
+            "property": "name",
+            "op": "contains",
+            "value": "A"
+          }
+        ]
+      },
+      "expected": [
+        "r3",
+        "r4",
+        "r6"
+      ]
+    },
+    {
+      "name": "title is",
+      "query": {
+        "filters": [
+          {
+            "property": "name",
+            "op": "is",
+            "value": "CALL ANA"
+          }
+        ]
+      },
+      "expected": [
+        "r4"
+      ]
+    },
+    {
+      "name": "title is not",
+      "query": {
+        "filters": [
+          {
+            "property": "name",
+            "op": "isNot",
+            "value": "call ana"
+          }
+        ]
+      },
+      "expected": [
+        "r1",
+        "r2",
+        "r3",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "title does not contain",
+      "query": {
+        "filters": [
+          {
+            "property": "name",
+            "op": "notContains",
+            "value": "i"
+          }
+        ]
+      },
+      "expected": [
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "title is empty",
+      "query": {
+        "filters": [
+          {
+            "property": "name",
+            "op": "empty"
+          }
+        ]
+      },
+      "expected": [
+        "r5"
+      ]
+    },
+    {
+      "name": "title is not empty",
+      "query": {
+        "filters": [
+          {
+            "property": "name",
+            "op": "notEmpty"
+          }
+        ]
+      },
+      "expected": [
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "r6"
+      ]
+    },
+    {
+      "name": "text contains",
+      "query": {
+        "filters": [
+          {
+            "property": "note",
+            "op": "contains",
+            "value": "trip"
+          }
+        ]
+      },
+      "expected": [
+        "r4"
+      ]
+    },
+    {
+      "name": "text is empty",
+      "query": {
+        "filters": [
+          {
+            "property": "note",
+            "op": "empty"
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r3",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "select is",
+      "query": {
+        "filters": [
+          {
+            "property": "status",
+            "op": "is",
+            "value": "s-todo"
+          }
+        ]
+      },
+      "expected": [
+        "r1",
+        "r6"
+      ]
+    },
+    {
+      "name": "select is not keeps empty rows",
+      "query": {
+        "filters": [
+          {
+            "property": "status",
+            "op": "isNot",
+            "value": "s-todo"
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r3",
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "a deleted option counts as empty",
+      "query": {
+        "filters": [
+          {
+            "property": "status",
+            "op": "empty"
+          }
+        ]
+      },
+      "expected": [
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "multi-select contains",
+      "query": {
+        "filters": [
+          {
+            "property": "tags",
+            "op": "contains",
+            "value": "t-urgent"
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r3"
+      ]
+    },
+    {
+      "name": "multi-select does not contain",
+      "query": {
+        "filters": [
+          {
+            "property": "tags",
+            "op": "notContains",
+            "value": "t-home"
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r4",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "multi-select is empty",
+      "query": {
+        "filters": [
+          {
+            "property": "tags",
+            "op": "empty"
+          }
+        ]
+      },
+      "expected": [
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "number greater than skips values of the wrong type",
+      "query": {
+        "filters": [
+          {
+            "property": "points",
+            "op": "gt",
+            "value": 3
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r4"
+      ]
+    },
+    {
+      "name": "number at least",
+      "query": {
+        "filters": [
+          {
+            "property": "points",
+            "op": "gte",
+            "value": 3
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r3",
+        "r4"
+      ]
+    },
+    {
+      "name": "number less than",
+      "query": {
+        "filters": [
+          {
+            "property": "points",
+            "op": "lt",
+            "value": 3
+          }
+        ]
+      },
+      "expected": [
+        "r1"
+      ]
+    },
+    {
+      "name": "number equals",
+      "query": {
+        "filters": [
+          {
+            "property": "points",
+            "op": "is",
+            "value": 5
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r4"
+      ]
+    },
+    {
+      "name": "number is not keeps empty rows",
+      "query": {
+        "filters": [
+          {
+            "property": "points",
+            "op": "isNot",
+            "value": 5
+          }
+        ]
+      },
+      "expected": [
+        "r1",
+        "r3",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "number is empty",
+      "query": {
+        "filters": [
+          {
+            "property": "points",
+            "op": "empty"
+          }
+        ]
+      },
+      "expected": [
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "date is reads the day of a date with a time",
+      "query": {
+        "filters": [
+          {
+            "property": "due",
+            "op": "is",
+            "value": "2026-10-01"
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r6"
+      ]
+    },
+    {
+      "name": "date before",
+      "query": {
+        "filters": [
+          {
+            "property": "due",
+            "op": "lt",
+            "value": "2026-10-01"
+          }
+        ]
+      },
+      "expected": [
+        "r3"
+      ]
+    },
+    {
+      "name": "date on or after",
+      "query": {
+        "filters": [
+          {
+            "property": "due",
+            "op": "gte",
+            "value": "2026-10-01"
+          }
+        ]
+      },
+      "expected": [
+        "r1",
+        "r2",
+        "r6"
+      ]
+    },
+    {
+      "name": "date is empty",
+      "query": {
+        "filters": [
+          {
+            "property": "due",
+            "op": "empty"
+          }
+        ]
+      },
+      "expected": [
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "checkbox is checked",
+      "query": {
+        "filters": [
+          {
+            "property": "done",
+            "op": "is",
+            "value": true
+          }
+        ]
+      },
+      "expected": [
+        "r3",
+        "r6"
+      ]
+    },
+    {
+      "name": "checkbox is not checked, missing counts as unchecked",
+      "query": {
+        "filters": [
+          {
+            "property": "done",
+            "op": "is",
+            "value": false
+          }
+        ]
+      },
+      "expected": [
+        "r1",
+        "r2",
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "url is not empty",
+      "query": {
+        "filters": [
+          {
+            "property": "link",
+            "op": "notEmpty"
+          }
+        ]
+      },
+      "expected": [
+        "r2"
+      ]
+    },
+    {
+      "name": "filters all apply",
+      "query": {
+        "filters": [
+          {
+            "property": "status",
+            "op": "isNot",
+            "value": "s-done"
+          },
+          {
+            "property": "tags",
+            "op": "contains",
+            "value": "t-work"
+          }
+        ]
+      },
+      "expected": [
+        "r2",
+        "r6"
+      ]
+    },
+    {
+      "name": "created on a day in UTC",
+      "query": {
+        "filters": [
+          {
+            "property": "created",
+            "op": "is",
+            "value": "2026-10-02"
+          }
+        ],
+        "utcOffset": 0
+      },
+      "expected": [
+        "r1",
+        "r5"
+      ]
+    },
+    {
+      "name": "created on a day two hours east of UTC",
+      "query": {
+        "filters": [
+          {
+            "property": "created",
+            "op": "is",
+            "value": "2026-10-02"
+          }
+        ],
+        "utcOffset": 120
+      },
+      "expected": [
+        "r1",
+        "r3",
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "created on a day five hours west of UTC",
+      "query": {
+        "filters": [
+          {
+            "property": "created",
+            "op": "is",
+            "value": "2026-10-02"
+          }
+        ],
+        "utcOffset": -300
+      },
+      "expected": []
+    },
+    {
+      "name": "created before a day",
+      "query": {
+        "filters": [
+          {
+            "property": "created",
+            "op": "lt",
+            "value": "2026-10-02"
+          }
+        ],
+        "utcOffset": -300
+      },
+      "expected": [
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "edited falls back to created",
+      "query": {
+        "filters": [
+          {
+            "property": "edited",
+            "op": "gte",
+            "value": "2026-10-05"
+          }
+        ]
+      },
+      "expected": [
+        "r1"
+      ]
+    },
+    {
+      "name": "sort by title, empty last",
+      "query": {
+        "sort": {
+          "property": "name"
+        }
+      },
+      "expected": [
+        "r1",
+        "r4",
+        "r3",
+        "r6",
+        "r2",
+        "r5"
+      ]
+    },
+    {
+      "name": "sort by title descending, empty still last",
+      "query": {
+        "sort": {
+          "property": "name",
+          "descending": true
+        }
+      },
+      "expected": [
+        "r2",
+        "r6",
+        "r3",
+        "r4",
+        "r1",
+        "r5"
+      ]
+    },
+    {
+      "name": "sort by number, ties in page order",
+      "query": {
+        "sort": {
+          "property": "points"
+        }
+      },
+      "expected": [
+        "r1",
+        "r3",
+        "r2",
+        "r4",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "sort by number descending",
+      "query": {
+        "sort": {
+          "property": "points",
+          "descending": true
+        }
+      },
+      "expected": [
+        "r2",
+        "r4",
+        "r3",
+        "r1",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "sort by select follows the option order",
+      "query": {
+        "sort": {
+          "property": "status"
+        }
+      },
+      "expected": [
+        "r1",
+        "r6",
+        "r2",
+        "r3",
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "sort by multi-select",
+      "query": {
+        "sort": {
+          "property": "tags"
+        }
+      },
+      "expected": [
+        "r1",
+        "r3",
+        "r6",
+        "r2",
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "sort by date descending",
+      "query": {
+        "sort": {
+          "property": "due",
+          "descending": true
+        }
+      },
+      "expected": [
+        "r1",
+        "r2",
+        "r6",
+        "r3",
+        "r4",
+        "r5"
+      ]
+    },
+    {
+      "name": "sort by checkbox",
+      "query": {
+        "sort": {
+          "property": "done"
+        }
+      },
+      "expected": [
+        "r1",
+        "r2",
+        "r4",
+        "r5",
+        "r3",
+        "r6"
+      ]
+    },
+    {
+      "name": "sort by created",
+      "query": {
+        "sort": {
+          "property": "created"
+        }
+      },
+      "expected": [
+        "r6",
+        "r2",
+        "r4",
+        "r3",
+        "r5",
+        "r1"
+      ]
+    },
+    {
+      "name": "sort by edited descending",
+      "query": {
+        "sort": {
+          "property": "edited",
+          "descending": true
+        }
+      },
+      "expected": [
+        "r1",
+        "r5",
+        "r3",
+        "r4",
+        "r2",
+        "r6"
+      ]
+    },
+    {
+      "name": "sort by an unknown property keeps the page order",
+      "query": {
+        "sort": {
+          "property": "missing"
+        }
+      },
+      "expected": [
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "r5",
+        "r6"
+      ]
+    },
+    {
+      "name": "filter and sort together",
+      "query": {
+        "filters": [
+          {
+            "property": "done",
+            "op": "is",
+            "value": false
+          }
+        ],
+        "sort": {
+          "property": "points",
+          "descending": true
+        }
+      },
+      "expected": [
+        "r2",
+        "r4",
+        "r1",
+        "r5"
+      ]
+    }
+  ]
+}

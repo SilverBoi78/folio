@@ -10,14 +10,14 @@ Linux and Windows.
 
 | Path | What it is |
 |---|---|
-| `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks), full-text search, and Markdown/HTML import and export. No desktop dependencies. |
+| `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks, page properties), full-text search, database queries, and Markdown/HTML import and export. No desktop dependencies. |
 | `crates/protocol` | Wire types and version constants shared by client and server. |
 | `crates/sync` | Client sync engine (Phase 8). |
 | `crates/server` | Self-hosted sync server (Phase 7). |
 | `apps/desktop/src-tauri` | The Tauri 2 desktop app, a thin layer over the crates, plus the Markdown mirror writer. |
 | `ui` | Svelte 5 frontend. It talks to Rust only through `ui/src/lib/backend/Backend.ts`. |
 | `design/mockups` | The Phase 0 look book. |
-| `docs` | `schema.md`: the editor's nodes and marks, shared with the Rust side. |
+| `docs` | `schema.md`: the editor's nodes and marks, and how databases are stored, shared with the Rust side. |
 
 ## Development
 

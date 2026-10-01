@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { filterSlashItems, slashItems } from './slash';
 
-const items = slashItems({ pickImage: () => {} });
+const items = slashItems({ pickImage: () => {}, createDatabase: async () => null });
 const ids = (q: string) => filterSlashItems(items, q).map((i) => i.id);
 
 describe('slash menu filtering', () => {
@@ -15,6 +15,8 @@ describe('slash menu filtering', () => {
     expect(ids('todo')).toEqual(['check']);
     expect(ids('h2')).toEqual(['h2']);
     expect(ids('co')).toEqual(['code', 'toggle', 'table']);
+    expect(ids('table')).toEqual(['table', 'database']);
+    expect(ids('kanban')).toEqual(['database']);
   });
 
   it('returns nothing for unknown words', () => {

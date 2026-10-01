@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod blocks;
+pub mod database;
 mod error;
 pub mod export;
 pub mod extract;
@@ -15,6 +16,7 @@ pub mod store;
 pub mod time;
 
 pub use attachments::AttachmentStore;
+pub use database::{DbRow, Query};
 pub use error::{Error, Result};
 pub use hub::{DocHub, IndexRun};
 pub use index::{Backlink, SearchHit, Segment, TagCount};

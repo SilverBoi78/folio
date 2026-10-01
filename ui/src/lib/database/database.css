@@ -1,0 +1,91 @@
+.opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 7px;
+  border-radius: var(--radius-tag);
+  font-size: var(--text-sm);
+  line-height: 21px;
+  white-space: nowrap;
+}
+
+.opt > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opt[data-color='gray'] {
+  background: var(--active-bg);
+  color: var(--fg);
+}
+
+.opt[data-color='blue'] {
+  background: var(--tag-blue-bg);
+  color: var(--tag-blue-fg);
+}
+
+.opt[data-color='green'] {
+  background: var(--tag-green-bg);
+  color: var(--tag-green-fg);
+}
+
+.opt[data-color='amber'] {
+  background: var(--tag-amber-bg);
+  color: var(--tag-amber-fg);
+}
+
+.opt[data-color='rose'] {
+  background: var(--tag-rose-bg);
+  color: var(--tag-rose-fg);
+}
+
+.opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.db-input {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--bg);
+}
+
+.db-input:focus {
+  border-color: var(--accent);
+}
+
+.popover .section-label {
+  margin: 6px 8px 2px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.popover .row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.popover select {
+  min-height: 30px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.popover .hint {
+  margin: 4px 8px;
+  color: var(--faint);
+  font-size: var(--text-sm);
+}

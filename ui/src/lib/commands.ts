@@ -39,6 +39,12 @@ export function buildCommands(ctx: CommandContext): Command[] {
 
   const list: Command[] = [
     { id: 'new-page', title: 'New page', shortcut: 'Ctrl+N', keywords: ['create', 'add'], run: () => ui.newPage() },
+    {
+      id: 'new-database',
+      title: 'New database',
+      keywords: ['table', 'board', 'kanban', 'spreadsheet', 'list', 'tracker', 'create'],
+      run: () => void ui.newDatabase(),
+    },
   ];
   if (page && !trashed) {
     list.push(

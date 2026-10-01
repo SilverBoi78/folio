@@ -11,7 +11,7 @@ Each page is its own Yjs document (id = page id):
 | Key | Type | Holds |
 |---|---|---|
 | `content` | `Y.XmlFragment` | The page body: the nodes below |
-| `props` | `Y.Map` | Page properties: values are strings, numbers, booleans, null or lists. Markdown frontmatter is imported here and exported from here. Database rows use it in Phase 5 |
+| `props` | `Y.Map` | Page properties: values are strings, numbers, booleans, null or lists. Markdown frontmatter is imported here and exported from here. On a database row the keys are property ids (see *Databases* below) |
 
 Page titles and icons are **not** in the page doc. They live in the workspace meta doc (`pages` map, see PLAN.md › Data model), so the sidebar can show every title without opening every page.
 
@@ -38,6 +38,7 @@ Page titles and icons are **not** in the page doc. They live in the workspace me
 | `tableHeader` | `colspan`: 1, `rowspan`: 1, `colwidth`: null | `block+` | |
 | `tableCell` | `colspan`: 1, `rowspan`: 1, `colwidth`: null | `block+` | |
 | `image` | `attachment`: content id (64 hex chars, BLAKE3); `alt`: string | none | `![alt](../_attachments/<id>.<ext>)`, relative to the page's file |
+| `databaseView` | `databaseId`: the database page's id; `viewId`: the view shown first, or null for the first view | none | `![[File name]]`, an embed of the database's file (which holds a table of its rows) |
 
 Inline nodes:
 
@@ -51,6 +52,7 @@ Notes:
 - `image` stores only the attachment id, never a URL. The URL depends on the device (`attachment://localhost/<id>` on Linux, `http://attachment.localhost/<id>` on Windows, a server URL later). The file is in the app data folder under `attachments/<first 2 chars>/<id>`.
 - `codeBlock.language` may hold an alias such as `js` or `yml`. The picker shows it as the full language name (`ui/src/lib/editor/codeBlock.ts`, `canonicalLanguage`).
 - Merged table cells (`colspan`/`rowspan` > 1) can't be written as a Markdown pipe table. The serializer falls back to an HTML table for those.
+- `databaseView` is an atom block that shows a database inside a page. The database is its own page (made inside the current one by `/database`), so deleting the block leaves the database in place. `crates/core/fixtures/database-view.ydoc` is written by the editor and read by the Rust tests.
 - `pageLink` is an atom: it stores only `pageId`, never the title. Whoever renders it looks the title and icon up in the workspace meta doc, so renaming or moving the target never breaks a link or leaves an old title behind. A link to a page deleted for good shows as "Deleted page".
 
 ## Marks
@@ -85,12 +87,43 @@ Examples: `#travel`, `#2026-plans`, `#ideas/later` are tags. `#42`, `a#b` and `x
 
 ## What the indexer reads
 
-`crates/core/src/extract.rs` walks the `content` fragment and collects, per page: the plain text of every textblock (one line each; page links contribute no text), the `pageLink` targets with the text of the block around them, the tags, and every `taskItem` with its `checked` state and the text of its first paragraph. `ui/src/lib/index/extract.ts` does the same in TypeScript for the in-memory test backend. `crates/core/fixtures/page.ydoc` is a page built from the real editor schema, and both sides test against `crates/core/fixtures/page.json`. Regenerate the `.ydoc` with `UPDATE_FIXTURES=1 npm test` after changing the schema.
+`crates/core/src/extract.rs` reads every value in `props` into `props_idx` (as JSON), and walks the `content` fragment and collects, per page: the plain text of every textblock (one line each; page links contribute no text), the `pageLink` targets with the text of the block around them, the tags, and every `taskItem` with its `checked` state and the text of its first paragraph. `ui/src/lib/index/extract.ts` does the same in TypeScript for the in-memory test backend. `crates/core/fixtures/page.ydoc` is a page built from the real editor schema, and both sides test against `crates/core/fixtures/page.json`. Regenerate the `.ydoc` with `UPDATE_FIXTURES=1 npm test` after changing the schema.
 
 The same fixture is also the Markdown golden test: `crates/core/tests/golden.rs` checks that it serializes to `fixtures/page.md`, and that importing `page.md` gives the same page back. It writes that import to `fixtures/page.imported.ydoc`, and `ui/src/lib/index/extract.test.ts` checks that the editor opens it as exactly the original document. Regenerate both with `UPDATE_FIXTURES=1 cargo test -p folio-core --test golden` after `npm test` has updated the `.ydoc`.
+
+## Databases
+
+A database is a page whose meta entry has `kind: database`. Its rows are its child pages: each row is an ordinary page with its own `content`, and its property values in its `props` map. Rows are left out of the sidebar tree, and the order of rows without a sort is their page order (`order` in the meta doc), which dragging cards on a board changes.
+
+The database page's own doc holds the schema and the views (`ui/src/lib/database/schema.ts`, `crates/core/src/database.rs`):
+
+| Key | Type | Holds |
+|---|---|---|
+| `schema` | `Y.Map<propertyId, Y.Map>` | One entry per property: `name`, `type`, `order` (a fractional index, the column order everywhere), `options` |
+| `schema.*.options` | `Y.Array<Y.Map>` | For `select` and `multiSelect`: `id`, `name`, `color` (`gray`, `blue`, `green`, `amber` or `rose`), in display order |
+| `views` | `Y.Array<Y.Map>` | One entry per view: `id`, `name`, `type` (`table` or `board`), `filters`, `sort`, `hidden`, `widths`, `groupBy` |
+
+The row title is the page title and has the reserved property id `title`; it is not in `schema`. Each view's fields are plain values: `filters` is a list of `{ property, op, value }` that must all match, `sort` is `{ property, descending }` or null, `hidden` lists property ids, `widths` maps property ids to column widths in pixels, and `groupBy` is the select property a board groups by.
+
+Row values in `props`, keyed by property id:
+
+| Type | Value | Markdown frontmatter |
+|---|---|---|
+| `text`, `url` | string | the string |
+| `number` | number | the number |
+| `select` | an option id | the option's name |
+| `multiSelect` | a list of option ids | a list of option names |
+| `date` | `YYYY-MM-DD` (anything after the first 10 characters is ignored) | the date |
+| `checkbox` | boolean (missing means unchecked) | `true` or `false` |
+| `created`, `edited` | nothing stored: the page's `createdAt`, and the time of the last change to the row's own doc | not written |
+
+A value that doesn't fit its property's type (left behind when the type changes, or an option that was deleted) counts as empty everywhere, but stays in the doc, so changing the type back brings it back. Empty values are deleted from `props` rather than stored as null.
+
+**Queries.** Views are filtered and sorted by `database_rows` in `crates/core/src/database.rs`, over the `props_idx` table, so a view never opens its row docs. The UI sends the property types with each query. Text compares ignore case; empty values sort last in both directions; ties keep the page order; dates of `created` and `edited` are compared as days in the user's time zone (`utcOffset`, in minutes). `ui/src/lib/database/query.ts` does the same for the in-memory test backend, and both are tested against `crates/core/fixtures/query.json`.
+
+**Markdown.** A row's file gets its values as frontmatter under the property names, in column order (a name that clashes with `id`, `created`, `title` or `icon` gets ` (property)` added, and a repeated name gets ` (2)`). The database's own file holds a table of its rows: the name as a wikilink, then one column per property. Importing that folder back gives ordinary pages with name-keyed properties, not a database.
 
 ## Coming in later phases
 
 These names are reserved so the phases that add them don't collide with anything:
-- Phase 5: `databaseView` node (`databaseId`, `viewId`) for inline databases.
 - Phase 6: `dueDate` inline node (`date`, ISO 8601) inside task items.

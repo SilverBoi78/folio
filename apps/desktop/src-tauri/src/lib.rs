@@ -153,6 +153,8 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::backlinks,
             commands::tags,
             commands::pages_with_tag,
+            commands::database_rows,
+            commands::page_edited_at,
             commands::rebuild_index,
             commands::mirror_status,
             commands::choose_mirror_folder,
@@ -440,6 +442,102 @@ mod tests {
             serde_json::json!({ "query": "tent", "limit": 5 }),
         );
         assert_eq!(again[0]["pageId"], "b");
+    }
+
+    #[test]
+    fn database_rows_over_ipc() {
+        let TestApp { window, .. } = app();
+        let send = |doc: &str, update: Vec<u8>| {
+            invoke(
+                &window,
+                "apply_update",
+                InvokeBody::Raw(update),
+                doc_header(doc),
+            )
+            .unwrap();
+        };
+        let meta = yrs::Doc::new();
+        let pages = meta.get_or_insert_map("pages");
+        {
+            let mut txn = meta.transact_mut();
+            for (id, parent, order) in [
+                ("db", None, "a0"),
+                ("r1", Some("db"), "a1"),
+                ("r2", Some("db"), "a2"),
+            ] {
+                pages.insert(
+                    &mut txn,
+                    id,
+                    MapPrelim::from([
+                        ("title".to_owned(), Any::from(id)),
+                        ("parentId".to_owned(), parent.map_or(Any::Null, Any::from)),
+                        ("order".to_owned(), Any::from(order)),
+                        (
+                            "kind".to_owned(),
+                            Any::from(if parent.is_some() { "page" } else { "database" }),
+                        ),
+                        ("createdAt".to_owned(), Any::from(1_790_000_000_000.0)),
+                        ("trashedAt".to_owned(), Any::Null),
+                    ]),
+                );
+            }
+        }
+        send(
+            "ws",
+            meta.transact()
+                .encode_state_as_update_v1(&StateVector::default()),
+        );
+        for (id, points) in [("r1", 2.0), ("r2", 7.0)] {
+            let doc = yrs::Doc::new();
+            doc.get_or_insert_map("props")
+                .insert(&mut doc.transact_mut(), "pts", points);
+            send(
+                id,
+                doc.transact()
+                    .encode_state_as_update_v1(&StateVector::default()),
+            );
+        }
+
+        let rows = json(
+            &window,
+            "database_rows",
+            serde_json::json!({
+                "databaseId": "db",
+                "query": {
+                    "properties": { "pts": { "type": "number" } },
+                    "sort": { "property": "pts", "descending": true },
+                    "utcOffset": -300,
+                },
+            }),
+        );
+        assert_eq!(rows[0]["id"], "r2");
+        assert_eq!(rows[0]["props"]["pts"], 7.0);
+        assert_eq!(rows[1]["id"], "r1");
+        assert!(rows[0]["editedAt"].as_i64().unwrap() >= rows[0]["createdAt"].as_i64().unwrap());
+
+        let edited = json(
+            &window,
+            "page_edited_at",
+            serde_json::json!({ "pageId": "r1" }),
+        );
+        assert!(edited.as_i64().is_some_and(|t| t > 1_790_000_000_000));
+        let never = json(
+            &window,
+            "page_edited_at",
+            serde_json::json!({ "pageId": "nope" }),
+        );
+        assert!(never.is_null());
+
+        let bad = invoke(
+            &window,
+            "database_rows",
+            InvokeBody::Json(serde_json::json!({
+                "databaseId": "db",
+                "query": { "filters": [{ "property": "pts", "op": "sideways" }] },
+            })),
+            HeaderMap::new(),
+        );
+        assert!(bad.is_err(), "unknown operators are rejected");
     }
 
     #[test]

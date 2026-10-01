@@ -2,11 +2,14 @@
   import { RotateCcw, SmilePlus, Trash } from '@lucide/svelte';
   import { onMount, tick } from 'svelte';
   import type { Backend } from '../backend';
+  import DatabaseView from '../database/DatabaseView.svelte';
+  import RowProperties from '../database/RowProperties.svelte';
   import Editor from '../editor/Editor.svelte';
   import type { LinkItem, PageDirectory } from '../editor/pageLink';
   import { rankPages } from '../search/pageSearch';
   import { SyncedDoc, type SaveState } from '../sync/SyncedDoc';
   import { getAppUi } from '../ui.svelte';
+  import { databaseOf } from '../workspace/pages';
   import { displayTitle } from '../workspace/workspace.svelte';
   import Backlinks from './Backlinks.svelte';
 
@@ -26,6 +29,8 @@
   let titleMirror = $state('');
   let iconButton = $state<HTMLButtonElement>();
   let editor = $state<ReturnType<typeof Editor>>();
+  let editorFocusPending = $state(false);
+  let typedAhead = '';
 
   const LINK_ROWS = 8;
   const ws = ui.workspace;
@@ -58,6 +63,8 @@
   }
 
   let page = $derived(ui.workspace.byId.get(pageId));
+  let isDatabase = $derived(page?.kind === 'database');
+  let database = $derived(databaseOf(ui.workspace.byId, pageId));
   let trashed = $derived(ui.workspace.isTrashed(pageId));
   let trashedHere = $derived(page?.trashedAt != null);
 
@@ -99,6 +106,14 @@
     }
   });
 
+  $effect(() => {
+    if (editorFocusPending && editor) {
+      editorFocusPending = false;
+      editor.focusStart(typedAhead);
+      typedAhead = '';
+    }
+  });
+
   function onTitleInput() {
     if (!titleEl) return;
     if (titleEl.value.includes('\n')) titleEl.value = titleEl.value.replace(/\s*\n\s*/g, ' ');
@@ -108,15 +123,23 @@
 
   function onTitleKeydown(e: KeyboardEvent) {
     if (!titleEl) return;
+    if (editorFocusPending) {
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        typedAhead += e.key;
+      }
+      return;
+    }
     const atEnd = titleEl.selectionStart === titleEl.value.length;
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && atEnd)) {
       e.preventDefault();
-      editor?.focusStart();
+      if (editor) editor.focusStart();
+      else if (!isDatabase) editorFocusPending = true;
     }
   }
 </script>
 
-<div class="scroll">
+<div class="scroll" class:fill={isDatabase}>
   {#if trashed}
     <div class="banner" role="status">
       {#if trashedHere}
@@ -129,7 +152,7 @@
     </div>
   {/if}
 
-  <article class="page">
+  <article class="page" class:database={isDatabase}>
     <div class="head">
       {#if page?.icon}
         <button
@@ -158,13 +181,22 @@
           bind:this={titleEl}
           oninput={onTitleInput}
           onkeydown={onTitleKeydown}
+          onblur={() => {
+            editorFocusPending = false;
+            typedAhead = '';
+          }}
         ></textarea>
       </div>
     </div>
 
     {#if loadError}
       <p class="error" role="alert">This page couldn't be opened: {loadError}</p>
+    {:else if synced && isDatabase}
+      <DatabaseView databaseId={pageId} readonly={trashed} {synced} />
     {:else if synced}
+      {#if database}
+        <RowProperties databaseId={database} {pageId} {synced} readonly={trashed} />
+      {/if}
       <Editor
         bind:this={editor}
         doc={synced.doc}
@@ -172,6 +204,7 @@
         {pages}
         {linkItems}
         createPage={(title) => ui.createTitled(title, pageId)}
+        createDatabase={() => ui.newDatabase(pageId, false)}
         onOpenTag={(tag) => ui.filterByTag(tag)}
         editable={!trashed}
         onExitTop={() => titleEl?.focus()}
@@ -192,6 +225,22 @@
     max-width: var(--page-width);
     margin-inline: auto;
     padding: var(--space-10) var(--space-16) var(--space-16);
+  }
+
+  .scroll.fill {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .page.database {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: 100%;
+    min-height: 0;
+    max-width: none;
+    padding-bottom: 0;
   }
 
   .head {

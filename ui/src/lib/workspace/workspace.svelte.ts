@@ -1,4 +1,6 @@
+import * as Y from 'yjs';
 import type { Backend, WorkspaceInfo } from '../backend';
+import { initDatabase } from '../database/schema';
 import { SyncedDoc } from '../sync/SyncedDoc';
 import {
   ancestors,
@@ -45,6 +47,17 @@ export class Workspace {
   create(parentId: string | null = null, index?: number, title = ''): string {
     const id = crypto.randomUUID();
     createPage(this.doc, { id, parentId, index, title });
+    return id;
+  }
+
+  async createDatabase(parentId: string | null = null, title = '', index?: number): Promise<string> {
+    const id = crypto.randomUUID();
+    const doc = new Y.Doc();
+    initDatabase(doc);
+    await this.backend.applyUpdate(id, Y.encodeStateAsUpdate(doc));
+    doc.destroy();
+    createPage(this.doc, { id, parentId, index, title, kind: 'database' });
+    await this.meta.flush();
     return id;
   }
 
