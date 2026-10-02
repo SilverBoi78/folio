@@ -1,0 +1,119 @@
+# Contributing to Folio
+
+Thanks for helping. Folio's one rule for features is in [PLAN.md](PLAN.md): every feature has to be
+useful to most people and learnable in under a minute without docs. Small, focused changes are the
+easiest to review.
+
+Start with [docs/architecture.md](docs/architecture.md) for a map of the code.
+
+## Setting up
+
+You need Rust (stable), Node.js 24 or newer, and the Tauri system dependencies:
+
+- **Arch:** `webkit2gtk-4.1`
+- **Debian/Ubuntu:** `libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev`
+- **Windows:** WebView2, which ships with Windows 10 and 11
+
+```sh
+npm install          # once
+npm run dev          # the desktop app with hot reload
+npm run dev -w ui    # only the UI, in a browser, with an in-memory MockBackend
+```
+
+The browser preview takes a few URL parameters, which the tests use too:
+
+| Parameter | Effect |
+|---|---|
+| `?blank` | start with an empty workspace instead of the welcome page |
+| `?pages=10000` | start with that many generated pages |
+| `?blocks=5000` | add a page called *Big page* with that many blocks |
+| `?update=1.0.1` | pretend that version is available as an update |
+| `?repaired`, `?broken` | show the startup repair notice, or the startup error screen |
+
+To try collaboration on one computer, run the server (see the README), keep `npm run dev` running,
+and start a second copy of the app with its own data folder:
+`FOLIO_DATA_DIR=/tmp/folio-second ./target/debug/folio-desktop`.
+
+## Checks
+
+CI runs all of these, and a pull request should pass them:
+
+```sh
+npm run check && npm test             # UI type check and unit tests
+npx playwright install chromium       # once
+npm run test:e2e -w ui                # Playwright, including accessibility and performance
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+`cargo test --release -p folio-core --test perf -- --ignored --nocapture` prints timings for a
+10,000-page store.
+
+## How code is written here
+
+- **No code comments.** Explanations go in [PLAN.md](PLAN.md) (the decision log), `docs/`, test names
+  and commit messages. Compiler directives such as `svelte-ignore` are fine.
+- **Match the code around you**: naming, file layout and idioms.
+- **Write for people.** Every message a user can see is a plain sentence that says what happened and
+  what to do: "the disk is full. Free up some space and try again", not "IO error 28". Rust errors
+  that reach the UI go through `Display` impls written that way (`crates/core/src/error.rs`,
+  `folio_core::fsutil::describe_io`).
+- **Keyboard and screen readers.** Everything must work without a mouse, and nothing may be reachable
+  only by hovering. Buttons that show only an icon need an `aria-label`. Click targets are at least
+  24px, and 32px for main controls (`--touch-min`). `ui/e2e/accessibility.spec.ts` runs axe on every
+  view, so add new dialogs and views to it.
+- **Colors come from `ui/src/styles/tokens.css`.** Text uses `--fg` or `--muted`; `--faint` is only
+  for placeholders, disabled items and decoration. `ui/e2e/contrast.spec.ts` checks every style,
+  theme and accent, so a new token pair belongs in it.
+- **Performance budgets** (`ui/e2e/perf.spec.ts`): a 10,000-page workspace is ready in under 2s, and
+  no keystroke in a 5,000-block page or a page title takes 100ms. Long lists are virtualized or use
+  `content-visibility`.
+
+## Common changes
+
+- **Editor schema** (a new node or mark): describe it in [docs/schema.md](docs/schema.md), then
+  regenerate the shared fixtures with `UPDATE_FIXTURES=1 npm test` and
+  `UPDATE_FIXTURES=1 cargo test -p folio-core --test golden`.
+- **Database tables:** add a numbered file in `crates/core/migrations` and list it in `store.rs`.
+  Migrations only ever move forward.
+- **What the indexer extracts:** bump `INDEX_VERSION` in `crates/core/src/store.rs`. Every store
+  rebuilds its index on the next start.
+- **A decision someone might question later:** add a row to the decision log in PLAN.md.
+
+## Making a release
+
+Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed. Once, before the
+first release:
+
+1. Make the update signing key. Keep the private key and its password somewhere safe: if they're lost,
+   installed copies of Folio can no longer update themselves.
+
+   ```sh
+   npm run tauri signer generate -- -w ~/.tauri/folio.key
+   ```
+
+2. In the GitHub repository's **Settings › Secrets and variables › Actions**, add:
+   - the secret `TAURI_SIGNING_PRIVATE_KEY`: the contents of `~/.tauri/folio.key`
+   - the secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its password
+   - the variable `FOLIO_UPDATE_PUBKEY`: the contents of `~/.tauri/folio.key.pub`
+
+For each release:
+
+1. Set the new version in `[workspace.package]` in `Cargo.toml` (the app takes its version from
+   there), run `cargo check` to update `Cargo.lock`, and commit.
+2. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`.
+3. The workflow checks that the tag matches the version, builds the Linux (AppImage, .deb) and Windows
+   (NSIS) installers, signs them for the updater, builds the static server binaries for x86-64 and
+   ARM64, and puts everything in a **draft** release with `latest.json`.
+4. Install the draft's installers on fresh Linux and Windows virtual machines. Check that an older
+   version offers the update and installs it.
+5. Publish the release. Installed copies see it within a day, and publishing also pushes the server
+   image to `ghcr.io/<owner>/folio-server` (`.github/workflows/publish-image.yml`).
+
+The Windows installer isn't Authenticode-signed, so Windows SmartScreen warns about it the first time.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the
+[AGPL-3.0-or-later](LICENSE), like the rest of Folio.

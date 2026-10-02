@@ -136,6 +136,7 @@
                 role="checkbox"
                 aria-checked={task.checked}
                 aria-label={task.checked ? 'Mark as not done' : 'Mark as done'}
+                disabled={!ui.canEdit}
                 onclick={() => toggle(listed)}
               ></button>
               <button type="button" class="text" title="Open on its page" onclick={() => ui.openTask(task)}>
@@ -355,7 +356,7 @@
   }
 
   .faint {
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .note {

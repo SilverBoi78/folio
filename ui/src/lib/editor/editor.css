@@ -80,7 +80,7 @@
 
 .prose .page-link.trashed,
 .prose .page-link.missing {
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .prose .page-link.missing {
@@ -182,22 +182,32 @@
   appearance: none;
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  border: 1.5px solid var(--faint);
+  width: 24px;
+  height: 24px;
+  margin: -3px;
+  border: 0;
   border-radius: var(--radius-check);
   background: transparent;
   cursor: pointer;
 }
 
-.prose li[data-type='taskItem'] input[type='checkbox']:checked {
+.prose li[data-type='taskItem'] input[type='checkbox']::before {
+  content: '';
+  grid-area: 1 / 1;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--faint);
+  border-radius: var(--radius-check);
+}
+
+.prose li[data-type='taskItem'] input[type='checkbox']:checked::before {
   background: var(--accent);
   border-color: var(--accent);
 }
 
 .prose li[data-type='taskItem'] input[type='checkbox']:checked::after {
   content: '';
+  grid-area: 1 / 1;
   width: 9px;
   height: 5px;
   border-left: 2px solid var(--accent-fg);
@@ -530,7 +540,7 @@
 .drag-handle .handle-btn {
   display: grid;
   place-items: center;
-  width: 22px;
+  width: 24px;
   height: 26px;
   padding: 0;
   border: 0;
@@ -750,4 +760,42 @@
   100% {
     background: transparent;
   }
+}
+
+.prose .collab-caret {
+  position: relative;
+  margin-inline: -1px;
+  border-left: 2px solid var(--who);
+  pointer-events: none;
+  word-break: normal;
+}
+
+.prose .collab-label {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm) var(--radius-sm) var(--radius-sm) 0;
+  background: var(--who);
+  color: var(--who-ink, #fff);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.prose .collab-selection {
+  background: color-mix(in srgb, var(--who) 22%, transparent);
+}
+
+.prose > :is(p, h1, h2, h3, ul, ol, blockquote, pre) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.6em;
+  overflow-clip-margin: 2em;
+}
+
+.prose > .has-caret {
+  content-visibility: visible;
 }

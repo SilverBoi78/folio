@@ -30,12 +30,10 @@ impl AttachmentStore {
         let mime = sniff_image(bytes).ok_or(Error::UnsupportedAttachment)?;
         let id = blake3::hash(bytes).to_hex().to_string();
         let path = self.path_of(&id);
-        if !path.exists() {
+        if !intact(&path, &id, bytes.len()) {
             let parent = path.parent().expect("attachment paths have a parent");
             fs::create_dir_all(parent)?;
-            let tmp = parent.join(format!("{id}.{}.tmp", crate::ids::new_id()));
-            fs::write(&tmp, bytes)?;
-            fs::rename(&tmp, &path)?;
+            crate::fsutil::write_atomic(&path, bytes)?;
         }
         Ok(Attachment {
             id,
@@ -51,6 +49,9 @@ impl AttachmentStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
+        if blake3::hash(&bytes).to_hex().as_str() != id {
+            return Ok(None);
+        }
         let mime = sniff_image(&bytes).ok_or(Error::UnsupportedAttachment)?;
         Ok(Some((bytes, mime)))
     }
@@ -78,6 +79,15 @@ impl AttachmentStore {
 
     fn path_of(&self, id: &str) -> PathBuf {
         self.dir.join(&id[..2]).join(id)
+    }
+}
+
+fn intact(path: &Path, id: &str, len: usize) -> bool {
+    match fs::metadata(path) {
+        Ok(meta) if meta.len() == len as u64 => {
+            fs::read(path).is_ok_and(|b| blake3::hash(&b).to_hex().as_str() == id)
+        }
+        _ => false,
     }
 }
 
@@ -146,6 +156,19 @@ mod tests {
         assert_eq!(store.mime(&a.id).unwrap(), Some("image/png"));
         assert_eq!(store.mime(&"0".repeat(64)).unwrap(), None);
         assert_eq!(fs::read(store.file(&a.id).unwrap()).unwrap(), PNG);
+    }
+
+    #[test]
+    fn a_damaged_copy_is_ignored_and_replaced() {
+        let (_dir, store) = store();
+        let a = store.put(PNG).unwrap();
+        let path = store.file(&a.id).unwrap();
+        fs::write(&path, &PNG[..PNG.len() / 2]).unwrap();
+        assert_eq!(store.get(&a.id).unwrap(), None);
+        store.put(PNG).unwrap();
+        assert_eq!(store.get(&a.id).unwrap().unwrap().0, PNG);
+        fs::write(&path, b"").unwrap();
+        assert_eq!(store.mime(&a.id).unwrap(), None);
     }
 
     #[test]

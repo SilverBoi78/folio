@@ -19,3 +19,6 @@ node_modules/
 
 # Local server data
 /folio-data/
+
+# Server binaries for a local prebuilt image
+/dist/

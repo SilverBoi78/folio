@@ -19,11 +19,11 @@ const MAX_CONFLICTS: usize = 20;
 pub enum MirrorError {
     #[error("choose an empty folder, or one Folio already mirrors to")]
     NotEmpty,
-    #[error("the mirror folder {0} is missing")]
+    #[error("the mirror folder {0} isn't there. Is the drive plugged in?")]
     Missing(String),
     #[error(transparent)]
     Core(#[from] folio_core::Error),
-    #[error("file error: {0}")]
+    #[error("{}", folio_core::fsutil::describe_io(.0))]
     Io(#[from] std::io::Error),
 }
 
@@ -400,13 +400,7 @@ fn create_parent(path: &Path) -> std::io::Result<()> {
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     create_parent(path)?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = path.with_file_name(format!(".{name}.{}.tmp", folio_core::ids::new_id()));
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path)
+    folio_core::fsutil::write_atomic(path, bytes)
 }
 
 fn prune_empty(root: &Path, dir: &Path) {

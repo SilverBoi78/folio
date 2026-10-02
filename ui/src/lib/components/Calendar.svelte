@@ -138,7 +138,7 @@
   }
 
   .dow {
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-xs);
     text-align: center;
   }

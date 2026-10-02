@@ -1,5 +1,19 @@
 <script lang="ts">
-  import { ChevronRight, CircleAlert, Ellipsis, HardDrive, LoaderCircle, PanelLeftOpen, Settings } from '@lucide/svelte';
+  import {
+    ChevronRight,
+    CircleAlert,
+    Cloud,
+    CloudOff,
+    Ellipsis,
+    Eye,
+    HardDrive,
+    LoaderCircle,
+    PanelLeftOpen,
+    Settings,
+    Users,
+  } from '@lucide/svelte';
+  import { distinctUsers, initials, inkOn } from '../sync/presence.svelte';
+  import { describeSync } from '../sync/status';
   import type { SaveState } from '../sync/SyncedDoc';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
@@ -17,6 +31,19 @@
   const ui = getAppUi();
   let page = $derived(ui.searchQuery === null && !ui.tasksOpen && ui.currentId ? ui.workspace.byId.get(ui.currentId) : undefined);
   let trail = $derived(page ? ui.workspace.ancestors(page.id) : []);
+  let ws = $derived(ui.workspace);
+  let sync = $derived(describeSync(ws.syncStatus));
+  let onPage = $derived(page ? distinctUsers(ws.peers.filter((p) => p.page === page.id)) : []);
+  const MAX_FACES = 3;
+
+  function onSyncClick() {
+    const state = ws.syncStatus?.state;
+    if (state === 'signed-out') ui.dialog = { kind: 'sign-in' };
+    else if (ws.info.accountId) {
+      void ui.folio?.reconnect(ws.info.accountId);
+      ui.notify(sync.detail);
+    }
+  }
 </script>
 
 <header class="topbar">
@@ -44,9 +71,37 @@
   </nav>
 
   <div class="right">
+    {#if onPage.length}
+      <div class="faces" role="group" aria-label="Also on this page">
+        {#each onPage.slice(0, MAX_FACES) as peer (peer.user.id)}
+          <span class="face" style:background={peer.user.color} style:color={inkOn(peer.user.color)} title="{peer.user.name} is on this page">{initials(peer.user.name)}</span>
+        {/each}
+        {#if onPage.length > MAX_FACES}
+          <span class="face more" title={onPage.slice(MAX_FACES).map((p) => p.user.name).join(', ')}>+{onPage.length - MAX_FACES}</span>
+        {/if}
+      </div>
+    {/if}
+    {#if !ws.canEdit}
+      <span class="status" title="You can read this workspace, but only its editors can change it."
+        ><Eye size={15} /><span class="status-text">View only</span></span
+      >
+    {/if}
     {#if saveState === 'error'}
       <button class="status error" title="Changes are kept in this window. Click to try saving again." onclick={onRetrySave}>
         <CircleAlert size={15} /><span class="status-text">Couldn't save. Retry</span>
+      </button>
+    {:else if ws.shared}
+      <button class="status sync {sync.tone}" title={sync.detail} aria-label="Sync: {sync.label}" onclick={onSyncClick}>
+        {#if sync.tone === 'busy' || saveState === 'saving'}
+          <LoaderCircle size={15} />
+        {:else if sync.tone === 'off'}
+          <CloudOff size={15} />
+        {:else if sync.tone === 'bad'}
+          <CircleAlert size={15} />
+        {:else}
+          <Cloud size={15} />
+        {/if}
+        <span class="status-text" role="status">{sync.label}</span>
       </button>
     {:else}
       <span class="status" role="status" title="Your notes are saved on this computer.">
@@ -56,6 +111,11 @@
           <HardDrive size={15} /><span class="status-text">Saved on this device</span>
         {/if}
       </span>
+    {/if}
+    {#if ws.shared}
+      <button class="share" aria-haspopup="dialog" title="Invite people and see who's in this workspace" onclick={() => (ui.dialog = { kind: 'share' })}>
+        <Users size={15} /><span class="status-text">Share</span>
+      </button>
     {/if}
     {#if page}
       <button
@@ -157,6 +217,69 @@
 
   .status :global(svg) {
     color: var(--accent);
+  }
+
+  .faces {
+    display: flex;
+    align-items: center;
+    padding-right: 4px;
+  }
+
+  .face {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-left: -6px;
+    border: 2px solid var(--bg);
+    border-radius: 50%;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+  }
+
+  .face:first-child {
+    margin-left: 0;
+  }
+
+  .face.more {
+    background: var(--hover);
+    color: var(--muted);
+  }
+
+  .status.sync,
+  .share {
+    min-height: var(--touch-min);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+  }
+
+  .status.sync:hover,
+  .share:hover {
+    background: var(--hover);
+  }
+
+  .status.sync.off :global(svg) {
+    color: var(--muted);
+  }
+
+  .status.sync.bad {
+    color: var(--tag-rose-fg);
+  }
+
+  .status.sync.bad :global(svg) {
+    color: inherit;
+  }
+
+  .share {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    color: var(--fg);
+    font-size: var(--text-sm);
+    font-weight: 500;
   }
 
   .status.error {

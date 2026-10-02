@@ -142,7 +142,8 @@
     <p class="empty">This database was deleted.</p>
   {:else if model && view}
     <div class="bar" bind:this={toolbar}>
-      <div class="tabs" role="tablist" aria-label="Views">
+      <div class="tabs">
+        <div class="tablist" role="tablist" aria-label="Views">
         {#each model.views as v (v.id)}
           <button
             role="tab"
@@ -155,6 +156,7 @@
             {v.name || 'Untitled view'}
           </button>
         {/each}
+        </div>
         {#if !locked}
           <button class="tool icon" aria-label="Add a view" title="Add a view" onclick={(e) => toggle('add-view', e.currentTarget)}
             ><Plus size={15} /></button
@@ -320,6 +322,7 @@
   }
 
   .tabs,
+  .tablist,
   .tools {
     display: flex;
     flex-wrap: wrap;
@@ -406,7 +409,7 @@
   .empty {
     margin: 0;
     padding: 14px 8px;
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .error {

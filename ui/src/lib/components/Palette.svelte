@@ -436,7 +436,7 @@
   .pal-empty {
     margin: 0;
     padding: 14px 10px;
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .pal-foot {

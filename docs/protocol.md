@@ -89,3 +89,39 @@ seconds. Socket messages can be up to 32 MB.
 
 Storage on the server is the same as on the desktop: each doc is a snapshot plus an append-only log
 of updates. The log is folded into the snapshot once it reaches 200 entries.
+
+## How the desktop app uses it
+
+The client lives in `crates/sync` (`folio-sync`). It has no desktop dependencies, so a future mobile
+client can reuse it as is.
+
+- **One engine per signed-in account.** It calls `GET /me` first (a `401` means the sign-in ended, and
+  the app asks you to sign in again), opens the workspaces it lists, then opens one socket for all of
+  them. It asks `/me` again every two minutes, so new workspaces, renames and role changes show up
+  without reconnecting. If your role changes, the open workspace reopens with the new role.
+- **Every doc is subscribed.** On connect the engine sends sync step 1 for each workspace's meta doc,
+  every page listed in it, and every doc already stored on the device. New pages are subscribed as they
+  appear in the meta doc, from either side. That keeps search, backlinks and tasks complete on every
+  device, not just for the pages someone opened.
+- **Offline edits need no queue.** Edits are always written to the device's own SQLite store first.
+  When the socket comes back, the state vectors in step 1 work out what each side is missing, in both
+  directions, so edits made offline (or while the app was closed) upload by themselves.
+- **Live edits** go out as `update` messages as soon as they're stored. Each non-empty update counts
+  as unsent until its `saved` (101) arrives; a workspace shows *Synced* when every doc has had its
+  first step 2 and nothing is unsent.
+- **Viewers never send document updates.** The app also refuses viewers' edits before they reach the
+  local store, so a viewer's copy can't drift from the server.
+- **Pages deleted for good elsewhere** (removed from the meta doc's `pages` map) are deleted from the
+  device too, and their docs are unsubscribed.
+- **Presence** is plain Yjs awareness, relayed as bytes. Each open page has its own awareness (cursors
+  and selections), and the meta doc's awareness says who is in the workspace and which page they're on.
+  When the app goes offline it clears everyone else's presence and re-sends its own on reconnect.
+- **Images** are checked a second after a page changes: ones the device has but the server might not
+  are uploaded (`HEAD`, then `PUT`), ones a page uses but the device lacks are downloaded. Uploaded ids
+  are remembered per workspace in `synced_attachments`.
+- **Reconnecting** waits 1 s, then doubles up to a minute, with ±20 % jitter. A connection that lasted
+  30 seconds or more starts again from 1 s. A socket with no message for 75 seconds counts as dead.
+- **Storage:** each shared workspace is its own SQLite file in
+  `<data folder>/accounts/<account>/<workspace>.db`, with its own index. Signed-in accounts are listed in
+  `accounts.json`; tokens are kept in the OS keychain, never in a file. Files of workspaces you left or
+  signed out of are moved to `accounts/removed/` the next time Folio starts.

@@ -45,6 +45,7 @@ impl TestServer {
     }
 
     pub async fn start_in(dir: TempDir, config: Config) -> Self {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let config = Config {

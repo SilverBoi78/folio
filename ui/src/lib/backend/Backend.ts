@@ -6,10 +6,91 @@ export interface AppInfo {
   dataDir: string | null;
 }
 
+export type Role = 'owner' | 'editor' | 'viewer';
+
+export type SyncState = 'connecting' | 'offline' | 'syncing' | 'synced' | 'signed-out' | 'error';
+
+export interface SyncStatus {
+  state: SyncState;
+  message: string | null;
+  retryInMs: number | null;
+}
+
+export interface User {
+  id: string;
+  username: string;
+  name: string;
+}
+
 export interface WorkspaceInfo {
   id: string;
   name: string;
+  kind: 'local' | 'shared';
+  role: Role;
+  accountId: string | null;
+  server: string | null;
+  user: User | null;
+  status: SyncStatus | null;
 }
+
+export interface AccountInfo {
+  id: string;
+  server: string;
+  serverName: string;
+  user: User;
+  status: SyncStatus;
+  remembered: boolean;
+}
+
+export interface ServerCheck {
+  server: string;
+  name: string;
+  openSignup: boolean;
+}
+
+export interface InviteDetails {
+  server: string;
+  serverName: string;
+  workspace: { id: string; name: string } | null;
+  role: Role | null;
+  invitedBy: string | null;
+  expiresAt: number;
+  accountId: string | null;
+  alreadyMember: boolean;
+}
+
+export interface NewAccount {
+  username: string;
+  name?: string;
+  password: string;
+}
+
+export type AcceptAs = { accountId: string } | { account: NewAccount };
+
+export interface Accepted {
+  accountId: string;
+  workspaceId: string | null;
+}
+
+export interface Member {
+  user: User;
+  role: Role;
+  joinedAt: number;
+}
+
+export interface CreatedInvite {
+  url: string;
+  role: Role | null;
+  expiresAt: number;
+}
+
+export interface UpdateInfo {
+  version: string;
+  current: string;
+  notes: string | null;
+}
+
+export type UpdateProgress = { kind: 'downloading'; done: number; total: number | null } | { kind: 'installing' };
 
 export interface AttachmentInfo {
   id: string;
@@ -70,9 +151,11 @@ export type { DbQuery, DbRow };
 export interface Backend {
   readonly kind: 'tauri' | 'mock';
 
+  readonly workspaceId: string;
+
   appInfo(): Promise<AppInfo>;
 
-  localWorkspace(): Promise<WorkspaceInfo>;
+  workspace(): Promise<WorkspaceInfo>;
 
   loadDoc(docId: string): Promise<Uint8Array>;
 
@@ -122,9 +205,75 @@ export interface Backend {
 
   onMirrorStatus(listener: (status: MirrorStatus) => void): () => void;
 
+  openPresence(docId: string, onUpdate: (update: Uint8Array) => void): Promise<() => void>;
+
+  sendPresence(docId: string, update: Uint8Array): Promise<void>;
+
+  onSyncStatus(listener: (status: SyncStatus) => void): () => void;
+
+  onSyncProblem(listener: (message: string) => void): () => void;
+
+  onAttachmentReady(listener: (id: string) => void): () => void;
+
   print(): Promise<void>;
 
   openExternal(url: string): Promise<void>;
+
+  setWindowTheme(theme: 'dark' | 'light'): Promise<void>;
+}
+
+export interface Folio {
+  readonly kind: 'tauri' | 'mock';
+
+  startupProblem(): Promise<string | null>;
+
+  startupNotices(): Promise<string[]>;
+
+  updatesEnabled(): Promise<boolean>;
+
+  checkForUpdate(): Promise<UpdateInfo | null>;
+
+  installUpdate(onProgress: (progress: UpdateProgress) => void): Promise<void>;
+
+  localWorkspaceId(): Promise<string>;
+
+  workspaces(): Promise<WorkspaceInfo[]>;
+
+  onWorkspacesChanged(listener: () => void): () => void;
+
+  open(workspaceId: string): Backend;
+
+  accounts(): Promise<AccountInfo[]>;
+
+  onAccountsChanged(listener: () => void): () => void;
+
+  checkServer(address: string): Promise<ServerCheck>;
+
+  signIn(address: string, username: string, password: string): Promise<AccountInfo>;
+
+  signUp(address: string, account: NewAccount): Promise<AccountInfo>;
+
+  signOut(accountId: string): Promise<void>;
+
+  reconnect(accountId: string): Promise<void>;
+
+  inviteDetails(link: string): Promise<InviteDetails>;
+
+  acceptInvite(link: string, as: AcceptAs): Promise<Accepted>;
+
+  createWorkspace(accountId: string, name: string): Promise<string>;
+
+  renameWorkspace(workspaceId: string, name: string): Promise<void>;
+
+  leaveWorkspace(workspaceId: string): Promise<void>;
+
+  members(workspaceId: string): Promise<Member[]>;
+
+  setMemberRole(workspaceId: string, userId: string, role: Role): Promise<void>;
+
+  removeMember(workspaceId: string, userId: string): Promise<void>;
+
+  createInvite(workspaceId: string, role: Role): Promise<CreatedInvite>;
 
   setWindowTheme(theme: 'dark' | 'light'): Promise<void>;
 }

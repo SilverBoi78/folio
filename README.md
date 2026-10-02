@@ -4,7 +4,14 @@ A local-first notes app that sits between a plain doc and Notion: pages, links, 
 real-time collaboration through a small server you host yourself. It works fully offline and runs natively on
 Linux and Windows.
 
-> Early development. See [PLAN.md](PLAN.md) for the phases and what is done so far.
+Download it from the [releases page](../../releases): an AppImage or .deb for Linux, an installer for
+Windows. Folio keeps itself up to date.
+
+- [User guide](docs/user-guide.md): everything Folio does, and what to do when something goes wrong.
+- [Self-hosting](docs/self-hosting.md): run a server so friends can share notes, from a fresh VPS in
+  about 15 minutes.
+- [Contributing](CONTRIBUTING.md) and [how Folio is built](docs/architecture.md).
+- [PLAN.md](PLAN.md): the build plan, what is done, and why things are the way they are.
 
 ## Repository layout
 
@@ -12,15 +19,17 @@ Linux and Windows.
 |---|---|
 | `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks and due dates, page properties), full-text search, database queries, and Markdown/HTML import and export. No desktop dependencies. |
 | `crates/protocol` | What client and server send each other: sync frames (Yjs messages tagged with a doc name), REST request and response types, version constants. |
-| `crates/sync` | Client sync engine (Phase 8). |
+| `crates/sync` | `folio-sync`, the client side of sync: the REST client, and an engine per account that keeps one WebSocket open, subscribes to every doc in each shared workspace, uploads offline edits by exchanging state vectors on connect, relays presence, moves images both ways and reconnects with backoff. No desktop dependencies. |
 | `crates/server` | `folio-server`, the self-hosted sync server: accounts, invites, workspaces and roles, real-time sync over one WebSocket, attachments, and the admin CLI. |
-| `apps/desktop/src-tauri` | The Tauri 2 desktop app, a thin layer over the crates, plus the Markdown mirror writer. |
+| `apps/desktop/src-tauri` | The Tauri 2 desktop app, a thin layer over the crates: one SQLite store per workspace, accounts with tokens in the OS keychain, and the Markdown mirror writer. |
 | `ui` | Svelte 5 frontend. It talks to Rust only through `ui/src/lib/backend/Backend.ts`. |
 | `design/mockups` | The Phase 0 look book. |
 | `deploy` | Dockerfile, Docker Compose with Caddy, a systemd unit and a backup script for the server. |
-| `docs` | `schema.md`: the editor's nodes and marks, how databases, templates and daily notes are stored, shared with the Rust side. `self-hosting.md`: running the server. `protocol.md`: the server's REST API and sync frames. |
+| `docs` | `user-guide.md`: using Folio. `architecture.md`: how the code fits together. `schema.md`: the editor's nodes and marks, how databases, templates and daily notes are stored, shared with the Rust side. `self-hosting.md`: running the server. `protocol.md`: the server's REST API, sync frames, and how the app uses them. |
 
 ## Development
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the full setup, the conventions, and how releases are made.
 
 You need Rust (stable), Node.js 24 or newer, and the Tauri system dependencies for your OS
 (on Arch: `webkit2gtk-4.1`; on Debian/Ubuntu: `libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev`;
@@ -59,9 +68,17 @@ cargo run -p folio-server -- user add yourname
 cargo run -p folio-server -- serve           # http://127.0.0.1:8080/api/v1/server
 ```
 
+To try collaboration on one computer, keep `npm run dev` running and start a second copy of the app
+with its own data folder (it uses the same dev server). Sign both in to `localhost:8080`, the second
+one as another user:
+
+```sh
+FOLIO_DATA_DIR=/tmp/folio-second ./target/debug/folio-desktop
+```
+
 To run your own, see [docs/self-hosting.md](docs/self-hosting.md).
 
-Installers:
+Installers (unsigned, and without updates; releases are built by CI):
 
 ```sh
 npm run tauri build -- --bundles deb,appimage   # Linux

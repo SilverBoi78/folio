@@ -179,6 +179,6 @@
   .none {
     grid-column: 1 / -1;
     margin: 12px 4px;
-    color: var(--faint);
+    color: var(--muted);
   }
 </style>

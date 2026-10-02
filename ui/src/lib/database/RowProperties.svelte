@@ -204,7 +204,7 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .add:hover {

@@ -27,7 +27,7 @@ test('importing a Markdown folder adds its pages and opens them', async ({ page 
   await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Sample vault');
   const welcome = tree(page).getByRole('treeitem', { name: /Welcome/ });
   await expect(welcome).toHaveAttribute('aria-level', '2');
-  await welcome.getByRole('button', { name: 'Welcome', exact: true }).click();
+  await welcome.click();
 
   const editor = page.getByLabel('Page content');
   await expect(editor).toContainText('Imported from Markdown.');
@@ -58,7 +58,7 @@ test('the Markdown mirror can be turned on and off', async ({ page }) => {
   const settings = page.getByRole('dialog', { name: 'Settings' });
 
   await settings.getByRole('button', { name: 'Choose a folder…' }).click();
-  await expect(settings.getByRole('status')).toHaveText('Up to date · 1 page · saved just now');
+  await expect(settings.getByRole('status').filter({ hasText: 'Up to date' })).toHaveText('Up to date · 1 page · saved just now');
   await expect(settings).toContainText('~/Documents/Folio mirror');
 
   await settings.getByRole('button', { name: 'Stop' }).click();
@@ -85,4 +85,26 @@ test('printing shows only the page', async ({ page }) => {
   await expect(page.locator('.topbar')).toBeHidden();
   await expect(page.getByRole('textbox', { name: 'Page title' })).toBeVisible();
   await expect(page.getByLabel('Page content')).toContainText('Tent and stove');
+});
+
+test('an update is offered once a day and installs from the banner or settings', async ({ page }) => {
+  await page.goto('/?blank&update=1.0.1');
+  const banner = page.getByRole('complementary', { name: 'Update' });
+  await expect(banner).toContainText('Folio 1.0.1 is ready.');
+  await expect(banner).toContainText('Faster search and a few fixes.');
+  await banner.getByRole('button', { name: 'Not now' }).click();
+  await expect(banner).toBeHidden();
+
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Page title' }).or(page.getByRole('button', { name: 'Create your first page' }))).toBeVisible();
+  await expect(banner).toBeHidden();
+
+  await page.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'Settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(settings.getByRole('checkbox', { name: 'Check for updates once a day' })).toBeChecked();
+  await settings.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(settings.getByRole('status').filter({ hasText: 'Folio 1.0.1 is ready to install.' })).toBeVisible();
+  await settings.getByRole('button', { name: 'Restart and update' }).click();
+  await expect(banner).toContainText('Installing Folio 1.0.1. Folio will restart on its own.');
+  expect(await page.evaluate(() => (window as unknown as { folioMock: { installed: string[] } }).folioMock.installed)).toEqual(['1.0.1']);
 });

@@ -203,7 +203,7 @@
   }
 
   .faint {
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .error {
@@ -236,7 +236,10 @@
   li button:hover,
   li button:focus-visible {
     background: var(--hover);
-    outline: none;
+  }
+
+  li button:focus-visible {
+    outline-offset: -2px;
   }
 
   .title {

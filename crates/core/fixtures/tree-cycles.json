@@ -1,0 +1,32 @@
+[
+  {
+    "name": "two pages moved into each other",
+    "pages": { "a": "b", "b": "a", "c": null },
+    "parents": { "a": null, "b": "a", "c": null }
+  },
+  {
+    "name": "a page inside itself",
+    "pages": { "p": "p", "q": "p" },
+    "parents": { "p": null, "q": "p" }
+  },
+  {
+    "name": "a loop of three with pages hanging off it",
+    "pages": { "m": "k", "k": "z", "z": "m", "child": "z", "grandchild": "child" },
+    "parents": { "m": "k", "k": null, "z": "m", "child": "z", "grandchild": "child" }
+  },
+  {
+    "name": "two separate loops",
+    "pages": { "d": "e", "e": "d", "x": "y", "y": "w", "w": "x" },
+    "parents": { "d": null, "e": "d", "x": "y", "y": "w", "w": null }
+  },
+  {
+    "name": "a chain into a loop",
+    "pages": { "t1": "t2", "t2": "l2", "l1": "l2", "l2": "l1" },
+    "parents": { "t1": "t2", "t2": "l2", "l1": null, "l2": "l1" }
+  },
+  {
+    "name": "missing parents are left alone",
+    "pages": { "a": "gone", "b": "a" },
+    "parents": { "a": "gone", "b": "a" }
+  }
+]

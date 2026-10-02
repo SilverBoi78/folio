@@ -86,6 +86,6 @@
 
 .popover .hint {
   margin: 4px 8px;
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--text-sm);
 }

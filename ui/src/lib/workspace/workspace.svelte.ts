@@ -1,7 +1,8 @@
 import type { JSONContent } from '@tiptap/core';
 import * as Y from 'yjs';
-import type { Backend, WorkspaceInfo } from '../backend';
+import type { Backend, SyncStatus, WorkspaceInfo } from '../backend';
 import { initDatabase } from '../database/schema';
+import { distinctUsers, Presence, presenceUser, type Peer, type PresenceUser } from '../sync/presence.svelte';
 import { SyncedDoc } from '../sync/SyncedDoc';
 import { dailyNotes, JOURNAL_ICON, JOURNAL_TITLE, liveJournal, newestFirstIndex } from './journal';
 import {
@@ -59,13 +60,25 @@ export class Workspace {
   );
   journalId = $derived(liveJournal(this.byId, this.settings.journalId));
   dailyNotes = $derived(dailyNotes(this.pages, this.byId, this.journalId));
+  syncStatus = $state.raw<SyncStatus | null>(null);
+  presence = $state.raw<Presence | null>(null);
+  peers = $derived<Peer[]>(this.presence?.peers ?? []);
+  collaborators = $derived(distinctUsers(this.peers));
+  readonly canEdit: boolean;
+  readonly shared: boolean;
+  readonly me: PresenceUser | null;
   #listeners = new Set<() => void>();
+  #stopStatus: () => void = () => {};
 
   private constructor(
     readonly info: WorkspaceInfo,
     readonly meta: SyncedDoc,
     readonly backend: Backend,
   ) {
+    this.canEdit = info.role !== 'viewer';
+    this.shared = info.kind === 'shared';
+    this.me = this.shared ? presenceUser(info.user) : null;
+    this.syncStatus = info.status;
     this.#refresh();
     pagesMap(meta.doc).observeDeep(() => this.#refresh());
     this.settings = readSettings(meta.doc);
@@ -73,8 +86,30 @@ export class Workspace {
   }
 
   static async open(backend: Backend): Promise<Workspace> {
-    const info = await backend.localWorkspace();
-    return new Workspace(info, await SyncedDoc.open(backend, info.id), backend);
+    const info = await backend.workspace();
+    const ws = new Workspace(info, await SyncedDoc.open(backend, info.id), backend);
+    ws.#stopStatus = backend.onSyncStatus((status) => {
+      ws.syncStatus = status;
+      ws.presence?.onStatus(status);
+    });
+    if (ws.me) {
+      try {
+        ws.presence = await Presence.open(backend, info.id, ws.meta.doc, ws.me, ws.syncStatus);
+      } catch (e) {
+        console.warn('Folio: presence is unavailable', e);
+      }
+    }
+    return ws;
+  }
+
+  async close() {
+    this.#stopStatus();
+    this.presence?.close();
+    await this.meta.close();
+  }
+
+  storageKey(base: string): string {
+    return this.shared ? `${base}:${this.info.id}` : base;
   }
 
   get doc() {

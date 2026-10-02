@@ -78,6 +78,11 @@ Build and start. The first build takes about 10 minutes on 1 vCPU; later builds 
 sudo docker compose up -d --build
 ```
 
+To skip the build, use the published image instead: in `docker-compose.yml`, replace the `build:`
+lines of the `folio` service with `image: ghcr.io/<owner>/folio-server:latest` (the owner is the
+GitHub account the releases come from), then run `sudo docker compose up -d`. The image is built for
+x86-64 and ARM64, and swap isn't needed.
+
 Check that it answers over HTTPS. The certificate can take a few seconds the first time:
 
 ```sh
@@ -105,8 +110,10 @@ cargo build --release -p folio-server --target x86_64-unknown-linux-musl
 scp target/x86_64-unknown-linux-musl/release/folio-server deploy/folio-server.service deploy/backup.sh you@notes.example.com:
 ```
 
-CI also builds this binary on every push (the `folio-server-linux-x86_64` artifact), if you'd rather
-download it.
+Or skip the build: every release has ready-made static binaries, `folio-server-linux-x86_64` and
+`folio-server-linux-aarch64` (for ARM servers), each with a `.sha256` file to check it against
+(`sha256sum -c folio-server-linux-x86_64.sha256`). CI also builds the x86-64 binary on every push
+(the `folio-server-linux-x86_64` artifact).
 
 On the server, install it and create the account it runs as:
 
@@ -161,13 +168,18 @@ curl https://notes.example.com/api/v1/server
 folio-server user add yourname --name "Your Name"
 ```
 
-It asks for a password twice (at least 8 characters). Then open Folio on your computer, choose
-**Add a server**, enter `https://notes.example.com`, and sign in. *(The desktop app's side of this
-arrives in Phase 8.)*
+It asks for a password twice (at least 8 characters). Then open Folio on your computer, click the
+workspace name at the top of the sidebar, choose **Add a server**, enter `notes.example.com`, and
+sign in. Your workspaces on the server appear in the same menu, under the server's address; **New
+shared workspace** makes one. Folio keeps your sign-in in the system keychain (Secret Service on
+Linux, Credential Manager on Windows), so you only sign in once per computer.
 
 ## 4. Invite people
 
-From the app, a workspace's owner can make invite links. You can also make one from the server:
+From the app, a workspace's owner clicks **Share** at the top of the window, picks *Can edit* or *Can
+view*, and copies the link. The person you send it to chooses **Join with an invite link** in Folio's
+workspace menu (or pastes it into **Add a server**) and makes an account or signs in. You can also
+make a link from the server:
 
 ```sh
 folio-server invite --workspace "Family" --role editor
@@ -241,9 +253,13 @@ then `sudo docker compose up -d`.
 
 ## Updating
 
-Docker Compose: `cd ~/folio && git pull && cd deploy && sudo docker compose up -d --build`.
+Docker Compose: `cd ~/folio && git pull && cd deploy && sudo docker compose up -d --build`. With the
+published image, `sudo docker compose pull && sudo docker compose up -d`.
 
 systemd: copy the new binary over the old one, then `sudo systemctl restart folio-server`.
+
+The desktop app and the server check each other's protocol version. When a release changes it, the
+release notes say so; update the server and the apps together.
 
 Database changes are applied automatically when the new version starts. Take a backup first.
 

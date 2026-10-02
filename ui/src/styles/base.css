@@ -115,11 +115,18 @@ kbd {
   text-align: left;
 }
 
-.menu button:hover,
-.menu button[aria-selected='true'],
+.menu button:hover {
+  background: var(--hover);
+}
+
+.menu button[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+
 .menu button:focus-visible {
   background: var(--hover);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .menu button > svg {
@@ -158,7 +165,7 @@ kbd {
 .menu-empty {
   margin: 0;
   padding: 8px;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .menu-backdrop {

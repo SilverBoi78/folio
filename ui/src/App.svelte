@@ -1,41 +1,154 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { AppearanceStore } from './lib/appearance.svelte';
-  import { createBackend } from './lib/backend';
+  import { createFolio, type WorkspaceInfo } from './lib/backend';
+  import Modal from './lib/components/Modal.svelte';
   import Shell from './lib/components/Shell.svelte';
+  import UpdateBanner from './lib/components/UpdateBanner.svelte';
+  import { setUpdates, Updates } from './lib/updates.svelte';
   import { welcome } from './lib/workspace/starter';
   import { Workspace } from './lib/workspace/workspace.svelte';
 
-  const backend = createBackend();
+  const CURRENT_KEY = 'folio.workspace';
+
+  const folio = createFolio();
+  const updates = new Updates(folio);
+  setUpdates(updates);
   const appearance = new AppearanceStore((theme) => {
-    backend.setWindowTheme(theme).catch(() => {});
+    folio.setWindowTheme(theme).catch(() => {});
   });
 
   let workspace = $state.raw<Workspace | null>(null);
+  let workspaces = $state.raw<WorkspaceInfo[]>([]);
   let error = $state<string | null>(null);
+  let notice = $state<string | null>(null);
+  let repairs = $state<string[]>([]);
+  let switching: Promise<void> | null = null;
 
   onMount(() => {
-    Workspace.open(backend)
-      .then(async (ws) => {
-        try {
-          await welcome(ws);
-        } catch (e) {
-          console.error('Folio: the welcome pages could not be added', e);
-        }
-        workspace = ws;
-      })
-      .catch((e) => (error = e instanceof Error ? e.message : String(e)));
+    const stop = folio.onWorkspacesChanged(() => void refreshList());
+    void start();
+    return () => {
+      stop();
+      void workspace?.close();
+    };
   });
+
+  async function start() {
+    try {
+      const problem = await folio.startupProblem();
+      if (problem) {
+        error = problem;
+        return;
+      }
+      const [list, localId] = await Promise.all([folio.workspaces(), folio.localWorkspaceId()]);
+      workspaces = list;
+      const saved = readCurrent();
+      await open(list.some((w) => w.id === saved) ? saved! : localId);
+      repairs = await folio.startupNotices();
+      void updates.start();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  async function refreshList() {
+    try {
+      workspaces = await folio.workspaces();
+    } catch {
+      return;
+    }
+    const current = workspace;
+    if (!current) return;
+    const fresh = workspaces.find((w) => w.id === current.info.id);
+    if (!fresh) {
+      await switchTo(await folio.localWorkspaceId());
+      notice = `“${current.info.name}” is no longer on this device, so Folio opened your own notes.`;
+    } else if (fresh.role !== current.info.role || fresh.name !== current.info.name) {
+      await switchTo(fresh.id, true);
+      if (fresh.role !== current.info.role) {
+        notice = fresh.role === 'viewer' ? `You can now only view “${fresh.name}”.` : `You can now edit “${fresh.name}”.`;
+      }
+    }
+  }
+
+  async function open(id: string) {
+    const previous = workspace;
+    const next = await Workspace.open(folio.open(id));
+    if (next.info.kind === 'local') {
+      try {
+        await welcome(next);
+      } catch (e) {
+        console.error('Folio: the welcome pages could not be added', e);
+      }
+    }
+    workspace = next;
+    writeCurrent(id);
+    if (previous && previous !== next) await previous.close();
+  }
+
+  function switchTo(id: string, reopen = false): Promise<void> {
+    if (workspace?.info.id === id && !reopen) return Promise.resolve();
+    const run = (switching ?? Promise.resolve()).then(async () => {
+      try {
+        await open(id);
+      } catch (e) {
+        notice = `Couldn't open that workspace: ${e instanceof Error ? e.message : String(e)}`;
+      }
+    });
+    switching = run.finally(() => {
+      if (switching === run) switching = null;
+    });
+    return run;
+  }
+
+  function readCurrent(): string | null {
+    try {
+      return localStorage.getItem(CURRENT_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCurrent(id: string) {
+    try {
+      localStorage.setItem(CURRENT_KEY, id);
+    } catch {}
+  }
 </script>
 
 {#if workspace}
-  <Shell {backend} {appearance} {workspace} />
+  {#key workspace}
+    <Shell
+      {folio}
+      backend={workspace.backend}
+      {appearance}
+      {workspace}
+      {workspaces}
+      {notice}
+      onSwitch={(id) => switchTo(id)}
+      onNoticeShown={() => (notice = null)}
+    />
+  {/key}
 {:else if error}
   <div class="startup" role="alert">
     <h1>Folio couldn't open your notes</h1>
     <p>{error}</p>
-    <p class="hint">Your notes are not lost. Restart Folio to try again.</p>
+    <p class="hint">Nothing has been deleted. Once the problem is fixed, restart Folio.</p>
   </div>
+{/if}
+
+<UpdateBanner {updates} />
+
+{#if repairs.length}
+  <Modal title="Folio repaired your notes" onClose={() => (repairs = [])}>
+    {#each repairs as message, i (i)}
+      <p>{message}</p>
+    {/each}
+    <div class="actions">
+      <button class="primary" data-autofocus onclick={() => (repairs = [])}>OK</button>
+    </div>
+  </Modal>
 {/if}
 
 <style>
@@ -55,6 +168,6 @@
   }
 
   .hint {
-    color: var(--faint);
+    color: var(--muted);
   }
 </style>

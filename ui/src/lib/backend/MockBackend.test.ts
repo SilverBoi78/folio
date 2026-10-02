@@ -115,7 +115,7 @@ describe('MockBackend', () => {
 
   it('imports a sample folder through the open workspace doc', async () => {
     const backend = new MockBackend();
-    const { id } = await backend.localWorkspace();
+    const { id } = await backend.workspace();
     const meta = new Y.Doc();
     Y.applyUpdate(meta, await backend.openDoc(id, 'ui', (u) => Y.applyUpdate(meta, u)));
 

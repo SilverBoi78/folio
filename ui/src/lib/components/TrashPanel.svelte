@@ -83,7 +83,7 @@
             <span class="title">{displayTitle(page)}</span>
             <small>{when(page.trashedAt ?? 0)}</small>
           </button>
-          <button class="act" title="Restore" aria-label="Restore {displayTitle(page)}" onclick={() => ui.run('restore', page.id)}
+          {#if ui.canEdit}<button class="act" title="Restore" aria-label="Restore {displayTitle(page)}" onclick={() => ui.run('restore', page.id)}
             ><RotateCcw size={15} /></button
           >
           <button
@@ -94,16 +94,18 @@
             onclick={() => deleteForever(page.id)}
           >
             {#if confirming === page.id}Delete?{:else}<Trash size={15} />{/if}
-          </button>
+          </button>{/if}
         </li>
       {/each}
     </ul>
-    <footer>
-      <p>Subpages go with their parent. Deleting forever can't be undone.</p>
-      <button class="empty" class:confirm={confirming === '*'} onclick={emptyTrash}>
-        {confirming === '*' ? 'Click again to empty' : 'Empty trash'}
-      </button>
-    </footer>
+    {#if ui.canEdit}
+      <footer>
+        <p>Subpages go with their parent. Deleting forever can't be undone.</p>
+        <button class="empty" class:confirm={confirming === '*'} onclick={emptyTrash}>
+          {confirming === '*' ? 'Click again to empty' : 'Empty trash'}
+        </button>
+      </footer>
+    {/if}
   {:else}
     <p class="none">The trash is empty. Pages you delete wait here until you empty it.</p>
   {/if}
@@ -196,7 +198,7 @@
   }
 
   small {
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-xs);
     white-space: nowrap;
   }
@@ -242,7 +244,7 @@
   footer p {
     flex: 1;
     margin: 0;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-sm);
   }
 

@@ -1,7 +1,11 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
   ancestors,
+  breakCycles,
   buildTree,
   createPage,
   deletePageForever,
@@ -140,5 +144,43 @@ describe('trash', () => {
     trashPage(doc, 'A', 1);
     trashPage(doc, 'B', 2);
     expect(trashedPages(readPages(doc)).map((p) => p.id)).toEqual(['B', 'A']);
+  });
+});
+
+interface CycleCase {
+  name: string;
+  pages: Record<string, string | null>;
+  parents: Record<string, string | null>;
+}
+
+const cycleCases: CycleCase[] = JSON.parse(
+  readFileSync(resolve(process.cwd(), '../crates/core/fixtures/tree-cycles.json'), 'utf8'),
+);
+
+describe('page loops from concurrent moves', () => {
+  it.each(cycleCases.map((c) => [c.name, c] as const))('%s', (_, c) => {
+    const pages = Object.entries(c.pages).map(([id, parentId]) => ({ id, parentId }));
+    const fixed = Object.fromEntries(breakCycles(pages).map((p) => [p.id, p.parentId]));
+    expect(fixed).toEqual(c.parents);
+  });
+
+  it('keeps every page in the tree when two devices move pages into each other', () => {
+    const a = new Y.Doc();
+    createPage(a, { id: 'p1', title: 'One' });
+    createPage(a, { id: 'p2', title: 'Two' });
+    const b = new Y.Doc();
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+
+    expect(movePage(a, 'p1', 'p2', 0)).toBe(true);
+    expect(movePage(b, 'p2', 'p1', 0)).toBe(true);
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+
+    for (const doc of [a, b]) {
+      const tree = buildTree(readPages(doc));
+      expect(tree.map((n) => n.page.id)).toEqual(['p1']);
+      expect(tree[0].children.map((n) => n.page.id)).toEqual(['p2']);
+    }
+    expect(movePage(a, 'p1', 'p2', 0)).toBe(false);
   });
 });

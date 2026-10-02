@@ -1,7 +1,11 @@
 <script lang="ts">
   import {
     CalendarDays,
+    ChevronDown,
     ChevronRight,
+    Cloud,
+    CloudOff,
+    Eye,
     Database,
     FileText,
     Hash,
@@ -16,10 +20,13 @@
     X,
   } from '@lucide/svelte';
   import { today } from '../dates';
+  import { initials, inkOn } from '../sync/presence.svelte';
+  import { describeSync } from '../sync/status';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import TemplateMenu from './TemplateMenu.svelte';
-  import TreeItem from './TreeItem.svelte';
+  import PageTree from './PageTree.svelte';
+  import WorkspaceMenu from './WorkspaceMenu.svelte';
 
   const TAGS_OPEN_KEY = 'folio.tagsOpen';
 
@@ -38,6 +45,10 @@
   let rootDrop = $state(false);
   let tagsOpen = $state(readTagsOpen());
   let templateAnchor = $state<HTMLElement | null>(null);
+  let scrollEl = $state<HTMLElement>();
+  let switcherAnchor = $state<HTMLElement | null>(null);
+  let sync = $derived(describeSync(ws.syncStatus));
+  let here = $derived(ws.collaborators);
   let journalOpen = $derived(!!ui.currentId && !ui.tasksOpen && ui.searchQuery === null && ui.workspace.dailyNotes.get(today()) === ui.currentId);
   let tagged = $derived(ui.taggedPages.map((id) => ws.byId.get(id)).filter((p) => p !== undefined));
 
@@ -59,13 +70,28 @@
 
 <aside class="sidebar" class:drawer aria-label="Sidebar">
   <div class="workspace-row">
-    <div class="workspace">
-      <span class="badge" aria-hidden="true">{ws.info.name.slice(0, 1).toUpperCase()}</span>
+    <button
+      class="workspace"
+      aria-haspopup="dialog"
+      aria-expanded={!!switcherAnchor}
+      aria-label="Switch workspace (now in {ws.info.name})"
+      title="Switch workspace"
+      onclick={(e) => (switcherAnchor = e.currentTarget)}
+    >
+      <span class="badge" class:shared={ws.shared} aria-hidden="true">{ws.info.name.slice(0, 1).toUpperCase()}</span>
       <span class="workspace-text">
         <b>{ws.info.name}</b>
-        <small><HardDrive size={13} />On this device</small>
+        {#if ws.shared}
+          <small title={sync.detail}
+            >{#if sync.tone === 'off' || sync.tone === 'bad'}<CloudOff size={13} />{:else}<Cloud size={13} />{/if}{sync.label}{#if !ws.canEdit}
+              · <Eye size={13} />View only{/if}</small
+          >
+        {:else}
+          <small><HardDrive size={13} />On this device</small>
+        {/if}
       </span>
-    </div>
+      <ChevronDown size={14} />
+    </button>
     <button class="icon-btn" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+\)" onclick={onHide}>
       <PanelLeftClose size={16} />
     </button>
@@ -81,7 +107,7 @@
     <ListChecks size={16} />Tasks
   </button>
 
-  <div class="scroll">
+  <div class="scroll" bind:this={scrollEl}>
     {#if ui.tagFilter}
       <div class="section">
         <span class="filter">Pages tagged <span class="chip">#{ui.tagFilter}</span></span>
@@ -119,7 +145,7 @@
     {:else}
       <div class="section">
         <span>Pages</span>
-        <span class="section-actions">
+        {#if ws.canEdit}<span class="section-actions">
           <button
             class="section-btn"
             aria-label="New from template"
@@ -134,19 +160,13 @@
           <button class="section-btn" aria-label="New page" title="New page (Ctrl+N)" onclick={() => ui.newPage()}
             ><Plus size={15} /></button
           >
-        </span>
+        </span>{/if}
       </div>
 
       <nav class="pages" aria-label="Pages">
-        {#if ws.tree.length}
-          <ul role="tree" aria-label="Pages">
-            {#each ws.tree as node (node.page.id)}
-              <TreeItem {node} depth={0} />
-            {/each}
-          </ul>
-        {/if}
+        <PageTree scroller={scrollEl} />
 
-        <button
+        {#if ws.canEdit}<button
           class="item new-page"
           class:drop={rootDrop}
           onclick={() => ui.newPage()}
@@ -164,8 +184,31 @@
           }}
         >
           <Plus size={16} />{ws.tree.length ? 'New page' : 'Create your first page'}
-        </button>
+        </button>{:else if !ws.tree.length}<p class="none">
+          {ws.syncStatus?.state === 'connecting' || ws.syncStatus?.state === 'syncing' ? 'Getting pages from the server…' : 'Nothing here yet.'}
+        </p>{/if}
       </nav>
+    {/if}
+
+    {#if here.length}
+      <div class="section"><span>Here now</span></div>
+      <ul class="flat" aria-label="Here now">
+        {#each here as peer (peer.user.id)}
+          {@const page = peer.page ? ws.byId.get(peer.page) : undefined}
+          <li>
+            <button
+              class="item"
+              title={page ? `Go to ${displayTitle(page)}` : `${peer.user.name} is here`}
+              disabled={!page}
+              onclick={() => page && ui.open(page.id)}
+            >
+              <span class="avatar" style:background={peer.user.color} style:color={inkOn(peer.user.color)} aria-hidden="true">{initials(peer.user.name)}</span>
+              <span class="title">{peer.user.name}</span>
+              {#if page}<span class="where">{displayTitle(page)}</span>{/if}
+            </button>
+          </li>
+        {/each}
+      </ul>
     {/if}
 
     {#if ui.tags.length}
@@ -213,6 +256,9 @@
 {#if templateAnchor}
   <TemplateMenu anchor={templateAnchor} onClose={() => (templateAnchor = null)} />
 {/if}
+{#if switcherAnchor}
+  <WorkspaceMenu anchor={switcherAnchor} onClose={() => (switcherAnchor = null)} />
+{/if}
 
 <style>
   .sidebar {
@@ -255,7 +301,51 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
+    min-height: var(--touch-min);
     padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--fg);
+    text-align: left;
+  }
+
+  .workspace:hover,
+  .workspace[aria-expanded='true'] {
+    background: var(--hover);
+  }
+
+  .workspace > :global(svg) {
+    flex: none;
+    margin-left: auto;
+    color: var(--muted);
+  }
+
+  .badge.shared {
+    background: var(--tag-green-bg);
+    color: var(--tag-green-fg);
+  }
+
+  .avatar {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+  }
+
+  .where {
+    overflow: hidden;
+    max-width: 45%;
+    margin-left: auto;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .badge {
@@ -279,7 +369,10 @@
   }
 
   .workspace-text b {
+    overflow: hidden;
     font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .workspace-text small {
@@ -393,7 +486,7 @@
   .none {
     margin: 0;
     padding: 6px 8px;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-sm);
   }
 

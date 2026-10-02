@@ -49,3 +49,69 @@ export function stepTarget(tree: TreeNode[], id: string, step: 'up' | 'down' | '
     }
   }
 }
+
+export interface TreeRow {
+  node: TreeNode;
+  depth: number;
+  parentId: string | null;
+  posinset: number;
+  setsize: number;
+}
+
+export function visibleRows(tree: TreeNode[], expanded: { has(id: string): boolean }): TreeRow[] {
+  const rows: TreeRow[] = [];
+  const walk = (nodes: TreeNode[], depth: number, parentId: string | null) => {
+    nodes.forEach((node, i) => {
+      rows.push({ node, depth, parentId, posinset: i + 1, setsize: nodes.length });
+      if (node.children.length && expanded.has(node.page.id)) walk(node.children, depth + 1, node.page.id);
+    });
+  };
+  walk(tree, 0, null);
+  return rows;
+}
+
+export type TreeMove = { focus: number } | { expand: string } | { collapse: string } | null;
+
+export function treeKey(rows: TreeRow[], at: number, key: string, expanded: { has(id: string): boolean }): TreeMove {
+  const row = rows[at];
+  if (!row) return rows.length ? { focus: 0 } : null;
+  const id = row.node.page.id;
+  const open = row.node.children.length > 0 && expanded.has(id);
+  switch (key) {
+    case 'ArrowDown':
+      return at < rows.length - 1 ? { focus: at + 1 } : null;
+    case 'ArrowUp':
+      return at > 0 ? { focus: at - 1 } : null;
+    case 'Home':
+      return { focus: 0 };
+    case 'End':
+      return { focus: rows.length - 1 };
+    case 'ArrowRight':
+      if (!row.node.children.length) return null;
+      return open ? { focus: at + 1 } : { expand: id };
+    case 'ArrowLeft': {
+      if (open) return { collapse: id };
+      if (row.parentId === null) return null;
+      for (let i = at - 1; i >= 0; i--) if (rows[i].node.page.id === row.parentId) return { focus: i };
+      return null;
+    }
+  }
+  return null;
+}
+
+export function typeAhead(rows: TreeRow[], at: number, prefix: string, title: (row: TreeRow) => string): number | null {
+  const wanted = prefix.toLocaleLowerCase();
+  if (!wanted) return null;
+  const start = wanted.length > 1 ? at : at + 1;
+  for (let k = 0; k < rows.length; k++) {
+    const i = (start + k) % rows.length;
+    if (title(rows[i]).toLocaleLowerCase().startsWith(wanted)) return i;
+  }
+  return null;
+}
+
+export function rowWindow(count: number, rowHeight: number, top: number, height: number, overscan: number): [number, number] {
+  const first = Math.min(count, Math.max(0, Math.floor(top / rowHeight) - overscan));
+  const last = Math.min(count, Math.ceil((top + Math.max(height, 0)) / rowHeight) + overscan);
+  return [first, Math.max(first, last)];
+}

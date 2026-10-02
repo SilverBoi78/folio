@@ -343,8 +343,9 @@ pub async fn invite_page(
                 .unwrap_or_else(|| "You're invited".to_owned());
             format!(
                 "<h1>{by} {what}</h1>\
-                 <p>Open Folio, choose <strong>Add a server</strong>, and paste this page's address. \
-                 Folio signs you in or makes your account, and the workspace appears in the sidebar.</p>\
+                 <p>Open Folio, click the workspace name at the top of the sidebar, choose \
+                 <strong>Join with an invite link</strong>, and paste this page's address. \
+                 Folio signs you in or makes your account, and opens the workspace.</p>\
                  <p class=\"muted\">Server: {server}</p>"
             )
         }

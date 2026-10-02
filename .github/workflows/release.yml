@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  preflight:
+    name: Check the tag and signing setup
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches the version in Cargo.toml
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "folio-desktop") | .version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but Cargo.toml says $version. Bump the version first."
+            exit 1
+          fi
+      - name: Update signing is set up
+        env:
+          PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PUBLIC_KEY: ${{ vars.FOLIO_UPDATE_PUBKEY }}
+        run: |
+          if [ -z "$PRIVATE_KEY" ] || [ -z "$PUBLIC_KEY" ]; then
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY secret and the FOLIO_UPDATE_PUBKEY variable. CONTRIBUTING.md explains how."
+            exit 1
+          fi
+
+  desktop:
+    name: Installers (${{ matrix.name }})
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-22.04
+            bundles: appimage,deb
+          - name: Windows
+            os: windows-latest
+            bundles: nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev file
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Point the updater at this repository's releases
+        shell: bash
+        env:
+          PUBLIC_KEY: ${{ vars.FOLIO_UPDATE_PUBKEY }}
+          ENDPOINT: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
+        run: |
+          jq -n --arg key "$PUBLIC_KEY" --arg url "$ENDPOINT" \
+            '{bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: $key, endpoints: [$url]}}}' \
+            > "$RUNNER_TEMP/release.conf.json"
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tauriScript: npm run tauri
+          args: --bundles ${{ matrix.bundles }} --config ${{ runner.temp }}/release.conf.json
+          tagName: ${{ github.ref_name }}
+          releaseName: Folio ${{ github.ref_name }}
+          releaseBody: |
+            Download the installer for your system below:
+
+            - **Windows:** `Folio_…_x64-setup.exe`
+            - **Linux:** `Folio_…_amd64.AppImage` (any distribution), or `Folio_…_amd64.deb` (Debian, Ubuntu)
+            - **Server:** `folio-server-linux-x86_64` or `folio-server-linux-aarch64`, or the `ghcr.io` image. See docs/self-hosting.md.
+
+            Folio checks for updates once a day and offers to install them.
+          releaseDraft: true
+          includeUpdaterJson: true
+
+  server:
+    name: Server binary (${{ matrix.arch }})
+    needs: desktop
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p folio-server --target ${{ matrix.arch }}-unknown-linux-musl
+      - name: Attach it to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bin=target/${{ matrix.arch }}-unknown-linux-musl/release/folio-server
+          file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          cp "$bin" folio-server-linux-${{ matrix.arch }}
+          sha256sum folio-server-linux-${{ matrix.arch }} > folio-server-linux-${{ matrix.arch }}.sha256
+          gh release upload "$GITHUB_REF_NAME" folio-server-linux-${{ matrix.arch }} folio-server-linux-${{ matrix.arch }}.sha256 --clobber

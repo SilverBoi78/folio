@@ -2,27 +2,29 @@
   import { ChevronRight, Database, Ellipsis, FileText, LayoutTemplate, Plus } from '@lucide/svelte';
   import { tick } from 'svelte';
   import { getAppUi } from '../ui.svelte';
-  import type { TreeNode } from '../workspace/pages';
   import { displayTitle } from '../workspace/workspace.svelte';
-  import type { DropZone } from './tree';
-  import TreeItem from './TreeItem.svelte';
+  import type { DropZone, TreeRow } from './tree';
 
   interface Props {
-    node: TreeNode;
-    depth: number;
+    row: TreeRow;
+    top: number;
+    focusable: boolean;
+    onFocusRow: () => void;
   }
 
-  let { node, depth }: Props = $props();
+  let { row, top, focusable, onFocusRow }: Props = $props();
   const ui = getAppUi();
 
-  let page = $derived(node.page);
-  let hasChildren = $derived(node.children.length > 0);
+  let page = $derived(row.node.page);
+  let hasChildren = $derived(row.node.children.length > 0);
   let expanded = $derived(ui.expanded.has(page.id));
   let active = $derived(ui.currentId === page.id);
   let renaming = $derived(ui.renamingId === page.id);
   let dropZone = $derived(ui.drag && ui.drag.overId === page.id && ui.drag.id !== page.id ? ui.drag.zone : null);
+  let label = $derived(page.kind === 'template' ? `${displayTitle(page)} (template)` : displayTitle(page));
   let draft = $state('');
   let renameInput = $state<HTMLInputElement>();
+  let rowEl: HTMLDivElement;
   let menuButton: HTMLButtonElement;
 
   $effect(() => {
@@ -33,8 +35,10 @@
   });
 
   function finishRename(save: boolean) {
+    if (ui.renamingId !== page.id) return;
     if (save) ui.workspace.rename(page.id, draft.trim());
     ui.renamingId = null;
+    rowEl?.focus();
   }
 
   function zoneFor(e: DragEvent): DropZone {
@@ -65,134 +69,131 @@
     ui.drag = null;
   }
 
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'F2') {
-      e.preventDefault();
-      ui.renamingId = page.id;
-    } else if (e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      e.preventDefault();
-      ui.run(e.key === 'ArrowUp' ? 'up' : 'down', page.id);
-    } else if (e.key === 'ArrowRight' && hasChildren && !expanded) {
-      ui.toggleExpanded(page.id);
-    } else if (e.key === 'ArrowLeft' && expanded) {
-      ui.toggleExpanded(page.id);
-    }
-  }
-
   function openMenu(anchor: HTMLElement) {
     ui.menu = { pageId: page.id, anchor, inTree: true };
   }
 </script>
 
-<li role="treeitem" aria-selected={active} aria-expanded={hasChildren ? expanded : undefined} aria-level={depth + 1}>
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="row"
-    class:active
-    class:drop-before={dropZone === 'before'}
-    class:drop-inside={dropZone === 'inside'}
-    class:drop-after={dropZone === 'after'}
-    style:padding-left="{4 + depth * 14}px"
-    draggable={!renaming}
-    ondragstart={onDragStart}
-    ondragover={onDragOver}
-    ondragleave={() => ui.drag?.overId === page.id && (ui.drag.overId = null)}
-    ondrop={onDrop}
-    ondragend={() => (ui.drag = null)}
-    oncontextmenu={(e) => {
-      e.preventDefault();
-      openMenu(menuButton);
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<div
+  role="treeitem"
+  id="tree-row-{page.id}"
+  class="row"
+  class:active
+  class:drop-before={dropZone === 'before'}
+  class:drop-inside={dropZone === 'inside'}
+  class:drop-after={dropZone === 'after'}
+  style:top="{top}px"
+  style:padding-left="{4 + row.depth * 14}px"
+  aria-label={label}
+  aria-level={row.depth + 1}
+  aria-posinset={row.posinset}
+  aria-setsize={row.setsize}
+  aria-expanded={hasChildren ? expanded : undefined}
+  aria-selected={active}
+  aria-current={active ? 'page' : undefined}
+  tabindex={focusable ? 0 : -1}
+  data-page-id={page.id}
+  bind:this={rowEl}
+  draggable={!renaming && ui.canEdit}
+  onclick={() => !renaming && ui.open(page.id)}
+  ondblclick={() => ui.canEdit && !renaming && (ui.renamingId = page.id)}
+  onfocus={onFocusRow}
+  ondragstart={onDragStart}
+  ondragover={onDragOver}
+  ondragleave={() => ui.drag?.overId === page.id && (ui.drag.overId = null)}
+  ondrop={onDrop}
+  ondragend={() => (ui.drag = null)}
+  oncontextmenu={(e) => {
+    e.preventDefault();
+    openMenu(menuButton);
+  }}
+>
+  <button
+    class="twisty"
+    class:hidden={!hasChildren}
+    tabindex="-1"
+    aria-hidden="true"
+    onclick={(e) => {
+      e.stopPropagation();
+      ui.toggleExpanded(page.id);
     }}
+    ondblclick={(e) => e.stopPropagation()}
   >
+    <span class="chev" class:open={expanded}><ChevronRight size={14} /></span>
+  </button>
+
+  <span class="icon" aria-hidden="true"
+    >{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else if page.kind === 'template'}<LayoutTemplate
+        size={15}
+      />{:else}<FileText size={15} />{/if}</span
+  >
+  {#if renaming}
+    <input
+      class="rename"
+      aria-label="Page name"
+      bind:this={renameInput}
+      bind:value={draft}
+      onclick={(e) => e.stopPropagation()}
+      ondblclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finishRename(true);
+        else if (e.key === 'Escape') finishRename(false);
+      }}
+      onblur={() => finishRename(true)}
+    />
+  {:else}
+    <span class="title" class:untitled={!page.title.trim()}>{displayTitle(page)}</span>
+    {#if page.kind === 'template'}<span class="badge" title="Template" aria-hidden="true"><LayoutTemplate size={13} /></span>{/if}
+  {/if}
+
+  <span class="actions">
     <button
-      class="twisty"
-      class:hidden={!hasChildren}
+      class="act"
       tabindex="-1"
-      aria-label={expanded ? 'Collapse' : 'Expand'}
-      onclick={() => ui.toggleExpanded(page.id)}
+      aria-label="Page options"
+      title="Rename, move, delete… (Shift+F10)"
+      bind:this={menuButton}
+      onclick={(e) => {
+        e.stopPropagation();
+        openMenu(e.currentTarget);
+      }}
+      ondblclick={(e) => e.stopPropagation()}><Ellipsis size={15} /></button
     >
-      <span class="chev" class:open={expanded}><ChevronRight size={14} /></span>
-    </button>
-
-    {#if renaming}
-      <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else if page.kind === 'template'}<LayoutTemplate size={15} />{:else}<FileText size={15} />{/if}</span>
-      <input
-        class="rename"
-        aria-label="Page name"
-        bind:this={renameInput}
-        bind:value={draft}
-        onkeydown={(e) => {
-          if (e.key === 'Enter') finishRename(true);
-          else if (e.key === 'Escape') finishRename(false);
-        }}
-        onblur={() => finishRename(true)}
-      />
-    {:else}
-      <button
-        class="open"
-        aria-current={active ? 'page' : undefined}
-        onclick={() => ui.open(page.id)}
-        ondblclick={() => (ui.renamingId = page.id)}
-        onkeydown={onKeydown}
-      >
-        <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else if page.kind === 'template'}<LayoutTemplate size={15} />{:else}<FileText size={15} />{/if}</span>
-        <span class="title" class:untitled={!page.title.trim()}>{displayTitle(page)}</span>
-        {#if page.kind === 'template'}<span class="badge" title="Template"><LayoutTemplate size={13} /></span
-          ><span class="visually-hidden">(template)</span>{/if}
-      </button>
-    {/if}
-
-    <span class="actions">
-      <button
+    {#if ui.canEdit}<button
         class="act"
-        aria-label="Page options"
-        title="Rename, move, delete…"
-        bind:this={menuButton}
-        onclick={(e) => openMenu(e.currentTarget)}><Ellipsis size={15} /></button
-      >
-      <button
-        class="act"
+        tabindex="-1"
         aria-label={page.kind === 'database' ? 'Add a row' : 'Add a page inside'}
         title={page.kind === 'database' ? 'Add a row' : 'Add a page inside'}
-        onclick={() => ui.newPage(page.id)}><Plus size={15} /></button
-      >
-    </span>
-  </div>
-
-  {#if hasChildren && expanded}
-    <ul role="group">
-      {#each node.children as child (child.page.id)}
-        <TreeItem node={child} depth={depth + 1} />
-      {/each}
-    </ul>
-  {/if}
-</li>
+        onclick={(e) => {
+          e.stopPropagation();
+          ui.newPage(page.id);
+        }}
+        ondblclick={(e) => e.stopPropagation()}><Plus size={15} /></button
+      >{/if}
+  </span>
+</div>
 
 <style>
   .badge {
     display: grid;
     flex: none;
     place-items: center;
-    color: var(--faint);
-  }
-
-  li {
-    list-style: none;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
+    color: var(--muted);
   }
 
   .row {
-    position: relative;
+    position: absolute;
+    left: 0;
+    right: 0;
     display: flex;
     align-items: center;
-    gap: 2px;
-    min-height: var(--touch-min);
+    gap: 6px;
+    height: var(--row-height);
     padding-right: 4px;
     border-radius: var(--radius-item);
+    outline-offset: -2px;
   }
 
   .row:hover {
@@ -239,16 +240,17 @@
     flex: none;
     width: 20px;
     height: 24px;
+    margin-right: -4px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .twisty:hover {
     background: var(--hover);
-    color: var(--muted);
+    color: var(--fg);
   }
 
   .twisty.hidden {
@@ -264,32 +266,20 @@
     transform: rotate(90deg);
   }
 
-  .open {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    min-height: 28px;
-    padding: 0 4px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: inherit;
-    text-align: left;
-  }
-
   .icon {
     display: grid;
     place-items: center;
     flex: none;
     width: 18px;
+    margin-left: 4px;
     color: var(--muted);
     font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
     font-size: 15px;
   }
 
   .title {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -303,7 +293,6 @@
     flex: 1;
     min-width: 0;
     height: 26px;
-    margin-left: 4px;
     padding: 0 6px;
     border: 1px solid var(--accent);
     border-radius: var(--radius-sm);
@@ -315,11 +304,13 @@
     display: flex;
     flex: none;
     gap: 1px;
+    margin-left: auto;
     opacity: 0;
   }
 
   .row:hover .actions,
   .row:focus-within .actions,
+  .row:focus .actions,
   .row.active .actions {
     opacity: 1;
   }

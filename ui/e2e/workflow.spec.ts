@@ -1,6 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const tree = (page: Page) => page.getByRole('tree', { name: 'Pages' });
+const childrenOf = (page: Page, name: string) =>
+  tree(page)
+    .getByRole('treeitem')
+    .evaluateAll((rows, wanted) => {
+      const level = (r: Element) => Number(r.getAttribute('aria-level'));
+      const at = rows.findIndex((r) => r.getAttribute('aria-label') === wanted);
+      if (at < 0) return [];
+      const out: string[] = [];
+      for (const r of rows.slice(at + 1)) {
+        if (level(r) <= level(rows[at])) break;
+        if (level(r) === level(rows[at]) + 1) out.push(r.getAttribute('aria-label') ?? '');
+      }
+      return out;
+    }, name);
 const title = (page: Page) => page.getByRole('textbox', { name: 'Page title' });
 const editor = (page: Page) => page.getByLabel('Page content');
 const sidebar = (page: Page) => page.getByRole('complementary', { name: 'Sidebar' });
@@ -100,8 +114,7 @@ test('Today opens a daily note under Journal, and the calendar moves between day
   await page.getByRole('button', { name: /Jump to another day/ }).click();
   await page.getByRole('dialog', { name: 'Jump to a day' }).getByRole('button', { name: /Monday, September 28, 2026/ }).click();
   await expect(title(page)).toHaveValue('2026-09-28');
-  const journal = tree(page).getByRole('treeitem', { name: /Journal/ });
-  await expect(journal.getByRole('group').getByRole('button', { name: /^2026/ })).toHaveText(['2026-10-01', '2026-09-28']);
+  await expect.poll(() => childrenOf(page, 'Journal')).toEqual(['2026-10-01', '2026-09-28']);
 
   await page.getByRole('button', { name: 'Next daily note' }).click();
   await expect(title(page)).toHaveValue('2026-10-01');
@@ -120,16 +133,17 @@ test('Today opens a daily note under Journal, and the calendar moves between day
 
   await page.getByRole('button', { name: 'Today', exact: true }).click();
   await expect(title(page)).toHaveValue('2026-10-01');
-  await expect(journal.getByRole('group').getByRole('button', { name: /^2026/ })).toHaveText(['2026-10-02', '2026-10-01', '2026-09-28']);
+  await expect.poll(() => childrenOf(page, 'Journal')).toEqual(['2026-10-02', '2026-10-01', '2026-09-28']);
 });
 
 test('a page becomes a template, used from the sidebar and from /', async ({ page }) => {
   await page.goto('/?blank');
   await newPage(page, 'Standup {{date}}');
   await page.keyboard.type('Notes for {{title}}');
+  await tree(page).getByRole('treeitem', { name: /Standup/ }).hover();
   await tree(page).getByRole('treeitem', { name: /Standup/ }).getByRole('button', { name: 'Add a page inside' }).click();
   await title(page).fill('Agenda');
-  await tree(page).getByRole('button', { name: /^Standup/ }).click();
+  await tree(page).getByRole('treeitem', { name: /^Standup/ }).click();
   await page.getByRole('button', { name: 'Page options' }).last().click();
   await page.getByRole('menuitem', { name: 'Use as template' }).click();
   await expect(page.getByRole('note')).toContainText('This page is a template');
@@ -140,8 +154,7 @@ test('a page becomes a template, used from the sidebar and from /', async ({ pag
   await expect(title(page)).toHaveValue('Standup 2026-10-01');
   await expect(editor(page)).toHaveText('Notes for Standup 2026-10-01');
   await expect(page.getByRole('note')).toBeHidden();
-  const copy = tree(page).getByRole('treeitem', { name: /Standup 2026-10-01/ });
-  await expect(copy.getByRole('group').getByRole('button', { name: 'Agenda' })).toBeVisible();
+  await expect.poll(() => childrenOf(page, 'Standup 2026-10-01')).toEqual(['Agenda']);
 
   await newPage(page, 'Retro');
   await page.keyboard.type('/stand');
@@ -149,10 +162,9 @@ test('a page becomes a template, used from the sidebar and from /', async ({ pag
   await expect(slash.getByRole('option')).toHaveText([/Standup \{\{date\}\}/]);
   await page.keyboard.press('Enter');
   await expect(editor(page)).toHaveText('Notes for Retro');
-  const retro = tree(page).getByRole('treeitem', { name: /Retro/ });
-  await expect(retro.getByRole('group').getByRole('button', { name: 'Agenda' })).toBeVisible();
+  await expect.poll(() => childrenOf(page, 'Retro')).toEqual(['Agenda']);
 
-  await tree(page).getByRole('button', { name: /^Standup \{\{date\}\}/ }).click();
+  await tree(page).getByRole('treeitem', { name: /^Standup \{\{date\}\}/ }).click();
   await page.getByRole('note').getByRole('button', { name: 'Stop using as template' }).click();
   await expect(page.getByRole('note')).toBeHidden();
   await page.getByRole('button', { name: 'New from template' }).click();

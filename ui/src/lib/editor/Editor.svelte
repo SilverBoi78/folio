@@ -38,12 +38,14 @@
   import type { Node as PMNode } from '@tiptap/pm/model';
   import { Selection } from '@tiptap/pm/state';
   import type { SuggestionProps } from '@tiptap/suggestion';
+  import { yCursorPlugin, yCursorPluginKey } from '@tiptap/y-tiptap';
   import { getAllContexts, mount, onDestroy, onMount, unmount, untrack, type Component } from 'svelte';
   import Calendar from '../components/Calendar.svelte';
   import { addDays, today, type DateChoice } from '../dates';
   import DatabaseView from '../database/DatabaseView.svelte';
   import Popover from '../database/Popover.svelte';
   import type { Backend } from '../backend';
+  import { inkOn, type Presence } from '../sync/presence.svelte';
   import { blockAt, deleteBlock, duplicateBlock, insertParagraphAfter, moveBlock } from './blockActions';
   import { editorExtensions } from './extensions';
   import { IMAGE_TYPES } from './image';
@@ -66,6 +68,7 @@
     isTemplate: boolean;
     onOpenTag: (tag: string) => void;
     editable: boolean;
+    presence?: Presence | null;
     onExitTop?: () => void;
   }
 
@@ -81,6 +84,7 @@
     isTemplate,
     onOpenTag,
     editable,
+    presence = null,
     onExitTop,
   }: Props = $props();
   const contexts = getAllContexts();
@@ -340,12 +344,44 @@
       onTransaction: () => tick++,
     });
     editor = ed;
+    const stopReady = backend.onAttachmentReady((id) => {
+      for (const img of host.querySelectorAll<HTMLImageElement>(`img[data-attachment="${CSS.escape(id)}"]`)) {
+        img.src = `${backend.attachmentUrl(id)}?r=${Date.now()}`;
+      }
+    });
+    return stopReady;
   });
 
   onDestroy(() => {
     clearTimeout(noticeTimer);
     editor?.destroy();
   });
+
+  $effect(() => {
+    const ed = editor;
+    const awareness = presence?.awareness;
+    if (!ed || !awareness) return;
+    untrack(() => ed.registerPlugin(yCursorPlugin(awareness, { cursorBuilder: buildCaret, selectionBuilder: buildSelection })));
+    return () => {
+      if (!ed.isDestroyed) untrack(() => ed.unregisterPlugin(yCursorPluginKey));
+    };
+  });
+
+  function buildCaret(user: { name?: string; color?: string }): HTMLElement {
+    const caret = document.createElement('span');
+    caret.className = 'collab-caret';
+    caret.style.setProperty('--who', user.color ?? 'var(--accent)');
+    if (user.color) caret.style.setProperty('--who-ink', inkOn(user.color));
+    const label = document.createElement('span');
+    label.className = 'collab-label';
+    label.textContent = user.name ?? '';
+    caret.append(label);
+    return caret;
+  }
+
+  function buildSelection(user: { color?: string }) {
+    return { class: 'collab-selection', style: `--who: ${user.color ?? 'var(--accent)'}` };
+  }
 
   $effect(() => {
     editor?.setEditable(editable);

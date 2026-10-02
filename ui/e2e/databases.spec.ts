@@ -119,7 +119,7 @@ test('board cards move between columns by dragging and from the keyboard', async
   await expect(page.getByRole('button', { name: 'Status of Laundry' })).toHaveText('Done');
   await expect(rowNames(page)).toHaveText(['Dishes', 'Laundry', 'Plants']);
 
-  await tree(page).getByRole('button', { name: 'Chores', exact: true }).click();
+  await tree(page).getByRole('treeitem', { name: 'Chores', exact: true }).click();
   await page.getByRole('button', { name: 'Open Laundry' }).click();
   await expect(page.getByRole('region', { name: 'Properties' }).getByRole('button', { name: 'Status', exact: true })).toHaveText(
     'Done',
@@ -145,7 +145,7 @@ test('/database puts a database inside a page', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('');
   await page.getByRole('textbox', { name: 'Page title' }).fill('Projects');
   await expect(rowNames(page)).toHaveText(['Garden']);
-  await tree(page).getByRole('button', { name: 'Home', exact: true }).click();
+  await tree(page).getByRole('treeitem', { name: 'Home', exact: true }).click();
   await expect(inline.getByRole('button', { name: /Projects/ })).toBeVisible();
   await expect(inline.locator('[data-row] .title-text')).toHaveText(['Garden']);
 });
@@ -158,7 +158,7 @@ test('a 500-row database scrolls smoothly', async ({ page }) => {
       500,
     ),
   );
-  await tree(page).getByRole('button', { name: 'Big list', exact: true }).click();
+  await tree(page).getByRole('treeitem', { name: 'Big list', exact: true }).click();
   await expect(page.locator('[data-row]')).toHaveCount(500);
   await expect(rowNames(page).first()).toHaveText('Item 001');
 

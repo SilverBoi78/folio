@@ -1,6 +1,6 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
-import type { TagCount, TaskEntry } from './backend';
+import type { Folio, TagCount, TaskEntry, WorkspaceInfo } from './backend';
 import { dropTarget, stepTarget, type DropZone } from './components/tree';
 import { today } from './dates';
 import { normalizeTag } from './index/tags';
@@ -15,6 +15,19 @@ const RECENT_KEY = 'folio.recent';
 const RECENT_LIMIT = 30;
 const TOAST_MS = 4000;
 const KEY = Symbol('app-ui');
+const READ_ONLY = 'You can only view this workspace.';
+
+export type Dialog =
+  | { kind: 'sign-in' }
+  | { kind: 'invite'; link?: string }
+  | { kind: 'new-workspace' }
+  | { kind: 'share' };
+
+export interface AppUiOptions {
+  folio?: Folio | null;
+  workspaces?: () => WorkspaceInfo[];
+  switchTo?: (id: string) => Promise<void>;
+}
 
 export type PageAction =
   | 'add-subpage'
@@ -37,7 +50,7 @@ export type PageAction =
 
 export class AppUi {
   currentId = $state<string | null>(null);
-  expanded = new SvelteSet<string>(readJson<string[]>(EXPANDED_KEY) ?? []);
+  expanded: SvelteSet<string>;
   renamingId = $state<string | null>(null);
   menu = $state<{ pageId: string; anchor: HTMLElement; inTree: boolean } | null>(null);
   iconPicker = $state<{ pageId: string; anchor: HTMLElement } | null>(null);
@@ -46,7 +59,7 @@ export class AppUi {
   focusBodyFor = $state<string | null>(null);
   revealTask = $state<{ pageId: string; position: number } | null>(null);
   tasksOpen = $state(false);
-  recent = $state<string[]>(readJson<string[]>(RECENT_KEY) ?? []);
+  recent = $state<string[]>([]);
   palette = $state<'pages' | 'commands' | null>(null);
   searchQuery = $state<string | null>(null);
   tags = $state.raw<TagCount[]>([]);
@@ -54,30 +67,62 @@ export class AppUi {
   taggedPages = $state.raw<string[]>([]);
   toast = $state<string | null>(null);
   sidebarRequests = $state(0);
+  dialog = $state<Dialog | null>(null);
+  readonly folio: Folio | null;
+  readonly #workspaces: () => WorkspaceInfo[];
+  readonly #switchTo: (id: string) => Promise<void>;
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   #indexRequest = 0;
   #daily: Promise<void> | null = null;
 
-  constructor(readonly workspace: Workspace) {
-    const last = readJson<string>(LAST_PAGE_KEY);
+  constructor(
+    readonly workspace: Workspace,
+    { folio = null, workspaces = () => [workspace.info], switchTo = async () => {} }: AppUiOptions = {},
+  ) {
+    this.folio = folio;
+    this.#workspaces = workspaces;
+    this.#switchTo = switchTo;
+    this.expanded = new SvelteSet<string>(readJson<string[]>(workspace.storageKey(EXPANDED_KEY)) ?? []);
+    this.recent = readJson<string[]>(workspace.storageKey(RECENT_KEY)) ?? [];
+    const last = readJson<string>(workspace.storageKey(LAST_PAGE_KEY));
     const usable = (id: string | null) => !!id && workspace.byId.has(id);
     this.currentId = usable(last) ? last : (workspace.tree[0]?.page.id ?? null);
+    workspace.presence?.set('page', this.currentId);
+  }
+
+  get workspaces(): WorkspaceInfo[] {
+    return this.#workspaces();
+  }
+
+  get canEdit(): boolean {
+    return this.workspace.canEdit;
+  }
+
+  switchTo(id: string): Promise<void> {
+    return this.#switchTo(id);
+  }
+
+  guard(): boolean {
+    if (!this.workspace.canEdit) this.notify(READ_ONLY);
+    return this.workspace.canEdit;
   }
 
   open(id: string | null) {
     this.currentId = id;
     this.searchQuery = null;
     this.tasksOpen = false;
+    this.workspace.presence?.set('page', id);
     if (id) {
       for (const a of this.workspace.ancestors(id)) this.expanded.add(a.id);
       this.#saveExpanded();
       this.recent = [id, ...this.recent.filter((r) => r !== id)].slice(0, RECENT_LIMIT);
-      writeJson(RECENT_KEY, this.recent);
+      writeJson(this.workspace.storageKey(RECENT_KEY), this.recent);
     }
-    writeJson(LAST_PAGE_KEY, id);
+    writeJson(this.workspace.storageKey(LAST_PAGE_KEY), id);
   }
 
   createTitled(title: string, parentId: string | null = null): string {
+    if (!this.guard()) return '';
     const id = this.workspace.create(parentId, undefined, title.trim());
     if (parentId) {
       this.expanded.add(parentId);
@@ -104,6 +149,7 @@ export class AppUi {
   }
 
   async setTaskDone(task: TaskEntry, checked: boolean): Promise<boolean> {
+    if (!this.guard()) return false;
     try {
       const synced = await SyncedDoc.open(this.workspace.backend, task.pageId);
       try {
@@ -119,6 +165,12 @@ export class AppUi {
   }
 
   openDaily(date = today()): Promise<void> {
+    if (!this.workspace.canEdit) {
+      const existing = this.workspace.dailyNotes.get(date);
+      if (existing) this.open(existing);
+      else this.notify(`There's no daily note for ${date}, and you can only view this workspace.`);
+      return Promise.resolve();
+    }
     this.#daily ??= (async () => {
       try {
         const id = await this.workspace.createDailyNote(date);
@@ -139,6 +191,7 @@ export class AppUi {
   }
 
   async newFromTemplate(templateId: string, parentId: string | null = null): Promise<string | null> {
+    if (!this.guard()) return null;
     try {
       const id = await this.workspace.createFromTemplate(templateId, { parentId });
       if (parentId) this.expanded.add(parentId);
@@ -173,6 +226,15 @@ export class AppUi {
     }
   }
 
+  async rebuildIndex() {
+    try {
+      await this.workspace.backend.rebuildIndex();
+      this.notify('Search index rebuilt.');
+    } catch (e) {
+      this.notify(`Couldn't rebuild the search index: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   notify(message: string) {
     this.toast = message;
     clearTimeout(this.#toastTimer);
@@ -180,6 +242,7 @@ export class AppUi {
   }
 
   newPage(parentId: string | null = null) {
+    if (!this.guard()) return;
     const id = this.workspace.create(parentId);
     if (parentId) this.expanded.add(parentId);
     this.open(id);
@@ -187,6 +250,7 @@ export class AppUi {
   }
 
   async newDatabase(parentId: string | null = null, open = true): Promise<string | null> {
+    if (!this.guard()) return null;
     try {
       const id = await this.workspace.createDatabase(parentId);
       if (parentId) {
@@ -216,6 +280,7 @@ export class AppUi {
   }
 
   drop(dragId: string, targetId: string | null, zone: DropZone) {
+    if (!this.guard()) return;
     const target =
       targetId === null ? { parentId: null, index: Infinity } : dropTarget(this.workspace.tree, dragId, targetId, zone);
     if (!target) return;
@@ -228,6 +293,7 @@ export class AppUi {
   async run(action: PageAction, pageId: string, anchor?: HTMLElement) {
     const ws = this.workspace;
     this.menu = null;
+    if (!READ_ONLY_ACTIONS.includes(action) && !this.guard()) return;
     switch (action) {
       case 'add-subpage':
         this.newPage(pageId);
@@ -291,9 +357,11 @@ export class AppUi {
   }
 
   #saveExpanded() {
-    writeJson(EXPANDED_KEY, [...this.expanded]);
+    writeJson(this.workspace.storageKey(EXPANDED_KEY), [...this.expanded]);
   }
 }
+
+export const READ_ONLY_ACTIONS: PageAction[] = ['export-markdown', 'export-html', 'print'];
 
 export function setAppUi(ui: AppUi) {
   setContext(KEY, ui);

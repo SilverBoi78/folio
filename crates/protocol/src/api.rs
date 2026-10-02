@@ -77,7 +77,7 @@ pub struct WorkspaceSummary {
     pub role: Role,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Me {
     pub user: User,
     pub workspaces: Vec<WorkspaceSummary>,

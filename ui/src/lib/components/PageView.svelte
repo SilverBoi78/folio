@@ -7,6 +7,7 @@
   import Editor from '../editor/Editor.svelte';
   import type { LinkItem, PageDirectory } from '../editor/pageLink';
   import { rankPages } from '../search/pageSearch';
+  import { Presence } from '../sync/presence.svelte';
   import { SyncedDoc, type SaveState } from '../sync/SyncedDoc';
   import { getAppUi } from '../ui.svelte';
   import { dailyNoteDate } from '../workspace/journal';
@@ -26,6 +27,7 @@
   const ui = getAppUi();
 
   let synced = $state.raw<SyncedDoc | null>(null);
+  let presence = $state.raw<Presence | null>(null);
   let loadError = $state<string | null>(null);
   let titleEl = $state<HTMLTextAreaElement>();
   let titleMirror = $state('');
@@ -72,6 +74,7 @@
   let isJournal = $derived(ui.workspace.journalId === pageId);
   let trashed = $derived(ui.workspace.isTrashed(pageId));
   let trashedHere = $derived(page?.trashedAt != null);
+  let locked = $derived(trashed || !ws.canEdit);
 
   onMount(() => {
     let cancelled = false;
@@ -85,6 +88,12 @@
         synced = doc;
         onDoc(doc);
         unsubscribe = doc.onSaveState((s) => onSaveState(s));
+        if (ws.me) {
+          return Presence.open(backend, pageId, doc.doc, ws.me, ws.syncStatus).then((p) => {
+            if (cancelled) p.close();
+            else presence = p;
+          });
+        }
       })
       .catch((e) => (loadError = e instanceof Error ? e.message : String(e)));
     return () => {
@@ -92,8 +101,13 @@
       unsubscribe();
       onDoc(null);
       onSaveState('saved');
+      presence?.close();
       void synced?.close();
     };
+  });
+
+  $effect(() => {
+    presence?.onStatus(ws.syncStatus);
   });
 
   $effect(() => {
@@ -181,8 +195,10 @@
     <div class="banner" role="status">
       {#if trashedHere}
         <span>This page is in the trash.</span>
-        <button onclick={() => ui.run('restore', pageId)}><RotateCcw size={14} />Restore</button>
-        <button class="danger" onclick={() => ui.run('delete-forever', pageId)}><Trash size={14} />Delete forever</button>
+        {#if ws.canEdit}
+          <button onclick={() => ui.run('restore', pageId)}><RotateCcw size={14} />Restore</button>
+          <button class="danger" onclick={() => ui.run('delete-forever', pageId)}><Trash size={14} />Delete forever</button>
+        {/if}
       {:else}
         <span>This page is in the trash with the page it's inside.</span>
       {/if}
@@ -193,8 +209,10 @@
         ><LayoutTemplate size={15} />This page is a template. <code>{'{{date}}'}</code>, <code>{'{{time}}'}</code> and
         <code>{'{{title}}'}</code> are filled in when you use it.</span
       >
-      <button onclick={() => ui.run('use-template', pageId)}>New page from this template</button>
-      <button onclick={() => ui.run('unmake-template', pageId)}><Undo2 size={14} />Stop using as template</button>
+      {#if ws.canEdit}
+        <button onclick={() => ui.run('use-template', pageId)}>New page from this template</button>
+        <button onclick={() => ui.run('unmake-template', pageId)}><Undo2 size={14} />Stop using as template</button>
+      {/if}
     </div>
   {:else if !isTemplate && insideTemplate(ws.byId, pageId)}
     <div class="banner template" role="note">
@@ -212,11 +230,11 @@
           class="page-icon"
           aria-label="Change icon"
           title="Change icon"
-          disabled={trashed}
+          disabled={locked}
           bind:this={iconButton}
           onclick={() => iconButton && (ui.iconPicker = { pageId, anchor: iconButton })}>{page.icon}</button
         >
-      {:else if !trashed}
+      {:else if !locked}
         <button
           class="add-icon"
           bind:this={iconButton}
@@ -224,13 +242,13 @@
           ><SmilePlus size={15} />Add icon</button
         >
       {/if}
-      <div class="title-wrap" data-value="{titleMirror} ">
+      <h1 class="title-wrap" data-value="{titleMirror} " aria-label={titleMirror.trim() || 'Untitled'}>
         <textarea
           class="title"
           rows="1"
           placeholder="Untitled"
           aria-label="Page title"
-          readonly={trashed}
+          readonly={locked}
           bind:this={titleEl}
           oninput={onTitleInput}
           onkeydown={onTitleKeydown}
@@ -239,16 +257,16 @@
             typedAhead = '';
           }}
         ></textarea>
-      </div>
+      </h1>
     </div>
 
     {#if loadError}
       <p class="error" role="alert">This page couldn't be opened: {loadError}</p>
     {:else if synced && isDatabase}
-      <DatabaseView databaseId={pageId} readonly={trashed} {synced} />
+      <DatabaseView databaseId={pageId} readonly={locked} {synced} />
     {:else if synced}
       {#if database}
-        <RowProperties databaseId={database} {pageId} {synced} readonly={trashed} />
+        <RowProperties databaseId={database} {pageId} {synced} readonly={locked} />
       {/if}
       <Editor
         bind:this={editor}
@@ -262,7 +280,8 @@
         {insertTemplate}
         isTemplate={isTemplate || insideTemplate(ws.byId, pageId)}
         onOpenTag={(tag) => ui.filterByTag(tag)}
-        editable={!trashed}
+        editable={!locked}
+        {presence}
         onExitTop={() => titleEl?.focus()}
       />
       <Backlinks {pageId} />
@@ -329,14 +348,22 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-sm);
-    opacity: 0.6;
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease);
   }
 
   .head:hover .add-icon,
+  .head:focus-within .add-icon,
   .add-icon:focus-visible {
     opacity: 1;
+  }
+
+  @media (hover: none) {
+    .add-icon {
+      opacity: 1;
+    }
   }
 
   .add-icon:hover {
@@ -346,6 +373,8 @@
 
   .title-wrap {
     display: grid;
+    margin: 0;
+    font: inherit;
   }
 
   .title-wrap::after {

@@ -1,0 +1,141 @@
+# How Folio is built
+
+This is a map for people changing Folio's code. Why each choice was made is recorded in the decision
+log at the bottom of [PLAN.md](../PLAN.md); the details of the editor's document format are in
+[schema.md](schema.md), and the server's API and sync frames in [protocol.md](protocol.md).
+
+## The pieces
+
+```
+ ┌──────────────────────── desktop app (one process) ─────────────────────────┐
+ │                                                                            │
+ │  ui/  Svelte 5 + TipTap            apps/desktop/src-tauri  (Tauri 2)       │
+ │  ┌──────────────────────┐   IPC    ┌───────────────────────────────────┐   │
+ │  │ Y.Doc per open page  │◄────────►│ commands, accounts, workspaces,   │   │
+ │  │ + the workspace meta │  binary  │ mirror writer, updater            │   │
+ │  │ doc (page tree)      │  Yjs     └──────┬──────────────────┬─────────┘   │
+ │  └──────────────────────┘ updates         │                  │             │
+ │                                    crates/core          crates/sync        │
+ │                                    DocHub → DocStore    one engine per     │
+ │                                    (SQLite per          account: WebSocket │
+ │                                    workspace), index,   + REST client      │
+ │                                    Markdown, HTML       │                  │
+ └───────────────────────────────────────────────────────────┼────────────────┘
+                                                             │ wss://…/api/v1/sync
+                                                    crates/server (folio-server)
+                                                    axum + SQLite, no docs in memory
+```
+
+`crates/protocol` holds what client and server say to each other (sync frames, REST types, version
+numbers) and is shared by both sides.
+
+Two rules keep the layers honest:
+
+1. `crates/core` and `crates/sync` never depend on Tauri. Everything desktop-only lives in
+   `apps/desktop`. A future web or mobile app reuses the crates.
+2. The UI talks to the backend only through `ui/src/lib/backend/Backend.ts` (one workspace) and the
+   `Folio` interface in the same file (accounts and the list of workspaces). `TauriBackend.ts` calls
+   Rust; `MockBackend.ts` keeps everything in memory, and is what `npm run dev -w ui`, vitest and
+   Playwright use.
+
+## Documents
+
+Every page is a Yjs document. So is each workspace's **meta doc**, whose id is the workspace id and
+which holds the page tree: a `pages` map with one nested map per page (title, icon, parent, order,
+kind, created, trashed) and a `settings` map. Database schemas and views live in the database page's
+own doc; a row's values live in the row's doc. [schema.md](schema.md) has the full layout.
+
+Yjs is the source of truth. Everything else (search, backlinks, tags, tasks, database queries, the
+Markdown mirror) is derived from the documents and can be rebuilt.
+
+## What happens when you type
+
+1. TipTap edits the page's `Y.Doc` through y-prosemirror.
+2. `SyncedDoc` (`ui/src/lib/sync/SyncedDoc.ts`) sends the Yjs update to Rust right away. Updates made
+   while one is in flight are merged into the next send, so nothing waits on a timer.
+3. `apply_update` hands it to the workspace's `DocHub` (`crates/core/src/hub.rs`), which:
+   - appends it to `doc_updates` and queues the doc for indexing, in one SQLite transaction;
+   - forwards it to the other subscribers of that doc (another window, the sync engine);
+   - remembers the doc as dirty.
+4. A background thread (`spawn_background` in `apps/desktop/src-tauri/src/lib.rs`) ticks every 250ms:
+   - it **compacts** a doc's log into one snapshot after 3 seconds without writes (or at 200
+     entries, or on quit);
+   - it **indexes** docs 400ms after they go quiet, then tells the UI with an `index-changed` event;
+   - it writes the **Markdown mirror** 1s after the last change, at most 5s after the first.
+5. If the workspace is shared, the sync engine sees the update through the hub's observer and sends
+   it to the server, which stores it, relays it to everyone else in the workspace and answers
+   `saved`.
+
+## Storage
+
+Each workspace is its own SQLite file: `folio.db` for the private notes, and
+`accounts/<account>/<workspace>.db` for each shared workspace. Images are files named by their BLAKE3
+hash under `attachments/`, shared by all workspaces on the device.
+
+| Table | What's in it |
+|---|---|
+| `docs`, `doc_updates` | each doc's snapshot plus the updates since; loading a doc replays both |
+| `settings` | per-store values such as the local workspace id and the index version |
+| `index_queue` | docs whose index entries are out of date |
+| `pages_idx`, `links`, `tags`, `tasks`, `props_idx`, `fts` | the derived index |
+| `synced_attachments` | images known to be on the server |
+
+Migrations are in `crates/core/migrations` and run on open. Changing what the indexer extracts needs
+only a bump of `INDEX_VERSION` in `store.rs`: a mismatch clears the index and re-queues every doc.
+
+**Crash safety.** SQLite runs in WAL mode. Every store is opened through `DocStore::open_checked`,
+which runs `PRAGMA quick_check` (about 80ms for a 10,000-page workspace). If the file is damaged, it
+copies every row of `docs`, `doc_updates`, `settings` and `synced_attachments` it can still read, and
+whose Yjs bytes still decode, into a fresh file. Then it moves the damaged one aside as
+`….damaged-<time>` and re-queues everything for indexing; the index is never copied, since it can be
+rebuilt. The app shows what happened once the notes are open. Files outside SQLite (images, the mirror,
+`accounts.json`) are written to a temporary file that is flushed to disk, then renamed over the old one
+(`folio_core::fsutil::write_atomic`). Images are checked against their hash when read, and stored again
+if a damaged copy is found.
+
+## The UI
+
+`App.svelte` asks `Folio` for the workspaces and opens one as a `Workspace`
+(`ui/src/lib/workspace/workspace.svelte.ts`). That class holds the meta doc and derives the page
+list, the tree, trash, templates and daily notes from it. `AppUi` (`ui/src/lib/ui.svelte.ts`) holds
+what's on screen: the current page, expanded rows, menus and dialogs. Switching workspaces remounts
+`Shell.svelte` with a new `Workspace`, so nothing from one workspace can be written to another.
+
+The sidebar's page list is virtualized (`PageTree.svelte`): it renders only the rows near the
+viewport, so a workspace with 10,000 pages starts as fast as one with ten. It is a single ARIA
+`tree` with one tab stop and arrow-key navigation.
+
+Long pages stay fast because top-level blocks use `content-visibility: auto`, so the browser skips
+layout and painting for blocks that are off screen.
+
+## Sync
+
+`crates/sync` runs one `Engine` per signed-in account. It keeps one WebSocket open to the server and
+subscribes to every doc in each of the account's workspaces, so search, tasks and the mirror stay
+complete on every device. On connect it exchanges state vectors for every doc: whatever either side
+is missing is sent, which is also how edits made offline or while the app was closed reach the server.
+There is no separate offline queue; the local store is the queue.
+
+Presence (cursors, who's on which page) is Yjs awareness, sent over the same socket and never stored.
+
+The server (`crates/server`) keeps no documents in memory. It checks each update against the sender's
+role, appends it to its own log, relays the bytes to the other subscribers, and compacts in the
+background. See [protocol.md](protocol.md).
+
+## Updates and releases
+
+The desktop app uses the Tauri updater plugin. Builds made locally or by CI ship with an empty update
+key and endpoint, so they never check for updates. The release workflow
+(`.github/workflows/release.yml`) fills both in, signs the installers, and attaches `latest.json` to
+a draft GitHub release. [CONTRIBUTING.md](../CONTRIBUTING.md) explains how to make a release.
+
+## Tests
+
+| Where | What |
+|---|---|
+| `crates/*/src` and `crates/*/tests` | Rust unit and integration tests. Server and sync tests run a real `folio-server` on a random port with real WebSockets. |
+| `crates/core/fixtures` | Files shared by the Rust and TypeScript tests (the golden page, queries, tree cycles), so both sides agree. |
+| `crates/core/tests/perf.rs` | Timing of a 10,000-page store. Ignored by default. |
+| `ui/src/**/*.test.ts` | vitest unit tests. |
+| `ui/e2e` | Playwright against a production build with `MockBackend`: flows, an axe accessibility audit of every view, color contrast in every theme, and performance budgets (`perf.spec.ts`). |
+| `apps/desktop/src-tauri/src/lib.rs` | IPC tests through Tauri's mock runtime, including the desktop commands against a live server. |

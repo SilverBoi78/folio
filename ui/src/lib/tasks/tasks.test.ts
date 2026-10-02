@@ -91,7 +91,7 @@ describe('tasks', () => {
 
   it('come from the mock index with their due dates, skipping templates', async () => {
     const backend = new MockBackend();
-    const ws = await backend.localWorkspace();
+    const ws = await backend.workspace();
     const meta = new Y.Doc();
     createPage(meta, { id: 'p1', title: 'Chores' });
     createPage(meta, { id: 'tpl', title: 'Template', kind: 'template' });

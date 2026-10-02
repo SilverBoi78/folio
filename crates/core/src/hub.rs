@@ -6,6 +6,8 @@ use crate::{DocStore, Error, Result};
 
 pub type Listener = Box<dyn Fn(&[u8]) -> bool + Send>;
 
+pub type Observer = Box<dyn Fn(&str, &[u8], Option<&str>) + Send>;
+
 pub const DEFAULT_IDLE_COMPACTION: Duration = Duration::from_secs(3);
 
 pub const DEFAULT_INDEX_DELAY: Duration = Duration::from_millis(400);
@@ -23,6 +25,7 @@ pub struct DocHub {
     unindexed: HashMap<String, Instant>,
     changed: HashSet<String>,
     queue_loaded: bool,
+    observer: Option<Observer>,
 }
 
 impl DocHub {
@@ -34,11 +37,16 @@ impl DocHub {
             unindexed: HashMap::new(),
             changed: HashSet::new(),
             queue_loaded: false,
+            observer: None,
         }
     }
 
     pub fn store(&self) -> &DocStore {
         &self.store
+    }
+
+    pub fn set_observer(&mut self, observer: Option<Observer>) {
+        self.observer = observer;
     }
 
     pub fn open(&mut self, doc_id: &str, subscriber: &str, listener: Listener) -> Result<Vec<u8>> {
@@ -95,6 +103,9 @@ impl DocHub {
             if subs.is_empty() {
                 self.subscribers.remove(doc_id);
             }
+        }
+        if let Some(observer) = &self.observer {
+            observer(doc_id, update, origin);
         }
         Ok(())
     }
@@ -397,6 +408,32 @@ mod tests {
         let (listener, _) = recorder();
         let state = hub.open(ID, "editor", listener).unwrap();
         assert_eq!(text_of_state(&state), "folded and logged");
+    }
+
+    #[test]
+    fn the_observer_sees_every_stored_update_with_its_origin() {
+        let mut hub = hub();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        hub.set_observer(Some(Box::new(move |doc, update, origin| {
+            sink.lock()
+                .unwrap()
+                .push((doc.to_owned(), update.to_vec(), origin.map(str::to_owned)));
+        })));
+        let update = update_with_text("x");
+        hub.apply_update(ID, &update, Some("editor")).unwrap();
+        hub.apply_update(ID, &update, None).unwrap();
+        assert!(hub.apply_update(ID, &[0xff], None).is_err());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                (ID.to_owned(), update.clone(), Some("editor".to_owned())),
+                (ID.to_owned(), update, None),
+            ]
+        );
+        hub.set_observer(None);
+        hub.apply_update(ID, &update_with_text("y"), None).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
     #[test]

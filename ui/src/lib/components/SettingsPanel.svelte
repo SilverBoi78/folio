@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { Check, FolderInput, FolderOpen, FolderSync, X } from '@lucide/svelte';
+  import { Check, Download, FolderInput, FolderOpen, FolderSync, Keyboard, Link2, RefreshCw, Server, X } from '@lucide/svelte';
+  import { getUpdates } from '../updates.svelte';
   import { onMount } from 'svelte';
   import type { AppearanceStore } from '../appearance.svelte';
   import type { Accent, EditorWidth, Style, TextSize, ThemePreference } from '../appearance';
-  import type { AppInfo, MirrorStatus } from '../backend';
+  import type { AccountInfo, AppInfo, MirrorStatus } from '../backend';
+  import { describeSync } from '../sync/status';
   import { exportWorkspace, importFolder, message, plural } from '../portability';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
@@ -12,9 +14,10 @@
     appearance: AppearanceStore;
     info: AppInfo | null;
     onClose: () => void;
+    onShowShortcuts: () => void;
   }
 
-  let { appearance, info, onClose }: Props = $props();
+  let { appearance, info, onClose, onShowShortcuts }: Props = $props();
 
   const styles: { id: Style; name: string; blurb: string }[] = [
     { id: 'graphite', name: 'Graphite', blurb: 'Sharp and focused' },
@@ -58,6 +61,29 @@
   let mirror = $state<MirrorStatus | null>(null);
   let mirrorBusy = $state(false);
   let now = $state(Date.now());
+  let accounts = $state.raw<AccountInfo[]>([]);
+  let signingOut = $state<string | null>(null);
+  let rebuilding = $state(false);
+  const updates = getUpdates();
+  let updateLine = $derived.by(() => {
+    if (!updates) return '';
+    switch (updates.phase) {
+      case 'checking':
+        return 'Checking…';
+      case 'current':
+        return 'You have the newest version.';
+      case 'available':
+        return `Folio ${updates.found?.version} is ready to install.`;
+      case 'downloading':
+        return `Downloading Folio ${updates.found?.version}…`;
+      case 'installing':
+        return 'Installing. Folio will restart on its own.';
+      case 'failed':
+        return `Couldn't check: ${updates.error}`;
+      default:
+        return '';
+    }
+  });
 
   let mirrorLine = $derived.by(() => {
     if (!mirror?.folder) return '';
@@ -74,11 +100,51 @@
       .catch(() => (mirror = null));
     const stop = backend.onMirrorStatus((s) => (mirror = s));
     const timer = setInterval(() => (now = Date.now()), 15_000);
+    const loadAccounts = () =>
+      ui.folio
+        ?.accounts()
+        .then((list) => (accounts = list))
+        .catch(() => (accounts = []));
+    void loadAccounts();
+    const stopAccounts = ui.folio?.onAccountsChanged(() => void loadAccounts()) ?? (() => {});
     return () => {
       stop();
+      stopAccounts();
       clearInterval(timer);
     };
   });
+
+  async function rebuildIndex() {
+    rebuilding = true;
+    try {
+      await ui.rebuildIndex();
+    } finally {
+      rebuilding = false;
+    }
+  }
+
+  function openDialog(kind: 'sign-in' | 'invite') {
+    onClose();
+    ui.dialog = { kind };
+  }
+
+  async function signOut(account: AccountInfo) {
+    if (signingOut !== account.id) {
+      signingOut = account.id;
+      return;
+    }
+    signingOut = null;
+    try {
+      await ui.folio?.signOut(account.id);
+      ui.notify(`Signed out of ${account.serverName}.`);
+    } catch (e) {
+      ui.notify(`Couldn't sign out: ${message(e)}`);
+    }
+  }
+
+  function sharedCount(account: AccountInfo): number {
+    return ui.workspaces.filter((w) => w.accountId === account.id).length;
+  }
 
   async function chooseMirror() {
     mirrorBusy = true;
@@ -135,7 +201,48 @@
     <h2 id="settings-title">Settings</h2>
     <button class="icon-btn" aria-label="Close" onclick={onClose}><X size={16} /></button>
   </header>
-  <p class="group">Appearance</p>
+  {#if ui.folio}
+    <p class="group">Servers and accounts</p>
+    <section aria-label="Servers and accounts">
+      {#each accounts as account (account.id)}
+        {@const line = describeSync(account.status)}
+        <div class="account">
+          <span class="account-text">
+            <b>{account.serverName}</b>
+            <small>{account.server.replace(/^https?:\/\//, '')} · {account.user.name || account.user.username}</small>
+            <small class="state {line.tone}" title={line.detail}>{account.status.state === 'synced' ? 'Connected' : line.label}</small>
+          </span>
+          {#if account.status.state === 'signed-out'}
+            <button type="button" onclick={() => openDialog('sign-in')}>Sign in again</button>
+          {/if}
+          <button
+            type="button"
+            class:confirm={signingOut === account.id}
+            title="Sign out and remove this server's workspaces from this device"
+            onclick={() => signOut(account)}
+          >
+            {signingOut === account.id ? 'Sign out?' : 'Sign out'}
+          </button>
+        </div>
+        {#if signingOut === account.id && sharedCount(account)}
+          <p class="hint">
+            The copies of {plural(sharedCount(account), 'shared workspace')} leave this device. They stay on the server, so signing
+            in again brings them back.
+          </p>
+        {/if}
+      {:else}
+        <p class="hint">
+          Share workspaces with friends through a Folio server you or someone you know runs. Your own notes stay on this device.
+        </p>
+      {/each}
+      <div class="actions">
+        <button type="button" onclick={() => openDialog('sign-in')}><Server size={14} />Add a server…</button>
+        <button type="button" onclick={() => openDialog('invite')}><Link2 size={14} />Join with an invite link…</button>
+      </div>
+    </section>
+  {/if}
+
+  <p class="group" class:files={!!ui.folio}>Appearance</p>
 
   <h3 id="style-label">Style</h3>
   <div class="styles" role="radiogroup" aria-labelledby="style-label">
@@ -220,6 +327,7 @@
     <select
       class="select"
       aria-labelledby="daily-label"
+      disabled={!ws.canEdit}
       value={ws.templates.some((t) => t.id === ws.settings.dailyTemplateId) ? ws.settings.dailyTemplateId : ''}
       onchange={(e) => ws.setSetting('dailyTemplateId', e.currentTarget.value || null)}
     >
@@ -234,7 +342,7 @@
     </p>
   </section>
 
-  <p class="group files">Your files</p>
+  <p class="group files">{ws.shared ? `Files for ${ws.info.name}` : 'Your files'}</p>
 
   <h3 id="mirror-label">Markdown mirror</h3>
   <section aria-labelledby="mirror-label">
@@ -267,7 +375,7 @@
   <h3 id="transfer-label">Import and export</h3>
   <section aria-labelledby="transfer-label">
     <div class="actions">
-      <button type="button" class="wide" onclick={() => importFolder(ui)}>
+      <button type="button" class="wide" disabled={!ws.canEdit} onclick={() => importFolder(ui)}>
         <FolderInput size={14} />Import a Markdown folder…
       </button>
     </div>
@@ -277,6 +385,37 @@
       <button type="button" onclick={() => exportWorkspace(ui, 'html')}>HTML</button>
     </div>
     <p class="hint">Obsidian vaults import too. To export or print one page, use its ⋯ menu.</p>
+  </section>
+
+  {#if updates?.enabled}
+    <h3 id="updates-label">Updates</h3>
+    <section aria-labelledby="updates-label">
+      <label class="check">
+        <input type="checkbox" checked={updates.auto} onchange={(e) => updates.setAuto(e.currentTarget.checked)} />
+        Check for updates once a day
+      </label>
+      <div class="actions">
+        {#if updates.phase === 'available'}
+          <button type="button" class="wide" onclick={() => updates.install()}><Download size={14} />Restart and update</button>
+        {:else}
+          <button type="button" class="wide" disabled={updates.phase === 'checking' || updates.phase === 'downloading' || updates.phase === 'installing'} onclick={() => updates.check()}>
+            <RefreshCw size={14} />Check for updates
+          </button>
+        {/if}
+      </div>
+      <p class="hint" role="status">{updateLine}</p>
+    </section>
+  {/if}
+
+  <h3 id="help-label">Help</h3>
+  <section aria-labelledby="help-label">
+    <div class="actions">
+      <button type="button" class="wide" onclick={onShowShortcuts}><Keyboard size={14} />Keyboard shortcuts<kbd>Ctrl /</kbd></button>
+      <button type="button" class="wide" disabled={rebuilding} onclick={rebuildIndex}>
+        <RefreshCw size={14} />{rebuilding ? 'Rebuilding the search index…' : 'Rebuild the search index'}
+      </button>
+    </div>
+    <p class="hint">If search, backlinks, tags or tasks look out of date, rebuilding the index fixes it. Your pages aren’t touched.</p>
   </section>
 
   {#if info}
@@ -290,6 +429,56 @@
 </div>
 
 <style>
+  .account {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+  }
+
+  .account-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.35;
+  }
+
+  .account-text small {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .account-text .state.ok {
+    color: var(--tag-green-fg);
+  }
+
+  .account-text .state.bad {
+    color: var(--tag-rose-fg);
+  }
+
+  .account > button {
+    flex: none;
+    min-height: var(--touch-min);
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--fg);
+  }
+
+  .account > button:hover {
+    background: var(--hover);
+  }
+
+  .account > button.confirm {
+    border-color: var(--tag-rose-fg);
+    color: var(--tag-rose-fg);
+  }
+
   .backdrop {
     position: fixed;
     inset: 0;
@@ -373,7 +562,7 @@
     margin: var(--space-3) 0 0;
     padding-top: var(--space-3);
     border-top: 1px solid var(--line);
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-sm);
   }
 
@@ -495,7 +684,7 @@
 
   .note {
     margin: var(--space-4) 0 0;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-sm);
   }
 
@@ -546,6 +735,21 @@
     color: var(--tag-rose-fg);
     font-size: var(--text-sm);
     overflow-wrap: anywhere;
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: var(--touch-min);
+    margin-top: var(--space-1);
+  }
+
+  .check input {
+    width: 24px;
+    height: 24px;
+    margin: 0 -4px;
+    accent-color: var(--accent);
   }
 
   .actions {

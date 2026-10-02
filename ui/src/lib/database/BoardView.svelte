@@ -282,7 +282,7 @@
   }
 
   .count {
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-sm);
     font-variant-numeric: tabular-nums;
   }

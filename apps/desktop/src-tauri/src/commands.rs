@@ -10,14 +10,14 @@ use folio_core::export::{self, Format};
 use folio_core::{Backlink, DbRow, Query, SearchHit, TagCount, TaskEntry, import};
 
 use crate::mirror::{Mirror, MirrorError, MirrorStatus};
+use crate::workspaces::{WorkspaceInfo, WorkspaceState};
 use crate::{AppState, MIRROR_FOLDER_KEY, announce_mirror, report_index_run};
-
-const WORKSPACE_NAME: &str = "My Notes";
 
 const DEFAULT_SEARCH_LIMIT: usize = 30;
 const MAX_SEARCH_LIMIT: usize = 200;
 
 const DOC_ID_HEADER: &str = "folio-doc-id";
+const WORKSPACE_HEADER: &str = "folio-workspace-id";
 const SUBSCRIBER_HEADER: &str = "folio-subscriber";
 
 #[derive(Debug, thiserror::Error)]
@@ -26,14 +26,20 @@ pub enum CommandError {
     Core(#[from] folio_core::Error),
     #[error("{0}")]
     BadRequest(String),
-    #[error("the document store is unavailable after an earlier crash; restart Folio")]
+    #[error("something went wrong inside Folio. Restart it; everything already saved is safe")]
     StorePoisoned,
     #[error(transparent)]
     Mirror(#[from] MirrorError),
-    #[error("file error: {0}")]
+    #[error("{}", folio_core::fsutil::describe_io(.0))]
     Io(#[from] std::io::Error),
     #[error("{0}")]
     Platform(String),
+    #[error("You can only view this workspace.")]
+    ReadOnly,
+    #[error("that workspace isn't on this device anymore")]
+    UnknownWorkspace(String),
+    #[error(transparent)]
+    Sync(#[from] folio_sync::Error),
 }
 
 impl Serialize for CommandError {
@@ -42,7 +48,7 @@ impl Serialize for CommandError {
     }
 }
 
-type CommandResult<T> = Result<T, CommandError>;
+pub type CommandResult<T> = Result<T, CommandError>;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,29 +71,52 @@ pub fn app_info<R: Runtime>(app: AppHandle<R>) -> AppInfo {
     }
 }
 
-#[derive(Serialize)]
-pub struct WorkspaceInfo {
-    id: String,
-    name: String,
+#[tauri::command]
+pub fn startup_problem<R: Runtime>(app: AppHandle<R>) -> Option<String> {
+    app.try_state::<crate::StartupProblem>()
+        .map(|p| p.0.clone())
 }
 
 #[tauri::command]
-pub async fn local_workspace(state: State<'_, AppState>) -> CommandResult<WorkspaceInfo> {
-    let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-    Ok(WorkspaceInfo {
-        id: hub.store().local_workspace_id()?,
-        name: WORKSPACE_NAME.into(),
-    })
+pub fn startup_notices(state: State<'_, AppState>) -> Vec<String> {
+    std::mem::take(
+        &mut *state
+            .notices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 #[tauri::command]
-pub async fn load_doc(doc_id: String, state: State<'_, AppState>) -> CommandResult<Response> {
-    let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+pub async fn workspace(
+    workspace_id: String,
+    state: State<'_, AppState>,
+) -> CommandResult<WorkspaceInfo> {
+    crate::accounts::workspace_infos(&state)
+        .into_iter()
+        .find(|w| w.id == workspace_id)
+        .ok_or(CommandError::UnknownWorkspace(workspace_id))
+}
+
+#[tauri::command]
+pub async fn local_workspace_id(state: State<'_, AppState>) -> CommandResult<String> {
+    Ok(state.local_id.clone())
+}
+
+#[tauri::command]
+pub async fn load_doc(
+    workspace_id: String,
+    doc_id: String,
+    state: State<'_, AppState>,
+) -> CommandResult<Response> {
+    let ws = state.workspaces.get(&workspace_id)?;
+    let hub = ws.hub()?;
     Ok(Response::new(hub.store().encode_state(&doc_id)?))
 }
 
 #[tauri::command]
 pub async fn open_doc(
+    workspace_id: String,
     doc_id: String,
     subscriber: String,
     on_update: Channel<InvokeResponseBody>,
@@ -98,7 +127,8 @@ pub async fn open_doc(
             "subscriber must not be empty".into(),
         ));
     }
-    let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+    let ws = state.workspaces.get(&workspace_id)?;
+    let mut hub = ws.hub()?;
     let listener = Box::new(move |update: &[u8]| {
         on_update
             .send(InvokeResponseBody::Raw(update.to_vec()))
@@ -109,12 +139,15 @@ pub async fn open_doc(
 
 #[tauri::command]
 pub async fn close_doc(
+    workspace_id: String,
     doc_id: String,
     subscriber: String,
     state: State<'_, AppState>,
 ) -> CommandResult<()> {
-    let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-    hub.close(&doc_id, &subscriber);
+    let Some(ws) = state.workspaces.find(&workspace_id) else {
+        return Ok(());
+    };
+    ws.hub()?.close(&doc_id, &subscriber);
     Ok(())
 }
 
@@ -128,16 +161,21 @@ pub async fn apply_update(request: Request<'_>, state: State<'_, AppState>) -> C
     let doc_id = header(&request, DOC_ID_HEADER)
         .ok_or_else(|| CommandError::BadRequest(format!("missing {DOC_ID_HEADER} header")))?;
     let origin = header(&request, SUBSCRIBER_HEADER);
-
-    let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-    hub.apply_update(doc_id, update, origin)?;
+    let ws = request_workspace(&request, &state)?;
+    ws.check_writable()?;
+    ws.hub()?.apply_update(doc_id, update, origin)?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn delete_doc(doc_id: String, state: State<'_, AppState>) -> CommandResult<()> {
-    let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-    hub.delete(&doc_id)?;
+pub async fn delete_doc(
+    workspace_id: String,
+    doc_id: String,
+    state: State<'_, AppState>,
+) -> CommandResult<()> {
+    let ws = state.workspaces.get(&workspace_id)?;
+    ws.check_writable()?;
+    ws.hub()?.delete(&doc_id)?;
     Ok(())
 }
 
@@ -158,6 +196,7 @@ pub async fn put_attachment(
             "put_attachment expects the file as raw bytes".into(),
         ));
     };
+    request_workspace(&request, &state)?.check_writable()?;
     let a = state.attachments.put(bytes)?;
     Ok(AttachmentInfo {
         id: a.id,
@@ -169,88 +208,103 @@ pub async fn put_attachment(
 #[tauri::command]
 pub async fn search<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     query: String,
     limit: Option<usize>,
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<SearchHit>> {
     let limit = limit.unwrap_or(DEFAULT_SEARCH_LIMIT).min(MAX_SEARCH_LIMIT);
-    with_fresh_index(&app, &state, |hub| Ok(hub.store().search(&query, limit)?))
+    with_fresh_index(&app, &state, &workspace_id, |hub| {
+        Ok(hub.store().search(&query, limit)?)
+    })
 }
 
 #[tauri::command]
 pub async fn backlinks<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     page_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<Backlink>> {
-    with_fresh_index(&app, &state, |hub| Ok(hub.store().backlinks(&page_id)?))
+    with_fresh_index(&app, &state, &workspace_id, |hub| {
+        Ok(hub.store().backlinks(&page_id)?)
+    })
 }
 
 #[tauri::command]
 pub async fn tags<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<TagCount>> {
-    with_fresh_index(&app, &state, |hub| Ok(hub.store().tags()?))
+    with_fresh_index(&app, &state, &workspace_id, |hub| Ok(hub.store().tags()?))
 }
 
 #[tauri::command]
 pub async fn pages_with_tag<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     tag: String,
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<String>> {
-    with_fresh_index(&app, &state, |hub| Ok(hub.store().pages_with_tag(&tag)?))
+    with_fresh_index(&app, &state, &workspace_id, |hub| {
+        Ok(hub.store().pages_with_tag(&tag)?)
+    })
 }
 
 #[tauri::command]
 pub async fn tasks<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<TaskEntry>> {
-    with_fresh_index(&app, &state, |hub| Ok(hub.store().tasks()?))
+    with_fresh_index(&app, &state, &workspace_id, |hub| {
+        Ok(hub.store().tasks()?)
+    })
 }
 
 #[tauri::command]
 pub async fn database_rows<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     database_id: String,
     query: Query,
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<DbRow>> {
-    with_fresh_index(&app, &state, |hub| {
+    with_fresh_index(&app, &state, &workspace_id, |hub| {
         Ok(hub.store().database_rows(&database_id, &query)?)
     })
 }
 
 #[tauri::command]
 pub async fn page_edited_at(
+    workspace_id: String,
     page_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<Option<i64>> {
-    let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-    Ok(hub.store().edited_at(&page_id)?)
+    let ws = state.workspaces.get(&workspace_id)?;
+    Ok(ws.hub()?.store().edited_at(&page_id)?)
 }
 
 #[tauri::command]
 pub async fn rebuild_index<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<()> {
-    let run = {
-        let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-        hub.rebuild_index()?
-    };
-    report_index_run(&app, &run);
+    let ws = state.workspaces.get(&workspace_id)?;
+    let run = ws.hub()?.rebuild_index()?;
+    report_index_run(&app, &ws.id, &run);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn mirror_status(state: State<'_, AppState>) -> CommandResult<MirrorStatus> {
-    let mirror = state
-        .mirror
-        .lock()
-        .map_err(|_| CommandError::StorePoisoned)?;
+pub async fn mirror_status(
+    workspace_id: String,
+    state: State<'_, AppState>,
+) -> CommandResult<MirrorStatus> {
+    let ws = state.workspaces.get(&workspace_id)?;
+    let mirror = ws.mirror.lock().map_err(|_| CommandError::StorePoisoned)?;
     Ok(mirror
         .as_ref()
         .map(|m| m.status().clone())
@@ -261,8 +315,10 @@ pub async fn mirror_status(state: State<'_, AppState>) -> CommandResult<MirrorSt
 pub async fn choose_mirror_folder<R: Runtime>(
     app: AppHandle<R>,
     window: WebviewWindow<R>,
+    workspace_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<Option<MirrorStatus>> {
+    let ws = state.workspaces.get(&workspace_id)?;
     let picker = app
         .dialog()
         .file()
@@ -273,48 +329,52 @@ pub async fn choose_mirror_folder<R: Runtime>(
     };
     let folder = file_path(folder)?;
     Mirror::check_folder(&folder)?;
-    let mirror = Mirror::open(&folder)?;
-    {
-        let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-        hub.store()
-            .set_setting(MIRROR_FOLDER_KEY, &folder.display().to_string())?;
+    if let Some(other) = state.workspaces.all().into_iter().find(|other| {
+        other.id != ws.id
+            && other
+                .mirror
+                .lock()
+                .ok()
+                .and_then(|m| m.as_ref().map(|m| m.root() == folder))
+                .unwrap_or(false)
+    }) {
+        return Err(CommandError::BadRequest(format!(
+            "{} already mirrors into that folder. Choose another one.",
+            other.name()
+        )));
     }
+    let mirror = Mirror::open(&folder)?;
+    ws.hub()?
+        .store()
+        .set_setting(MIRROR_FOLDER_KEY, &folder.display().to_string())?;
     let status = mirror.status().clone();
-    *state
-        .mirror
-        .lock()
-        .map_err(|_| CommandError::StorePoisoned)? = Some(mirror);
-    announce_mirror(&app, &status);
+    *ws.mirror.lock().map_err(|_| CommandError::StorePoisoned)? = Some(mirror);
+    announce_mirror(&app, &ws.id, &status);
     Ok(Some(status))
 }
 
 #[tauri::command]
 pub async fn stop_mirror<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<()> {
-    {
-        let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-        hub.store().set_setting(MIRROR_FOLDER_KEY, "")?;
-    }
-    *state
-        .mirror
-        .lock()
-        .map_err(|_| CommandError::StorePoisoned)? = None;
-    announce_mirror(&app, &MirrorStatus::default());
+    let ws = state.workspaces.get(&workspace_id)?;
+    ws.hub()?.store().set_setting(MIRROR_FOLDER_KEY, "")?;
+    *ws.mirror.lock().map_err(|_| CommandError::StorePoisoned)? = None;
+    announce_mirror(&app, &ws.id, &MirrorStatus::default());
     Ok(())
 }
 
 #[tauri::command]
 pub async fn open_mirror_folder<R: Runtime>(
     app: AppHandle<R>,
+    workspace_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<()> {
+    let ws = state.workspaces.get(&workspace_id)?;
     let folder = {
-        let mirror = state
-            .mirror
-            .lock()
-            .map_err(|_| CommandError::StorePoisoned)?;
+        let mirror = ws.mirror.lock().map_err(|_| CommandError::StorePoisoned)?;
         mirror.as_ref().map(|m| m.root().to_path_buf())
     };
     let Some(folder) = folder else {
@@ -355,21 +415,20 @@ pub struct ExportResult {
 pub async fn export_page<R: Runtime>(
     app: AppHandle<R>,
     window: WebviewWindow<R>,
+    workspace_id: String,
     page_id: String,
     format: ExportFormat,
     state: State<'_, AppState>,
 ) -> CommandResult<Option<ExportResult>> {
     let format = Format::from(format);
-    let page = {
-        let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-        export::single_page(
-            hub.store(),
-            &state.attachments,
-            &state.workspace_id,
-            &page_id,
-            format,
-        )?
-    };
+    let ws = state.workspaces.get(&workspace_id)?;
+    let page = export::single_page(
+        ws.hub()?.store(),
+        &state.attachments,
+        &ws.id,
+        &page_id,
+        format,
+    )?;
     let (label, ext) = match format {
         Format::Markdown => ("Markdown", "md"),
         Format::Html => ("Web page", "html"),
@@ -397,10 +456,12 @@ pub async fn export_page<R: Runtime>(
 pub async fn export_workspace<R: Runtime>(
     app: AppHandle<R>,
     window: WebviewWindow<R>,
+    workspace_id: String,
     format: ExportFormat,
     state: State<'_, AppState>,
 ) -> CommandResult<Option<ExportResult>> {
     let format = Format::from(format);
+    let ws = state.workspaces.get(&workspace_id)?;
     let dialog = app
         .dialog()
         .file()
@@ -410,17 +471,9 @@ pub async fn export_workspace<R: Runtime>(
         return Ok(None);
     };
     let parent = file_path(parent)?;
-    let bundle = {
-        let hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-        export::workspace(
-            hub.store(),
-            &state.attachments,
-            &state.workspace_id,
-            WORKSPACE_NAME,
-            format,
-        )?
-    };
-    let dest = export::unique_dir(&parent, WORKSPACE_NAME);
+    let name = ws.name();
+    let bundle = export::workspace(ws.hub()?.store(), &state.attachments, &ws.id, &name, format)?;
+    let dest = export::unique_dir(&parent, &name);
     let summary = export::write_bundle(&bundle, &state.attachments, &dest)?;
     Ok(Some(ExportResult {
         path: dest.display().to_string(),
@@ -442,8 +495,11 @@ pub struct ImportResult {
 pub async fn import_folder<R: Runtime>(
     app: AppHandle<R>,
     window: WebviewWindow<R>,
+    workspace_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<Option<ImportResult>> {
+    let ws = state.workspaces.get(&workspace_id)?;
+    ws.check_writable()?;
     let dialog = app
         .dialog()
         .file()
@@ -458,14 +514,8 @@ pub async fn import_folder<R: Runtime>(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Imported notes".into());
     let report = {
-        let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
-        import::import_folder(
-            &mut hub,
-            &state.attachments,
-            &state.workspace_id,
-            &folder,
-            Some(&name),
-        )?
+        let mut hub = ws.hub()?;
+        import::import_folder(&mut hub, &state.attachments, &ws.id, &folder, Some(&name))?
     };
     Ok(Some(ImportResult {
         pages: report.pages,
@@ -496,17 +546,28 @@ fn file_path(path: tauri_plugin_dialog::FilePath) -> CommandResult<PathBuf> {
 fn with_fresh_index<R: Runtime, T>(
     app: &AppHandle<R>,
     state: &AppState,
+    workspace_id: &str,
     query: impl FnOnce(&folio_core::DocHub) -> CommandResult<T>,
 ) -> CommandResult<T> {
+    let ws = state.workspaces.get(workspace_id)?;
     let (run, result) = {
-        let mut hub = state.hub.lock().map_err(|_| CommandError::StorePoisoned)?;
+        let mut hub = ws.hub()?;
         let run = hub.index_pending();
         (run, query(&hub))
     };
-    report_index_run(app, &run);
+    report_index_run(app, &ws.id, &run);
     result
 }
 
-fn header<'a>(request: &'a Request<'_>, name: &str) -> Option<&'a str> {
+fn request_workspace(
+    request: &Request<'_>,
+    state: &AppState,
+) -> CommandResult<std::sync::Arc<WorkspaceState>> {
+    let id = header(request, WORKSPACE_HEADER)
+        .ok_or_else(|| CommandError::BadRequest(format!("missing {WORKSPACE_HEADER} header")))?;
+    state.workspaces.get(id)
+}
+
+pub(crate) fn header<'a>(request: &'a Request<'_>, name: &str) -> Option<&'a str> {
     request.headers().get(name).and_then(|v| v.to_str().ok())
 }

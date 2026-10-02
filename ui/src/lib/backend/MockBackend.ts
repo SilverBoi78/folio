@@ -1,4 +1,5 @@
 import { generateNKeysBetween } from 'fractional-indexing';
+import { Awareness, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import type { DbRow, Query } from '../database/query';
 import { addProperty, initDatabase, readProperties, rowProps, type PropValue } from '../database/schema';
@@ -13,6 +14,7 @@ import type {
   ImportResult,
   MirrorStatus,
   SearchHit,
+  SyncStatus,
   TagCount,
   TaskEntry,
   WorkspaceInfo,
@@ -22,13 +24,39 @@ import { MockIndex } from './mockIndex';
 const INDEX_DELAY_MS = 300;
 const MOCK_FOLDER = '~/Documents';
 const MIRROR_OFF: MirrorStatus = { folder: null, lastSynced: null, pages: 0, error: null, conflicts: [] };
+const READ_ONLY = 'You can only view this workspace.';
+
+export interface MockPeer {
+  name: string;
+  color: string;
+  pageId?: string | null;
+  id?: string;
+}
+
+export function localInfo(): WorkspaceInfo {
+  return {
+    id: crypto.randomUUID(),
+    name: 'My Notes',
+    kind: 'local',
+    role: 'owner',
+    accountId: null,
+    server: null,
+    user: null,
+    status: null,
+  };
+}
+
+export interface MockSeed {
+  pages?: number;
+  blocks?: number;
+}
 
 export class MockBackend implements Backend {
   readonly kind = 'mock';
   #docs = new Map<string, Uint8Array[]>();
   #subscribers = new Map<string, Map<string, (update: Uint8Array) => void>>();
   #attachments = new Map<string, { bytes: Uint8Array; mime: string; url: string | null }>();
-  #workspace: WorkspaceInfo = { id: crypto.randomUUID(), name: 'My Notes' };
+  #workspace: WorkspaceInfo;
   #index = new MockIndex();
   #edited = new Map<string, number>();
   #unindexed = new Set<string>();
@@ -36,22 +64,170 @@ export class MockBackend implements Backend {
   #indexTimer: ReturnType<typeof setTimeout> | undefined;
   #mirror: MirrorStatus = { ...MIRROR_OFF };
   #mirrorListeners = new Set<(status: MirrorStatus) => void>();
+  #presence = new Map<string, Set<(update: Uint8Array) => void>>();
+  #statusListeners = new Set<(status: SyncStatus) => void>();
+  #problemListeners = new Set<(message: string) => void>();
+  #attachmentListeners = new Set<(id: string) => void>();
+  #peers = new Map<number, { awareness: Awareness; docs: string[] }>();
+  #seeding = false;
   readonly exports: { target: string; format: ExportFormat }[] = [];
+  readonly sentPresence: { docId: string; update: Uint8Array }[] = [];
 
-  constructor({ blank = false }: { blank?: boolean } = {}) {
-    if (blank) {
+  constructor({ blank = false, info = localInfo(), seed = null }: { blank?: boolean; info?: WorkspaceInfo; seed?: MockSeed | null } = {}) {
+    this.#workspace = { ...info };
+    if (blank || seed) {
       const meta = new Y.Doc();
       meta.getMap('settings').set('welcomed', true);
+      if (seed) this.#seedLarge(meta, seed);
       this.#docs.set(this.#workspace.id, [Y.encodeStateAsUpdate(meta)]);
     }
+  }
+
+  #seedLarge(meta: Y.Doc, { pages = 0, blocks = 0 }: MockSeed) {
+    const map = meta.getMap<Y.Map<unknown>>('pages');
+    const roots = Math.max(1, Math.ceil(pages / 2));
+    const keys = generateNKeysBetween(null, null, pages + 1);
+    const ids = Array.from({ length: pages }, () => crypto.randomUUID());
+    meta.transact(() => {
+      if (blocks > 0) {
+        const id = crypto.randomUUID();
+        const entry = new Y.Map<unknown>();
+        map.set(id, entry);
+        for (const [k, v] of Object.entries({ title: 'Big page', icon: '', parentId: null, order: keys[0], kind: 'page', createdAt: 0, trashedAt: null })) {
+          entry.set(k, v);
+        }
+        this.#docs.set(id, [bigPage(blocks)]);
+      }
+      ids.forEach((id, i) => {
+        const entry = new Y.Map<unknown>();
+        map.set(id, entry);
+        entry.set('title', `Page ${i + 1}`);
+        entry.set('icon', '');
+        entry.set('parentId', i < roots ? null : ids[i % roots]);
+        entry.set('order', keys[i + 1]);
+        entry.set('kind', 'page');
+        entry.set('createdAt', i);
+        entry.set('trashedAt', null);
+      });
+    });
   }
 
   async appInfo(): Promise<AppInfo> {
     return { version: '0.1.0-mock', protocolVersion: 1, dataDir: null };
   }
 
-  async localWorkspace(): Promise<WorkspaceInfo> {
+  get workspaceId(): string {
+    return this.#workspace.id;
+  }
+
+  get info(): WorkspaceInfo {
     return { ...this.#workspace };
+  }
+
+  update(info: Partial<WorkspaceInfo>) {
+    this.#workspace = { ...this.#workspace, ...info };
+  }
+
+  async workspace(): Promise<WorkspaceInfo> {
+    return this.info;
+  }
+
+  setStatus(status: SyncStatus) {
+    this.#workspace.status = status;
+    for (const listener of this.#statusListeners) listener({ ...status });
+  }
+
+  onSyncStatus(listener: (status: SyncStatus) => void): () => void {
+    this.#statusListeners.add(listener);
+    return () => this.#statusListeners.delete(listener);
+  }
+
+  reportProblem(message: string) {
+    for (const listener of this.#problemListeners) listener(message);
+  }
+
+  onSyncProblem(listener: (message: string) => void): () => void {
+    this.#problemListeners.add(listener);
+    return () => this.#problemListeners.delete(listener);
+  }
+
+  onAttachmentReady(listener: (id: string) => void): () => void {
+    this.#attachmentListeners.add(listener);
+    return () => this.#attachmentListeners.delete(listener);
+  }
+
+  async openPresence(docId: string, onUpdate: (update: Uint8Array) => void): Promise<() => void> {
+    const listeners = this.#presence.get(docId) ?? new Set();
+    listeners.add(onUpdate);
+    this.#presence.set(docId, listeners);
+    for (const { awareness, docs } of this.#peers.values()) {
+      if (docs.includes(docId)) onUpdate(encodeAwarenessUpdate(awareness, [awareness.clientID]));
+    }
+    return () => listeners.delete(onUpdate);
+  }
+
+  async sendPresence(docId: string, update: Uint8Array): Promise<void> {
+    this.sentPresence.push({ docId, update: update.slice() });
+  }
+
+  async addPeer(peer: MockPeer): Promise<number> {
+    const id = peer.id ?? `u-${peer.name.toLowerCase()}`;
+    const docs = [this.workspaceId];
+    const doc = new Y.Doc();
+    if (peer.pageId) {
+      Y.applyUpdate(doc, await this.loadDoc(peer.pageId));
+      docs.push(peer.pageId);
+    }
+    const awareness = new Awareness(doc);
+    awareness.setLocalState({ user: { id, name: peer.name, color: peer.color }, page: peer.pageId ?? null });
+    this.#peers.set(doc.clientID, { awareness, docs });
+    this.#sendPeer(doc.clientID, this.workspaceId);
+    if (peer.pageId) {
+      const cursor = firstTextPosition(doc);
+      awareness.setLocalState({
+        user: { id, name: peer.name, color: peer.color },
+        page: peer.pageId,
+        ...(cursor ? { cursor: { anchor: cursor, head: cursor } } : {}),
+      });
+      this.#sendPeer(doc.clientID, this.workspaceId);
+      this.#sendPeer(doc.clientID, peer.pageId);
+    }
+    return doc.clientID;
+  }
+
+  removePeer(clientId: number) {
+    const peer = this.#peers.get(clientId);
+    if (!peer) return;
+    removeAwarenessStates(peer.awareness, [clientId], 'test');
+    for (const docId of peer.docs) this.#sendPeer(clientId, docId);
+    this.#peers.delete(clientId);
+    peer.awareness.destroy();
+  }
+
+  #sendPeer(clientId: number, docId: string) {
+    const peer = this.#peers.get(clientId);
+    if (!peer) return;
+    const update = encodeAwarenessUpdate(peer.awareness, [clientId]);
+    for (const listener of this.#presence.get(docId) ?? []) listener(update);
+  }
+
+  #checkWritable() {
+    if (this.#workspace.role === 'viewer' && !this.#seeding) throw new Error(READ_ONLY);
+  }
+
+  async seedPage(title: string, text: string): Promise<string> {
+    this.#seeding = true;
+    try {
+      const meta = await this.#meta();
+      const before = Y.encodeStateVector(meta);
+      const id = crypto.randomUUID();
+      createPage(meta, { id, title });
+      await this.applyUpdate(id, pageUpdate([[text]]));
+      await this.applyUpdate(this.#workspace.id, Y.encodeStateAsUpdate(meta, before));
+      return id;
+    } finally {
+      this.#seeding = false;
+    }
   }
 
   async loadDoc(docId: string): Promise<Uint8Array> {
@@ -75,6 +251,7 @@ export class MockBackend implements Backend {
 
   async applyUpdate(docId: string, update: Uint8Array, subscriber?: string): Promise<void> {
     checkId(docId);
+    this.#checkWritable();
     Y.decodeUpdate(update);
     const copy = update.slice();
     const updates = this.#docs.get(docId) ?? [];
@@ -90,6 +267,7 @@ export class MockBackend implements Backend {
 
   async deleteDoc(docId: string): Promise<void> {
     checkId(docId);
+    this.#checkWritable();
     this.#docs.delete(docId);
     this.#edited.delete(docId);
     this.#subscribers.delete(docId);
@@ -99,6 +277,7 @@ export class MockBackend implements Backend {
   }
 
   async putAttachment(bytes: Uint8Array): Promise<AttachmentInfo> {
+    this.#checkWritable();
     const mime = sniffImage(bytes);
     if (!mime) throw new Error('only PNG, JPEG, GIF, WebP and AVIF images can be attached');
     const digest = await crypto.subtle.digest('SHA-256', bytes.slice());
@@ -311,6 +490,53 @@ function pageUpdate(paragraphs: string[][]): Uint8Array {
     });
   }
   return Y.encodeStateAsUpdate(doc);
+}
+
+function bigPage(blocks: number): Uint8Array {
+  const doc = new Y.Doc();
+  const content = doc.getXmlFragment('content');
+  const words = 'the quick brown fox jumps over a lazy dog while notes pile up in folders'.split(' ');
+  const sentence = (i: number) => Array.from({ length: 14 }, (_, j) => words[(i * 7 + j) % words.length]).join(' ');
+  doc.transact(() => {
+    const nodes: Y.XmlElement<{ level: number }>[] = [];
+    for (let i = 0; i < blocks; i++) {
+      if (i % 20 === 0) {
+        const h = new Y.XmlElement<{ level: number }>('heading');
+        h.setAttribute('level', 2);
+        h.insert(0, [new Y.XmlText(`Section ${i / 20 + 1}`)]);
+        nodes.push(h);
+      } else if (i % 7 === 0) {
+        const list = new Y.XmlElement('bulletList');
+        const item = new Y.XmlElement('listItem');
+        const p = new Y.XmlElement('paragraph');
+        p.insert(0, [new Y.XmlText(`${sentence(i)} #topic${i % 9}`)]);
+        item.insert(0, [p]);
+        list.insert(0, [item]);
+        nodes.push(list);
+      } else {
+        const p = new Y.XmlElement('paragraph');
+        p.insert(0, [new Y.XmlText(sentence(i))]);
+        nodes.push(p);
+      }
+    }
+    content.insert(0, nodes as unknown as Y.XmlElement[]);
+  });
+  return Y.encodeStateAsUpdate(doc);
+}
+
+function firstTextPosition(doc: Y.Doc): unknown {
+  const visit = (node: Y.XmlFragment | Y.XmlElement): Y.XmlText | null => {
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlText) return child;
+      if (child instanceof Y.XmlElement) {
+        const found = visit(child);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  const text = visit(doc.getXmlFragment('content'));
+  return text ? Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, text.length)) : null;
 }
 
 function checkId(docId: string) {

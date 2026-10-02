@@ -2,13 +2,16 @@
   import { FilePlus } from '@lucide/svelte';
   import { onMount, tick, untrack } from 'svelte';
   import type { AppearanceStore } from '../appearance.svelte';
-  import type { AppInfo, Backend } from '../backend';
+  import type { AppInfo, Backend, Folio, WorkspaceInfo } from '../backend';
   import { buildCommands } from '../commands';
   import { printPage } from '../portability';
   import type { SaveState, SyncedDoc } from '../sync/SyncedDoc';
   import { AppUi, setAppUi } from '../ui.svelte';
   import type { Workspace } from '../workspace/workspace.svelte';
+  import AccountDialog from './AccountDialog.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
+  import ShareDialog from './ShareDialog.svelte';
+  import ShortcutsDialog from './ShortcutsDialog.svelte';
   import PageMenu from './PageMenu.svelte';
   import Palette from './Palette.svelte';
   import PageView from './PageView.svelte';
@@ -20,14 +23,32 @@
   import TrashPanel from './TrashPanel.svelte';
 
   interface Props {
+    folio: Folio | null;
     backend: Backend;
     appearance: AppearanceStore;
     workspace: Workspace;
+    workspaces?: WorkspaceInfo[];
+    notice?: string | null;
+    onSwitch?: (id: string) => Promise<void>;
+    onNoticeShown?: () => void;
   }
 
-  let { backend, appearance, workspace }: Props = $props();
+  let {
+    folio,
+    backend,
+    appearance,
+    workspace,
+    workspaces = [],
+    notice = null,
+    onSwitch = async () => {},
+    onNoticeShown = () => {},
+  }: Props = $props();
   // svelte-ignore state_referenced_locally
-  const ui = new AppUi(workspace);
+  const ui = new AppUi(workspace, {
+    folio,
+    workspaces: () => (workspaces.length ? workspaces : [workspace.info]),
+    switchTo: (id) => onSwitch(id),
+  });
   setAppUi(ui);
 
   const NARROW_QUERY = '(max-width: 760px)';
@@ -38,6 +59,8 @@
   let drawerOpen = $state(false);
   let sidebarVisible = $derived(narrow ? drawerOpen : sidebarPinned);
   let settingsOpen = $state(false);
+  let fetching = $derived(workspace.shared && !workspace.tree.length && (workspace.syncStatus?.state === 'connecting' || workspace.syncStatus?.state === 'syncing'));
+  let shortcutsOpen = $state(false);
   let trashAnchor = $state<HTMLElement | null>(null);
   let info = $state<AppInfo | null>(null);
   let main = $state<HTMLElement>();
@@ -74,6 +97,7 @@
     window.addEventListener('afterprint', afterPrint);
     const unsubscribe = workspace.meta.onSaveState((s) => (metaState = s));
     const stopIndex = backend.onIndexChanged(() => void ui.refreshIndexed());
+    const stopProblems = backend.onSyncProblem((message) => ui.notify(message));
     void ui.refreshIndexed();
     backend
       .appInfo()
@@ -85,7 +109,15 @@
       window.removeEventListener('afterprint', afterPrint);
       unsubscribe();
       stopIndex();
+      stopProblems();
     };
+  });
+
+  $effect(() => {
+    if (notice) {
+      ui.notify(notice);
+      onNoticeShown();
+    }
   });
 
   $effect(() => {
@@ -102,7 +134,7 @@
   });
 
   let commands = $derived(
-    buildCommands({ ui, appearance, toggleSidebar, openSettings, openTrash }),
+    buildCommands({ ui, appearance, toggleSidebar, openSettings, openTrash, openShortcuts }),
   );
 
   function openTrash() {
@@ -147,12 +179,20 @@
     } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
       e.preventDefault();
       if (ui.currentId && ui.searchQuery === null) void printPage(ui);
+    } else if (mod && !e.altKey && (e.key === '/' || e.code === 'Slash')) {
+      e.preventDefault();
+      shortcutsOpen = !shortcutsOpen;
     } else if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
       e.preventDefault();
       openSettings();
     } else if (e.key === 'Escape' && narrow && drawerOpen && !settingsOpen && !trashAnchor && !ui.menu) {
       drawerOpen = false;
     }
+  }
+
+  function openShortcuts() {
+    ui.palette = null;
+    shortcutsOpen = true;
   }
 
   function openSettings() {
@@ -215,9 +255,19 @@
       {/key}
     {:else}
       <div class="empty">
-        <p>{workspace.tree.length ? 'Pick a page in the sidebar, or start a new one.' : 'Nothing here yet.'}</p>
-        <button class="primary" onclick={() => ui.newPage()}><FilePlus size={16} />New page</button>
-        <p class="hint"><kbd>Ctrl</kbd> <kbd>N</kbd> creates a page from anywhere.</p>
+        {#if workspace.tree.length}
+          <p>Pick a page in the sidebar{workspace.canEdit ? ', or start a new one' : ''}.</p>
+        {:else if fetching}
+          <p>Getting this workspace’s pages from the server…</p>
+        {:else if workspace.canEdit}
+          <p>This workspace is empty. Start with a page.</p>
+        {:else}
+          <p>Nothing here yet. Pages show up as soon as someone adds them.</p>
+        {/if}
+        {#if workspace.canEdit && !fetching}
+          <button class="primary" onclick={() => ui.newPage()}><FilePlus size={16} />New page</button>
+          <p class="hint"><kbd>Ctrl</kbd> <kbd>N</kbd> creates a page from anywhere.</p>
+        {/if}
       </div>
     {/if}
   </main>
@@ -229,7 +279,23 @@
     <p class="editor-notice" role="status">{ui.toast}</p>
   {/if}
   {#if settingsOpen}
-    <SettingsPanel {appearance} {info} onClose={() => (settingsOpen = false)} />
+    <SettingsPanel
+      {appearance}
+      {info}
+      onClose={() => (settingsOpen = false)}
+      onShowShortcuts={() => {
+        settingsOpen = false;
+        openShortcuts();
+      }}
+    />
+  {/if}
+  {#if shortcutsOpen}
+    <ShortcutsDialog onClose={() => (shortcutsOpen = false)} />
+  {/if}
+  {#if ui.dialog && ui.dialog.kind === 'share'}
+    <ShareDialog onClose={() => (ui.dialog = null)} />
+  {:else if ui.dialog}
+    <AccountDialog dialog={ui.dialog} onClose={() => (ui.dialog = null)} />
   {/if}
   {#if trashAnchor}
     <TrashPanel anchor={trashAnchor} onClose={() => (trashAnchor = null)} />
@@ -311,7 +377,7 @@
   }
 
   .hint {
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--text-sm);
   }
 </style>

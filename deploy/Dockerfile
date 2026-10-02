@@ -1,15 +1,23 @@
-FROM rust:1-alpine AS build
+ARG BINARY=source
+
+FROM rust:1-alpine AS source
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p folio-server \
-    && cp target/release/folio-server /usr/local/bin/folio-server
+    && mkdir /out && cp target/release/folio-server /out/folio-server
+
+FROM scratch AS prebuilt
+ARG TARGETARCH
+COPY dist/folio-server-${TARGETARCH} /out/folio-server
+
+FROM ${BINARY} AS binary
 
 FROM alpine:3
 RUN adduser -D -H -u 10001 folio && mkdir /data && chown folio:folio /data
-COPY --from=build /usr/local/bin/folio-server /usr/local/bin/folio-server
+COPY --from=binary --chmod=755 /out/folio-server /usr/local/bin/folio-server
 USER folio
 ENV FOLIO_DATA=/data \
     FOLIO_LISTEN=0.0.0.0:8080

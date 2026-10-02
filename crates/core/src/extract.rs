@@ -64,7 +64,55 @@ pub fn page_entries(doc: &Doc) -> Option<Vec<PageEntry>> {
         });
     }
     entries.sort_by(|a, b| a.id.cmp(&b.id));
+    break_cycles(&mut entries);
     Some(entries)
+}
+
+pub fn break_cycles(entries: &mut [PageEntry]) {
+    let index: HashMap<String, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.clone(), i))
+        .collect();
+    let mut done = vec![false; entries.len()];
+    for start in 0..entries.len() {
+        let mut path: Vec<usize> = Vec::new();
+        let mut on_path: HashMap<usize, usize> = HashMap::new();
+        let mut current = Some(start);
+        while let Some(i) = current {
+            if done[i] {
+                break;
+            }
+            if let Some(&at) = on_path.get(&i) {
+                let cut = path[at..]
+                    .iter()
+                    .copied()
+                    .min_by(|&a, &b| entries[a].id.cmp(&entries[b].id))
+                    .expect("a cycle has at least one page");
+                entries[cut].parent_id = None;
+                break;
+            }
+            on_path.insert(i, path.len());
+            path.push(i);
+            current = entries[i]
+                .parent_id
+                .as_deref()
+                .and_then(|parent| index.get(parent).copied());
+        }
+        for i in path {
+            done[i] = true;
+        }
+    }
+}
+
+pub fn attachment_ids(doc: &Doc) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    crate::blocks::visit_blocks(&crate::blocks::read_page(doc).blocks, &mut |block| {
+        if let crate::blocks::Block::Image(id, _) = block {
+            ids.insert(id.clone());
+        }
+    });
+    ids
 }
 
 pub fn trashed_ids(entries: &[PageEntry]) -> HashSet<&str> {
@@ -493,6 +541,76 @@ pub(crate) mod testdocs {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap as Expected;
+
+    #[test]
+    fn parent_loops_are_broken_at_the_smallest_id() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/tree-cycles.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let mut entries: Vec<PageEntry> = case["pages"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(id, parent)| PageEntry {
+                    id: id.clone(),
+                    title: String::new(),
+                    icon: String::new(),
+                    parent_id: parent.as_str().map(Into::into),
+                    order: String::new(),
+                    kind: "page".into(),
+                    created_at: 0,
+                    trashed_at: None,
+                })
+                .collect();
+            entries.sort_by(|a, b| a.id.cmp(&b.id));
+            break_cycles(&mut entries);
+            let got: Expected<String, Option<String>> =
+                entries.into_iter().map(|e| (e.id, e.parent_id)).collect();
+            let want: Expected<String, Option<String>> = case["parents"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(id, p)| (id.clone(), p.as_str().map(Into::into)))
+                .collect();
+            assert_eq!(got, want, "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn page_entries_never_contain_a_loop() {
+        let doc = testdocs::meta_doc(&[
+            testdocs::Entry {
+                parent: Some("b"),
+                ..testdocs::entry("a", "A")
+            },
+            testdocs::Entry {
+                parent: Some("a"),
+                ..testdocs::entry("b", "B")
+            },
+        ]);
+        let entries = page_entries(&doc).unwrap();
+        assert_eq!(entries[0].parent_id, None);
+        assert_eq!(entries[1].parent_id.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn finds_attachments_anywhere_in_a_page() {
+        let doc = Doc::new();
+        let root = doc.get_or_insert_xml_fragment("content");
+        {
+            let mut txn = doc.transact_mut();
+            let img = root.push_back(&mut txn, yrs::XmlElementPrelim::empty("image"));
+            img.insert_attribute(&mut txn, "attachment", "a".repeat(64));
+            let quote = root.push_back(&mut txn, yrs::XmlElementPrelim::empty("blockquote"));
+            let nested = quote.push_back(&mut txn, yrs::XmlElementPrelim::empty("image"));
+            nested.insert_attribute(&mut txn, "attachment", "b".repeat(64));
+            root.push_back(&mut txn, yrs::XmlElementPrelim::empty("image"));
+        }
+        let ids: Vec<String> = attachment_ids(&doc).into_iter().collect();
+        assert_eq!(ids, ["a".repeat(64), "b".repeat(64)]);
+    }
+
     use super::testdocs::*;
     use super::*;
     use yrs::updates::decoder::Decode;

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::extract::{PageEntry, trashed_ids};
+use crate::extract::{PageEntry, break_cycles, trashed_ids};
 use crate::markdown::display_title;
 
 pub const ATTACHMENTS_DIR: &str = "_attachments";
@@ -48,6 +48,10 @@ impl PlannedPage {
 
 impl Layout {
     pub fn plan(entries: &[PageEntry], reserved: &[&str]) -> Layout {
+        let mut entries = entries.to_vec();
+        entries.sort_by(|a, b| a.id.cmp(&b.id));
+        break_cycles(&mut entries);
+        let entries = entries.as_slice();
         let trashed = trashed_ids(entries);
         let live: HashMap<&str, &PageEntry> = entries
             .iter()
@@ -333,7 +337,7 @@ mod tests {
             entry("03", "C", None, "a0"),
         ];
         let layout = Layout::plan(&entries, &[]);
-        assert_eq!(paths(&layout), ["C.md"]);
+        assert_eq!(paths(&layout), ["A.md", "A/B.md", "C.md"]);
     }
 
     #[test]

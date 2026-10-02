@@ -3,59 +3,187 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type {
+  AcceptAs,
+  Accepted,
+  AccountInfo,
   AppInfo,
   AttachmentInfo,
   Backend,
   Backlink,
+  CreatedInvite,
   DbQuery,
   DbRow,
   ExportFormat,
   ExportResult,
+  Folio,
   ImportResult,
+  InviteDetails,
+  Member,
   MirrorStatus,
+  NewAccount,
+  Role,
   SearchHit,
+  ServerCheck,
+  SyncStatus,
   TagCount,
   TaskEntry,
+  UpdateInfo,
+  UpdateProgress,
+  User,
   WorkspaceInfo,
 } from './Backend';
 
+export class TauriFolio implements Folio {
+  readonly kind = 'tauri';
+
+  startupProblem(): Promise<string | null> {
+    return invoke<string | null>('startup_problem');
+  }
+
+  startupNotices(): Promise<string[]> {
+    return invoke<string[]>('startup_notices');
+  }
+
+  updatesEnabled(): Promise<boolean> {
+    return invoke<boolean>('updates_enabled');
+  }
+
+  checkForUpdate(): Promise<UpdateInfo | null> {
+    return invoke<UpdateInfo | null>('check_for_update');
+  }
+
+  async installUpdate(onProgress: (progress: UpdateProgress) => void): Promise<void> {
+    const channel = new Channel<UpdateProgress>();
+    channel.onmessage = onProgress;
+    await invoke('install_update', { onProgress: channel });
+  }
+
+  localWorkspaceId(): Promise<string> {
+    return invoke<string>('local_workspace_id');
+  }
+
+  workspaces(): Promise<WorkspaceInfo[]> {
+    return invoke<WorkspaceInfo[]>('workspaces');
+  }
+
+  onWorkspacesChanged(listener: () => void): () => void {
+    return subscribe('workspaces-changed', () => listener());
+  }
+
+  open(workspaceId: string): Backend {
+    return new TauriBackend(workspaceId);
+  }
+
+  accounts(): Promise<AccountInfo[]> {
+    return invoke<AccountInfo[]>('accounts');
+  }
+
+  onAccountsChanged(listener: () => void): () => void {
+    return subscribe('accounts-changed', () => listener());
+  }
+
+  checkServer(address: string): Promise<ServerCheck> {
+    return invoke<ServerCheck>('check_server', { address });
+  }
+
+  signIn(address: string, username: string, password: string): Promise<AccountInfo> {
+    return invoke<AccountInfo>('sign_in', { address, username, password });
+  }
+
+  signUp(address: string, account: NewAccount): Promise<AccountInfo> {
+    return invoke<AccountInfo>('sign_up', { address, account });
+  }
+
+  async signOut(accountId: string): Promise<void> {
+    await invoke('sign_out', { accountId });
+  }
+
+  async reconnect(accountId: string): Promise<void> {
+    await invoke('reconnect', { accountId });
+  }
+
+  inviteDetails(link: string): Promise<InviteDetails> {
+    return invoke<InviteDetails>('invite_details', { link });
+  }
+
+  acceptInvite(link: string, as: AcceptAs): Promise<Accepted> {
+    return invoke<Accepted>('accept_invite', { link, ...as });
+  }
+
+  createWorkspace(accountId: string, name: string): Promise<string> {
+    return invoke<string>('create_shared_workspace', { accountId, name });
+  }
+
+  async renameWorkspace(workspaceId: string, name: string): Promise<void> {
+    await invoke('rename_shared_workspace', { workspaceId, name });
+  }
+
+  async leaveWorkspace(workspaceId: string): Promise<void> {
+    await invoke('leave_workspace', { workspaceId });
+  }
+
+  async members(workspaceId: string): Promise<Member[]> {
+    const list = await invoke<{ user: User; role: Role; joined_at: number }[]>('members', { workspaceId });
+    return list.map((m) => ({ user: m.user, role: m.role, joinedAt: m.joined_at }));
+  }
+
+  async setMemberRole(workspaceId: string, userId: string, role: Role): Promise<void> {
+    await invoke('set_member_role', { workspaceId, userId, role });
+  }
+
+  async removeMember(workspaceId: string, userId: string): Promise<void> {
+    await invoke('remove_member', { workspaceId, userId });
+  }
+
+  async createInvite(workspaceId: string, role: Role): Promise<CreatedInvite> {
+    const invite = await invoke<{ url: string; role: Role | null; expires_at: number }>('create_invite', { workspaceId, role });
+    return { url: invite.url, role: invite.role, expiresAt: invite.expires_at };
+  }
+
+  async setWindowTheme(theme: 'dark' | 'light'): Promise<void> {
+    await getCurrentWindow().setTheme(theme);
+  }
+}
+
 export class TauriBackend implements Backend {
   readonly kind = 'tauri';
+
+  constructor(readonly workspaceId: string) {}
 
   appInfo(): Promise<AppInfo> {
     return invoke<AppInfo>('app_info');
   }
 
-  localWorkspace(): Promise<WorkspaceInfo> {
-    return invoke<WorkspaceInfo>('local_workspace');
+  workspace(): Promise<WorkspaceInfo> {
+    return invoke<WorkspaceInfo>('workspace', this.#args());
   }
 
   async loadDoc(docId: string): Promise<Uint8Array> {
-    return new Uint8Array(await invoke<ArrayBuffer>('load_doc', { docId }));
+    return new Uint8Array(await invoke<ArrayBuffer>('load_doc', this.#args({ docId })));
   }
 
   async openDoc(docId: string, subscriber: string, onUpdate: (update: Uint8Array) => void): Promise<Uint8Array> {
     const onUpdateChannel = new Channel<ArrayBuffer>((buffer) => onUpdate(new Uint8Array(buffer)));
-    const state = await invoke<ArrayBuffer>('open_doc', { docId, subscriber, onUpdate: onUpdateChannel });
+    const state = await invoke<ArrayBuffer>('open_doc', this.#args({ docId, subscriber, onUpdate: onUpdateChannel }));
     return new Uint8Array(state);
   }
 
   async closeDoc(docId: string, subscriber: string): Promise<void> {
-    await invoke('close_doc', { docId, subscriber });
+    await invoke('close_doc', this.#args({ docId, subscriber }));
   }
 
   async applyUpdate(docId: string, update: Uint8Array, subscriber?: string): Promise<void> {
-    const headers: Record<string, string> = { 'folio-doc-id': docId };
+    const headers: Record<string, string> = { 'folio-doc-id': docId, 'folio-workspace-id': this.workspaceId };
     if (subscriber) headers['folio-subscriber'] = subscriber;
     await invoke('apply_update', update, { headers });
   }
 
   async deleteDoc(docId: string): Promise<void> {
-    await invoke('delete_doc', { docId });
+    await invoke('delete_doc', this.#args({ docId }));
   }
 
   putAttachment(bytes: Uint8Array): Promise<AttachmentInfo> {
-    return invoke<AttachmentInfo>('put_attachment', bytes);
+    return invoke<AttachmentInfo>('put_attachment', bytes, { headers: { 'folio-workspace-id': this.workspaceId } });
   }
 
   attachmentUrl(id: string): string {
@@ -63,71 +191,103 @@ export class TauriBackend implements Backend {
   }
 
   search(query: string, limit?: number): Promise<SearchHit[]> {
-    return invoke<SearchHit[]>('search', { query, limit });
+    return invoke<SearchHit[]>('search', this.#args({ query, limit }));
   }
 
   backlinks(pageId: string): Promise<Backlink[]> {
-    return invoke<Backlink[]>('backlinks', { pageId });
+    return invoke<Backlink[]>('backlinks', this.#args({ pageId }));
   }
 
   tags(): Promise<TagCount[]> {
-    return invoke<TagCount[]>('tags');
+    return invoke<TagCount[]>('tags', this.#args());
   }
 
   pagesWithTag(tag: string): Promise<string[]> {
-    return invoke<string[]>('pages_with_tag', { tag });
+    return invoke<string[]>('pages_with_tag', this.#args({ tag }));
   }
 
   tasks(): Promise<TaskEntry[]> {
-    return invoke<TaskEntry[]>('tasks');
+    return invoke<TaskEntry[]>('tasks', this.#args());
   }
 
   queryDatabase(databaseId: string, query: DbQuery): Promise<DbRow[]> {
-    return invoke<DbRow[]>('database_rows', { databaseId, query });
+    return invoke<DbRow[]>('database_rows', this.#args({ databaseId, query }));
   }
 
   pageEditedAt(pageId: string): Promise<number | null> {
-    return invoke<number | null>('page_edited_at', { pageId });
+    return invoke<number | null>('page_edited_at', this.#args({ pageId }));
   }
 
   async rebuildIndex(): Promise<void> {
-    await invoke('rebuild_index');
+    await invoke('rebuild_index', this.#args());
   }
 
   onIndexChanged(listener: () => void): () => void {
-    return subscribe('index-changed', () => listener());
+    return subscribe<string>('index-changed', (workspaceId) => {
+      if (workspaceId === this.workspaceId) listener();
+    });
   }
 
   exportPage(pageId: string, format: ExportFormat): Promise<ExportResult | null> {
-    return invoke<ExportResult | null>('export_page', { pageId, format });
+    return invoke<ExportResult | null>('export_page', this.#args({ pageId, format }));
   }
 
   exportWorkspace(format: ExportFormat): Promise<ExportResult | null> {
-    return invoke<ExportResult | null>('export_workspace', { format });
+    return invoke<ExportResult | null>('export_workspace', this.#args({ format }));
   }
 
   importFolder(): Promise<ImportResult | null> {
-    return invoke<ImportResult | null>('import_folder');
+    return invoke<ImportResult | null>('import_folder', this.#args());
   }
 
   mirrorStatus(): Promise<MirrorStatus> {
-    return invoke<MirrorStatus>('mirror_status');
+    return invoke<MirrorStatus>('mirror_status', this.#args());
   }
 
   chooseMirrorFolder(): Promise<MirrorStatus | null> {
-    return invoke<MirrorStatus | null>('choose_mirror_folder');
+    return invoke<MirrorStatus | null>('choose_mirror_folder', this.#args());
   }
 
   async stopMirror(): Promise<void> {
-    await invoke('stop_mirror');
+    await invoke('stop_mirror', this.#args());
   }
 
   async openMirrorFolder(): Promise<void> {
-    await invoke('open_mirror_folder');
+    await invoke('open_mirror_folder', this.#args());
   }
 
   onMirrorStatus(listener: (status: MirrorStatus) => void): () => void {
-    return subscribe<MirrorStatus>('mirror-status', listener);
+    return subscribe<{ workspaceId: string; status: MirrorStatus }>('mirror-status', (e) => {
+      if (e.workspaceId === this.workspaceId) listener(e.status);
+    });
+  }
+
+  async openPresence(docId: string, onUpdate: (update: Uint8Array) => void): Promise<() => void> {
+    const channel = new Channel<ArrayBuffer>((buffer) => onUpdate(new Uint8Array(buffer)));
+    await invoke('open_presence', this.#args({ docId, onUpdate: channel }));
+    return () => {
+      invoke('close_presence', this.#args({ docId })).catch(() => {});
+    };
+  }
+
+  async sendPresence(docId: string, update: Uint8Array): Promise<void> {
+    await invoke('send_presence', update, { headers: { 'folio-doc-id': docId, 'folio-workspace-id': this.workspaceId } });
+  }
+
+  onSyncStatus(listener: (status: SyncStatus) => void): () => void {
+    return subscribe<{ workspaceId: string; status: SyncStatus }>('sync-status', (e) => {
+      if (e.workspaceId === this.workspaceId) listener(e.status);
+    });
+  }
+
+  onSyncProblem(listener: (message: string) => void): () => void {
+    return subscribe<{ workspaceId: string; message: string }>('sync-problem', (e) => {
+      if (e.workspaceId === this.workspaceId) listener(e.message);
+    });
+  }
+
+  onAttachmentReady(listener: (id: string) => void): () => void {
+    return subscribe<string>('attachment-ready', listener);
   }
 
   async print(): Promise<void> {
@@ -140,6 +300,10 @@ export class TauriBackend implements Backend {
 
   async setWindowTheme(theme: 'dark' | 'light'): Promise<void> {
     await getCurrentWindow().setTheme(theme);
+  }
+
+  #args(args: Record<string, unknown> = {}): Record<string, unknown> {
+    return { workspaceId: this.workspaceId, ...args };
   }
 }
 

@@ -15,6 +15,8 @@ Each page is its own Yjs document (id = page id):
 
 Page titles and icons are **not** in the page doc. They live in the workspace meta doc (`pages` map, see PLAN.md › Data model), so the sidebar can show every title without opening every page.
 
+**Loops in the page tree.** Two people can move pages into each other at the same time (A into B on one device, B into A on another). When the edits merge, the parents form a loop. Readers break it the same way everywhere: in each loop, the page with the smallest id is treated as top-level (its stored `parentId` is ignored); the other pages keep their parents. Nothing is written back, so two devices never fight over the fix, and the next move of that page stores a real parent again. The rule is implemented in `breakCycles` (`ui/src/lib/workspace/pages.ts`) and `break_cycles` (`crates/core/src/extract.rs`), and both are tested against `crates/core/fixtures/tree-cycles.json`.
+
 The workspace meta doc also has a `settings` map for choices that belong to the workspace rather than to one device:
 
 | Key | Value | Used for |

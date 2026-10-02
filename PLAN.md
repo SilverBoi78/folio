@@ -319,40 +319,64 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 
 ### Phase 8: Sync & real-time collaboration in the app
 **Goal:** connecting the desktop app to the server.
-- [ ] Accounts screen:
+- [x] Accounts screen:
   - add a server URL, sign in, accept an invite link
   - tokens stored in the OS keychain (Secret Service on Linux, Credential Manager on Windows)
-- [ ] `folio-sync` engine:
+- [x] `folio-sync` engine:
   - one socket per server
   - subscribes to the workspace's docs
   - exchanges state vectors on connect, so offline edits upload automatically
   - exponential-backoff reconnect
   - attachment upload/download queue
-- [ ] Workspace switcher in the sidebar. The private local workspace is clearly marked and never syncs.
-- [ ] Presence:
+- [x] Workspace switcher in the sidebar. The private local workspace is clearly marked and never syncs.
+- [x] Presence:
   - collaborators' cursors and selections in the editor (name + color)
   - avatars in the page header
   - "who's here" in the sidebar
-- [ ] Sync status indicator (synced / syncing / offline / error) and role-aware UI (Viewers get a read-only editor).
-- [ ] Page-tree conflict safety: detect cycles when concurrent moves would create a loop, and resolve them deterministically.
+- [x] Sync status indicator (synced / syncing / offline / error) and role-aware UI (Viewers get a read-only editor).
+- [x] Page-tree conflict safety: detect cycles when concurrent moves would create a loop, and resolve them deterministically.
 
 **Exit:**
 - Two app instances + local server: live typing appears in under 200ms.
 - Disconnect both, edit the same page and the tree on each, reconnect: both converge with no lost text.
 - The same scenario passes against the real VPS.
 
+**Status (2026-10-01):**
+- ✅ Live typing: two sync engines with their own stores, each acting as a device, edit through a real `folio-server` over WebSockets. Every keystroke is checked on the other device; the slowest takes about 40 ms in debug and release builds, and the test fails above 200 ms (`live_typing_reaches_the_other_device_in_well_under_200ms` in `crates/sync/tests/engine.rs`).
+- ✅ Offline convergence: with the server stopped, both devices type into the same page, move two pages into each other, rename, change an icon and add pages with text. After the server comes back, both have the same text with every edit, the same tree with the loop broken the same way, and the server stores the same text (`offline_edits_to_the_same_page_and_tree_converge_on_reconnect`). The same file covers edits made while the app was closed, viewers who follow along but never send, images uploading and downloading, presence relayed and cleared, pages deleted elsewhere, removal from a workspace, a session ending, new workspaces appearing, and an unreachable server.
+- ✅ The desktop commands end to end against a live server (`signing_in_syncs_workspaces_and_invites_add_more` in `apps/desktop/src-tauri/src/lib.rs`): a wrong password, signing in, the workspace listed at once and reaching *Synced*, an edit arriving on the server, an invite accepted as a viewer, a new workspace with an invite link and its members, and signing out removing the workspaces and the stored token. Viewers' writes are refused before they reach the local store.
+- ✅ Loops: one fixture (`crates/core/fixtures/tree-cycles.json`) drives the Rust and TypeScript rule, plus a two-device merge in vitest that keeps every page visible.
+- ✅ Playwright (`ui/e2e/sharing.spec.ts`): adding a server (unreachable address, wrong password), switching between private and shared workspaces with their pages kept apart, joining by invite link as a viewer (read-only editor and title, no create buttons, only export and print in the page menu), pasting an invite link into **Add a server**, a new workspace shared with roles and an invite link, collaborators in **Here now**, the page header and as a labelled cursor, offline and syncing states, and signing out.
+- ⏳ Two real app instances and a local server (`FOLIO_DATA_DIR` gives the second copy its own data, see README): live typing, cursors, both offline, reconnect.
+- ⏳ The same scenario against the real VPS, once Phase 7's deploy is done.
+- ⏳ The keychain on a real Linux desktop (GNOME Keyring or KWallet) and on Windows. Without a Secret Service the sign-in lasts for the session and the app says so.
+
 ### Phase 9: Polish & 1.0 release
-- [ ] Performance:
+- [x] Performance:
   - a 10k-page workspace starts in under 2s
   - a 5k-block page types without lag
   - lazy-load docs and virtualize the sidebar
-- [ ] Accessibility: full keyboard navigation, focus rings, contrast check on all themes, screen-reader labels.
-- [ ] Shortcut cheat sheet (`Ctrl+/`), empty states and error messages written for humans.
-- [ ] Auto-update via the Tauri updater (signed), with a GitHub Releases pipeline for Linux (AppImage, .deb; Flatpak optional) and Windows (NSIS).
-- [ ] Docs: user guide, self-hosting guide, CONTRIBUTING.md, architecture overview.
-- [ ] Crash-safe storage audit: SQLite WAL, a startup integrity check, and a "rebuild indexes" recovery path.
+- [x] Accessibility: full keyboard navigation, focus rings, contrast check on all themes, screen-reader labels.
+- [x] Shortcut cheat sheet (`Ctrl+/`), empty states and error messages written for humans.
+- [x] Auto-update via the Tauri updater (signed), with a GitHub Releases pipeline for Linux (AppImage, .deb; Flatpak optional) and Windows (NSIS).
+- [x] Docs: user guide, self-hosting guide, CONTRIBUTING.md, architecture overview.
+- [x] Crash-safe storage audit: SQLite WAL, a startup integrity check, and a "rebuild indexes" recovery path.
 
 **Exit:** tagged `v1.0.0` release, installers tested on fresh Linux and Windows VMs, and you plus at least 2 friends using it daily on your VPS for a week without data loss.
+
+**Status (2026-10-01):**
+- ✅ 10k pages: before this phase the browser build took 7s to show a 10,000-page workspace, because the sidebar rendered 5,000 rows. The page list is now virtualized and keeps about 30 rows in the DOM; the same workspace is ready in about 0.5s, and renaming a page among the 10,000 keeps every keystroke under 35ms (`ui/e2e/perf.spec.ts`, a separate Playwright project that runs after the others so it has the machine to itself; it fails over 2s or 100ms). On the Rust side, opening the store and loading the meta doc takes 40ms and the integrity check 80ms in a release build (`crates/core/tests/perf.rs`, run with `--ignored`).
+- ✅ 5k blocks: opening a 5,000-block page dropped from 1.2s to 0.5s with `content-visibility` on top-level blocks, and the slowest keystroke while typing in the middle of it takes 32ms (two frames). Docs were already loaded lazily: only the meta doc is read at startup, page docs when they're opened, and database views read the index instead of row docs.
+- ✅ Keyboard: the page list is one ARIA tree with a single tab stop: arrows, Home and End, type-ahead, Enter, F2, Delete, Shift+F10 and Alt+Shift+arrows (`the page tree works from the keyboard alone` in `ui/e2e/accessibility.spec.ts`). Menus and search results show a real focus ring, and the highlighted item in the `/` and `[[` menus uses the accent color instead of a hover shade that was nearly invisible in Graphite dark.
+- ✅ Contrast: `ui/e2e/contrast.spec.ts` resolves every token in Chromium for 3 styles × 2 themes × 7 accents and checks text at 4.5:1 and the accent and `--faint` at 3:1. It found `--faint` at 2–3:1 everywhere, code comments at 2.4–4.1:1, and `--muted` just under 4.5:1 on hover in two light themes. The colors moved the least distance that passes, and 22 places that used `--faint` for real text now use `--muted`.
+- ✅ Screen readers: axe (WCAG 2.2 AA plus best practices) passes on the welcome page in all six style and theme combinations, and on the quick switcher, shortcuts, settings, tasks, trash, search, page menu, database, account dialogs and share dialog. Fixes: the page title is the page's `h1`, task checkboxes and the block handle are 24px targets, the database's view tabs no longer share their tablist with a button, and avatars pick dark or white text by contrast.
+- ✅ `Ctrl+/` (also in the command list and **Settings › Help**) shows every shortcut. Rust errors read as sentences that say what to do, starting a shared workspace says it is getting pages instead of "Nothing here yet", and viewers no longer see a New page button.
+- ✅ Storage: every store is opened through `DocStore::open_checked`. Tests damage real database pages: a broken search index is rebuilt with nothing lost, a broken page of the update log loses only the rows on that page, and a file that isn't a database is set aside. Images, the mirror and `accounts.json` are written with fsync and rename, and a damaged image is replaced the next time it arrives. A data folder that can't be opened shows an explanation instead of no window, and repairs are reported once after the notes open (`a_damaged_database_is_repaired_at_startup_and_reported_once`). **Rebuild the search index** is in **Settings › Help** as well as the command list.
+- ✅ Updates: the Tauri updater plugin, with the check, download progress and restart in `apps/desktop/src-tauri/src/updates.rs`, a banner, and **Settings › Updates**. Local and CI builds have no key or endpoint, so they never check (`updates_stay_off_unless_a_release_build_fills_in_the_key_and_endpoint`). `.github/workflows/release.yml` builds signed AppImage, .deb and NSIS installers and static server binaries for x86-64 and ARM64 into a draft release with `latest.json`; publishing it pushes a multi-arch image to ghcr.io.
+- ✅ Docs: `docs/user-guide.md`, `docs/architecture.md`, `CONTRIBUTING.md` (including how to make a release), and the self-hosting guide now covers the release binaries and image.
+- ⏳ The release pipeline's first run needs a GitHub repository, the signing key in its secrets, and the version in `Cargo.toml` bumped to 1.0.0 (CONTRIBUTING.md › Making a release). Flatpak is left out for now.
+- ⏳ Install the draft's installers on fresh Linux and Windows VMs, and check an update from an older version.
+- ⏳ A week of daily use with at least two friends on the VPS, without data loss.
 
 ---
 
@@ -424,3 +448,28 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-10-01 | All server settings live in `folio.toml` in the data folder, each overridable by a `FOLIO_*` variable. Backups use `VACUUM INTO` plus a tar.gz of the attachments | One folder holds everything worth backing up. Docker sets variables instead of editing files. `VACUUM INTO` takes a consistent copy while the server keeps running |
 | 2026-10-01 | Docker Compose builds the image on the server (a 1 GB VPS needs swap for that); the systemd path uses the static binary CI builds. Publishing a ready-made image waits for the Phase 9 release pipeline | There's no public repository or registry yet. The guide says plainly which path is faster on a small machine |
 | 2026-10-01 | The server pings every 30 seconds and closes sockets that stay silent for 75 | A laptop that sleeps or drops off Wi-Fi would otherwise leave its cursor on everyone's screen |
+| 2026-10-01 | Each shared workspace is its own SQLite file (`accounts/<account>/<workspace>.db`) with its own index; the private notes stay in `folio.db`. The account list is `accounts.json` | Search, tags, tasks and backlinks are scoped to a workspace for free, existing notes need no migration, and a doc id can never reach into another workspace |
+| 2026-10-01 | The engine subscribes to every doc in every shared workspace, not just open pages | Search, backlinks, tasks and the mirror stay complete on every device. The cost is one step 1 per doc on connect, and the server keeps no docs in memory anyway |
+| 2026-10-01 | No offline queue: the device's store is the queue, and state vectors on connect find what each side is missing | Nothing can fall out of a queue, and edits made while the app was closed upload the same way as edits made offline |
+| 2026-10-01 | *Synced* means every doc has had its first step 2, every non-empty update has its `saved`, and no image is waiting to upload. Images waiting for someone else to upload don't count | The indicator only says synced when it's true, but another person's missing upload can't keep it at *Syncing* forever |
+| 2026-10-01 | The desktop app refuses viewers' writes before they reach the local store, and hides create, rename, move, trash and template actions for them | A viewer's copy can't drift from the server with edits that would be refused on every reconnect |
+| 2026-10-01 | A page deleted for good on one device (removed from the meta doc) is deleted from the others when they hear about it | Otherwise every device keeps a hidden copy that still costs space |
+| 2026-10-01 | A loop in the page tree is broken at read time: the page with the smallest id in the loop is shown at the top level. Nothing is written back | Every device picks the same page without talking to the others, and no two devices can fight over a repair. The next move of that page stores a real parent |
+| 2026-10-01 | Presence is Yjs awareness: each open page has its own (cursors), and the meta doc's says who's in the workspace and on which page (sidebar and page header) | Stock y-protocols on both ends. Avatars also work on database pages, which have no editor |
+| 2026-10-01 | Remote cursors come from y-tiptap's `yCursorPlugin`, registered once the page's presence is ready, instead of TipTap's CollaborationCaret extension | Presence arrives after the editor mounts, and the plugin is already a dependency |
+| 2026-10-01 | The welcome page and starter templates are only added to the private notes | A shared workspace's first open happens before its pages arrive, so it would look empty and get duplicate welcome pages. The palette can still add the starter templates |
+| 2026-10-01 | Tokens go in the OS keychain through `keyring` 4 (Secret Service over zbus on Linux, Credential Manager on Windows). If that fails, the token is kept for the session only and the app says so | Never in a file. A missing keychain shouldn't stop someone from collaborating |
+| 2026-10-01 | TLS uses rustls with the `ring` provider and the OS trust store (reqwest without a provider, tungstenite with native roots) | Avoids aws-lc's C and NASM build on Windows, and a self-hosted CA installed in the OS is trusted |
+| 2026-10-01 | In the UI, each `Backend` is bound to one workspace and `Folio` handles accounts and the workspace list. Switching workspaces remounts the shell | A page closing during a switch flushes to its own workspace, never the new one |
+| 2026-10-01 | A workspace joined through two accounts on the same device syncs once, through the first | One store per workspace id keeps things simple, and it's a rare case |
+| 2026-10-01 | Stores of workspaces you left or signed out of are moved to `accounts/removed/` at the next start, not deleted | Nothing is lost if an owner removes someone by mistake, and files are never moved while open (Windows can't) |
+| 2026-10-01 | An invite link works in **Join with an invite link** and in **Add a server** | The server's invite page and people's habits both point at either button |
+| 2026-10-01 | The sidebar's page list is one flat, virtualized ARIA tree with fixed 32px rows and a single tab stop | Rendering only the visible rows makes 10,000 pages start as fast as ten. A flat list with `aria-level` and `aria-posinset` is what screen readers expect from a tree, and arrow keys can work like a file manager |
+| 2026-10-01 | Long pages use `content-visibility: auto` on top-level blocks (with `overflow-clip-margin` so cursor labels aren't cut off) instead of a virtualized editor. The block holding the caret is always rendered | Opening a 5,000-block page takes half the time, while find-in-page, selection, printing and screen readers still see real DOM. Chromium can't put the caret into a block it hasn't laid out yet, so typing straight after `[] ` sent the text to the next paragraph |
+| 2026-10-01 | `--faint` is only for placeholders, disabled items and decoration, at 3:1. All meaningful text uses `--fg` or `--muted`, at 4.5:1 on every surface | A 4.5:1 `--faint` would be indistinguishable from `--muted` in the light themes. GitHub's Primer draws the same line |
+| 2026-10-01 | Every store gets `PRAGMA quick_check` when it opens. Damage means copying every readable row whose Yjs bytes still decode into a fresh file, keeping the damaged file aside, and re-indexing; nothing is repaired in place | About 80ms for 10,000 pages. Copying out what's readable can't make things worse, and the index is derived, so it's rebuilt instead of trusted |
+| 2026-10-01 | Files outside SQLite are written to an fsync'd temporary file, renamed, and the folder fsync'd. Images are checked against their hash when read and stored again when a damaged copy is found | A crash right after a rename could otherwise leave an empty image that content addressing would trust forever |
+| 2026-10-01 | If the data folder can't be opened, the window still opens and says why. Repairs are reported once, in a dialog, after the notes are on screen | An app that never shows a window tells nobody anything, and a repair notice before the notes appear would be read as "your notes are gone" |
+| 2026-10-01 | Rust errors' `Display` text is written as a sentence saying what to do, because the UI shows it after "Couldn't …:" | One place to get the wording right, instead of mapping error strings in the UI |
+| 2026-10-01 | Updates use the Tauri updater with `requireSignedVersion`. The release workflow injects the public key and endpoint; Folio checks once a day (it can be turned off) and flushes everything before installing | Local and CI builds never phone home, and a tampered `latest.json` can't push people back to an old signed build |
+| 2026-10-01 | Releases stay drafts until their installers are tried on fresh VMs. Publishing pushes the server image, built from the release's static binaries | Nothing reaches people untested, and a multi-arch image takes seconds instead of compiling Rust under emulation |

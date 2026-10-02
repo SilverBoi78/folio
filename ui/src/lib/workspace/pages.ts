@@ -56,7 +56,31 @@ export function readPages(doc: Y.Doc): PageMeta[] {
       trashedAt: num(entry.get('trashedAt')),
     });
   }
-  return pages;
+  return breakCycles(pages);
+}
+
+export function breakCycles<T extends { id: string; parentId: string | null }>(pages: T[]): T[] {
+  const sorted = [...pages].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const byId = new Map(sorted.map((p) => [p.id, p]));
+  const cut = new Set<string>();
+  const done = new Set<string>();
+  for (const start of sorted) {
+    const path: T[] = [];
+    const onPath = new Map<string, number>();
+    for (let p: T | undefined = start; p && !done.has(p.id); ) {
+      const at = onPath.get(p.id);
+      if (at !== undefined) {
+        const loop = path.slice(at);
+        cut.add(loop.reduce((min, q) => (q.id < min.id ? q : min)).id);
+        break;
+      }
+      onPath.set(p.id, path.length);
+      path.push(p);
+      p = p.parentId && !cut.has(p.id) ? byId.get(p.parentId) : undefined;
+    }
+    for (const p of path) done.add(p.id);
+  }
+  return cut.size ? pages.map((p) => (cut.has(p.id) ? { ...p, parentId: null } : p)) : pages;
 }
 
 export function compareSiblings(a: PageMeta, b: PageMeta): number {

@@ -1,56 +1,130 @@
+mod accounts;
 mod commands;
 mod mirror;
+mod updates;
+mod workspaces;
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use folio_core::hub::{DEFAULT_IDLE_COMPACTION, DEFAULT_INDEX_DELAY};
-use folio_core::{AttachmentStore, DocHub, DocStore, IndexRun};
-use mirror::{Mirror, MirrorStatus};
+use folio_core::{AttachmentStore, DocStore, IndexRun};
+use folio_protocol::api::Role;
+use mirror::MirrorStatus;
+use serde::Serialize;
 use tauri::http::{Response, StatusCode, header};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime};
+
+use accounts::{Accounts, Keychain, TokenStore};
+use workspaces::{Kind, Registry, SharedMeta, WorkspaceState, Workspaces};
 
 const ATTACHMENT_SCHEME: &str = "attachment";
 const INDEX_CHANGED_EVENT: &str = "index-changed";
 const MIRROR_STATUS_EVENT: &str = "mirror-status";
 pub(crate) const MIRROR_FOLDER_KEY: &str = "mirror_folder";
+const DATA_DIR_VAR: &str = "FOLIO_DATA_DIR";
 const TICK: Duration = Duration::from_millis(250);
 
 pub struct AppState {
-    pub hub: Mutex<DocHub>,
-    pub attachments: AttachmentStore,
-    pub mirror: Mutex<Option<Mirror>>,
-    pub workspace_id: String,
+    pub data_dir: PathBuf,
+    pub attachments: Arc<AttachmentStore>,
+    pub local_id: String,
+    pub workspaces: Workspaces,
+    pub accounts: Mutex<Accounts>,
+    pub tokens: Arc<dyn TokenStore>,
+    pub presence: Mutex<HashMap<(String, String), Channel<InvokeResponseBody>>>,
+    pub notices: Mutex<Vec<String>>,
 }
 
+pub struct StartupProblem(pub String);
+
 impl AppState {
-    fn open(data_dir: &std::path::Path) -> folio_core::Result<Self> {
-        Self::with_store(
-            DocStore::open(data_dir.join("folio.db"))?,
+    fn open(data_dir: &Path) -> folio_core::Result<Self> {
+        let (registry, registry_problem) = Registry::load(data_dir);
+        workspaces::sweep_removed(data_dir, &registry);
+        let (store, repair) = DocStore::open_checked(data_dir.join("folio.db"))?;
+        let state = Self::with_store(
+            data_dir,
+            store,
             AttachmentStore::open(data_dir.join("attachments"))?,
-        )
+            registry,
+            Arc::new(Keychain),
+        )?;
+        if let Some(repair) = repair {
+            state.notice(workspaces::repair_notice(
+                workspaces::LOCAL_NAME,
+                false,
+                &repair,
+            ));
+        }
+        if let Some(problem) = registry_problem {
+            state.notice(problem);
+        }
+        Ok(state)
+    }
+
+    pub(crate) fn notice(&self, message: String) {
+        eprintln!("folio: {message}");
+        self.notices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(message);
     }
 
     pub(crate) fn with_store(
+        data_dir: &Path,
         store: DocStore,
         attachments: AttachmentStore,
+        registry: Registry,
+        tokens: Arc<dyn TokenStore>,
     ) -> folio_core::Result<Self> {
-        let workspace_id = store.local_workspace_id()?;
-        let mirror = match store.setting(MIRROR_FOLDER_KEY)?.filter(|f| !f.is_empty()) {
-            Some(folder) => match Mirror::open(&folder) {
-                Ok(mirror) => Some(mirror),
-                Err(e) => {
-                    eprintln!("folio: couldn't open the mirror folder {folder}: {e}");
-                    None
-                }
+        let local_id = store.local_workspace_id()?;
+        let local = WorkspaceState::open(
+            &local_id,
+            Kind::Local,
+            store,
+            SharedMeta {
+                name: workspaces::LOCAL_NAME.into(),
+                role: Role::Owner,
+                account: None,
+                status: None,
             },
-            None => None,
-        };
+        );
+        let spaces = Workspaces::new(local);
+        let mut notices = Vec::new();
+        for (account, summary) in registry.synced() {
+            match workspaces::open_store(data_dir, &account, &summary.id) {
+                Ok((store, repair)) => {
+                    if let Some(repair) = &repair {
+                        notices.push(workspaces::repair_notice(&summary.name, true, repair));
+                    }
+                    spaces.insert(WorkspaceState::open(
+                        &summary.id,
+                        Kind::Shared,
+                        store,
+                        SharedMeta {
+                            name: summary.name.clone(),
+                            role: summary.role,
+                            account: Some(account.clone()),
+                            status: None,
+                        },
+                    ));
+                }
+                Err(e) => eprintln!("folio: couldn't open the copy of {}: {e}", summary.name),
+            }
+        }
         Ok(Self {
-            hub: Mutex::new(DocHub::new(store)),
-            attachments,
-            mirror: Mutex::new(mirror),
-            workspace_id,
+            data_dir: data_dir.to_path_buf(),
+            attachments: Arc::new(attachments),
+            local_id,
+            workspaces: spaces,
+            accounts: Mutex::new(Accounts::new(registry)),
+            tokens,
+            presence: Mutex::new(HashMap::new()),
+            notices: Mutex::new(notices),
         })
     }
 }
@@ -60,42 +134,70 @@ pub fn run() {
     let app = with_commands(Builder::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
-            app.manage(AppState::open(&data_dir)?);
-            spawn_background(app.handle().clone());
+            let data_dir = match std::env::var_os(DATA_DIR_VAR) {
+                Some(dir) => PathBuf::from(dir),
+                None => app.path().app_data_dir()?,
+            };
+            let opened = std::fs::create_dir_all(&data_dir)
+                .map_err(folio_core::Error::from)
+                .and_then(|()| AppState::open(&data_dir));
+            match opened {
+                Ok(state) => {
+                    app.manage(state);
+                    accounts::start_saved_accounts(app.handle());
+                    spawn_background(app.handle().clone());
+                }
+                Err(e) => {
+                    eprintln!("folio: couldn't open {}: {e}", data_dir.display());
+                    app.manage(StartupProblem(format!(
+                        "Folio couldn't open the folder where your notes are kept ({}): {e}.",
+                        data_dir.display()
+                    )));
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("Folio failed to start");
 
     app.run(|app, event| {
-        if let RunEvent::Exit = event
-            && let Some(state) = app.try_state::<AppState>()
-        {
-            if let Ok(mut hub) = state.hub.lock() {
-                log_index_errors(&hub.index_pending());
-                if let Err(e) = hub.compact_all() {
-                    eprintln!("folio: compaction on exit failed: {e}");
-                }
-            }
-            sync_mirror(app, &state, Instant::now(), true);
+        if let RunEvent::Exit = event {
+            flush_all(app);
         }
     });
+}
+
+pub(crate) fn flush_all<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    accounts::stop_all(&state);
+    for ws in state.workspaces.all() {
+        if let Ok(mut hub) = ws.hub.lock() {
+            log_index_errors(&hub.index_pending());
+            if let Err(e) = hub.compact_all() {
+                eprintln!("folio: compaction on exit failed: {e}");
+            }
+        }
+        sync_mirror(app, &state, &ws, Instant::now(), true);
+    }
 }
 
 pub(crate) fn sync_mirror<R: Runtime>(
     app: &AppHandle<R>,
     state: &AppState,
+    ws: &WorkspaceState,
     now: Instant,
     force: bool,
 ) {
-    let Ok(mut hub) = state.hub.lock() else {
+    let Ok(mut hub) = ws.hub.lock() else {
         return;
     };
     let changed = hub.take_changed();
-    let Ok(mut guard) = state.mirror.lock() else {
+    let Ok(mut guard) = ws.mirror.lock() else {
         return;
     };
     let Some(mirror) = guard.as_mut() else {
@@ -105,7 +207,7 @@ pub(crate) fn sync_mirror<R: Runtime>(
     if !force && !mirror.is_due(now) {
         return;
     }
-    let planned = mirror.plan(hub.store(), &state.attachments, &state.workspace_id);
+    let planned = mirror.plan(hub.store(), &state.attachments, &ws.id);
     drop(hub);
     let result = planned.and_then(|plan| mirror.apply(plan, &state.attachments));
     if let Err(e) = &result {
@@ -114,19 +216,34 @@ pub(crate) fn sync_mirror<R: Runtime>(
     }
     let status = mirror.status().clone();
     drop(guard);
-    announce_mirror(app, &status);
+    announce_mirror(app, &ws.id, &status);
 }
 
-pub(crate) fn announce_mirror<R: Runtime>(app: &AppHandle<R>, status: &MirrorStatus) {
-    if let Err(e) = app.emit(MIRROR_STATUS_EVENT, status) {
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct MirrorEvent<'a> {
+    workspace_id: &'a str,
+    status: &'a MirrorStatus,
+}
+
+pub(crate) fn announce_mirror<R: Runtime>(
+    app: &AppHandle<R>,
+    workspace: &str,
+    status: &MirrorStatus,
+) {
+    let event = MirrorEvent {
+        workspace_id: workspace,
+        status,
+    };
+    if let Err(e) = app.emit(MIRROR_STATUS_EVENT, event) {
         eprintln!("folio: couldn't announce the mirror status: {e}");
     }
 }
 
-pub(crate) fn report_index_run<R: Runtime>(app: &AppHandle<R>, run: &IndexRun) {
+pub(crate) fn report_index_run<R: Runtime>(app: &AppHandle<R>, workspace: &str, run: &IndexRun) {
     log_index_errors(run);
     if run.indexed > 0
-        && let Err(e) = app.emit(INDEX_CHANGED_EVENT, ())
+        && let Err(e) = app.emit(INDEX_CHANGED_EVENT, workspace)
     {
         eprintln!("folio: couldn't announce index changes: {e}");
     }
@@ -142,7 +259,13 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
-            commands::local_workspace,
+            commands::startup_problem,
+            commands::startup_notices,
+            updates::updates_enabled,
+            updates::check_for_update,
+            updates::install_update,
+            commands::workspace,
+            commands::local_workspace_id,
             commands::load_doc,
             commands::open_doc,
             commands::close_doc,
@@ -165,6 +288,25 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::export_workspace,
             commands::import_folder,
             commands::print_page,
+            accounts::workspaces,
+            accounts::accounts,
+            accounts::check_server,
+            accounts::sign_in,
+            accounts::sign_up,
+            accounts::sign_out,
+            accounts::reconnect,
+            accounts::invite_details,
+            accounts::accept_invite,
+            accounts::create_shared_workspace,
+            accounts::rename_shared_workspace,
+            accounts::leave_workspace,
+            accounts::members,
+            accounts::set_member_role,
+            accounts::remove_member,
+            accounts::create_invite,
+            accounts::open_presence,
+            accounts::send_presence,
+            accounts::close_presence,
         ])
         .register_asynchronous_uri_scheme_protocol(ATTACHMENT_SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -184,17 +326,19 @@ fn spawn_background<R: Runtime>(app: AppHandle<R>) {
             std::thread::sleep(TICK);
             let state = app.state::<AppState>();
             let now = Instant::now();
-            let run = {
-                let Ok(mut hub) = state.hub.lock() else {
-                    return;
+            for ws in state.workspaces.all() {
+                let run = {
+                    let Ok(mut hub) = ws.hub.lock() else {
+                        continue;
+                    };
+                    if let Err(e) = hub.compact_idle(now, DEFAULT_IDLE_COMPACTION) {
+                        eprintln!("folio: compaction failed: {e}");
+                    }
+                    hub.index_idle(now, DEFAULT_INDEX_DELAY)
                 };
-                if let Err(e) = hub.compact_idle(now, DEFAULT_IDLE_COMPACTION) {
-                    eprintln!("folio: compaction failed: {e}");
-                }
-                hub.index_idle(now, DEFAULT_INDEX_DELAY)
-            };
-            report_index_run(&app, &run);
-            sync_mirror(&app, &state, now, false);
+                report_index_run(&app, &ws.id, &run);
+                sync_mirror(&app, &state, &ws, now, false);
+            }
         }
     });
 }
@@ -252,8 +396,11 @@ mod tests {
         let app = with_commands(mock_builder())
             .manage(
                 AppState::with_store(
+                    dir.path(),
                     DocStore::open_in_memory().unwrap(),
                     AttachmentStore::open(dir.path().join("attachments")).unwrap(),
+                    Registry::default(),
+                    Arc::new(accounts::MemoryTokens::default()),
                 )
                 .unwrap(),
             )
@@ -273,8 +420,22 @@ mod tests {
         window: &WebviewWindow<MockRuntime>,
         cmd: &str,
         body: InvokeBody,
-        headers: HeaderMap,
+        mut headers: HeaderMap,
     ) -> Result<InvokeResponseBody, serde_json::Value> {
+        let local = window.state::<AppState>().local_id.clone();
+        let body = match body {
+            InvokeBody::Json(serde_json::Value::Object(mut args)) => {
+                args.entry("workspaceId").or_insert(local.clone().into());
+                InvokeBody::Json(serde_json::Value::Object(args))
+            }
+            InvokeBody::Json(serde_json::Value::Null) => {
+                InvokeBody::Json(serde_json::json!({ "workspaceId": local }))
+            }
+            other => other,
+        };
+        if !headers.contains_key("folio-workspace-id") {
+            headers.insert("folio-workspace-id", HeaderValue::from_str(&local).unwrap());
+        }
         get_ipc_response(
             window,
             InvokeRequest {
@@ -586,25 +747,92 @@ mod tests {
     }
 
     #[test]
-    fn local_workspace_is_stable() {
+    fn the_private_notes_are_listed_first_and_never_shared() {
         let TestApp { window, .. } = app();
-        let get = || -> serde_json::Value {
+        let list = json(&window, "workspaces", serde_json::json!({}));
+        let local = &list[0];
+        assert_eq!(local["kind"], "local");
+        assert_eq!(local["name"], "My Notes");
+        assert_eq!(local["role"], "owner");
+        assert!(local["accountId"].is_null() && local["server"].is_null());
+        assert!(
+            local["id"].as_str().is_some_and(|id| id.len() == 36),
+            "{local}"
+        );
+
+        let id = json(&window, "local_workspace_id", serde_json::json!({}));
+        assert_eq!(id, local["id"]);
+        assert_eq!(
+            json(&window, "workspace", serde_json::json!({}))["id"],
+            local["id"]
+        );
+        let missing = invoke(
+            &window,
+            "load_doc",
+            InvokeBody::Json(serde_json::json!({ "workspaceId": "nope", "docId": DOC })),
+            HeaderMap::new(),
+        )
+        .unwrap_err();
+        assert!(
+            missing.as_str().unwrap().contains("isn't on this device"),
+            "{missing}"
+        );
+    }
+
+    #[test]
+    fn viewers_cannot_write_to_a_shared_workspace() {
+        let TestApp { app, window, .. } = app();
+        let state = app.state::<AppState>();
+        let ws = "0199a0c4-0000-7000-8000-0000000000ff";
+        state.workspaces.insert(WorkspaceState::open(
+            ws,
+            Kind::Shared,
+            DocStore::open_in_memory().unwrap(),
+            SharedMeta {
+                name: "Shared".into(),
+                role: Role::Viewer,
+                account: Some("acct".into()),
+                status: None,
+            },
+        ));
+        let mut headers = doc_header(DOC);
+        headers.insert("folio-workspace-id", HeaderValue::from_str(ws).unwrap());
+        let refused = invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Raw(update_with_text("nope")),
+            headers.clone(),
+        )
+        .unwrap_err();
+        assert_eq!(refused, "You can only view this workspace.");
+        assert!(
             invoke(
                 &window,
-                "local_workspace",
-                InvokeBody::default(),
+                "delete_doc",
+                InvokeBody::Json(serde_json::json!({ "workspaceId": ws, "docId": DOC })),
                 HeaderMap::new(),
             )
-            .unwrap()
-            .deserialize()
-            .unwrap()
-        };
-        let first = get();
-        assert!(
-            first["id"].as_str().is_some_and(|id| id.len() == 36),
-            "{first}"
+            .is_err()
         );
-        assert_eq!(get()["id"], first["id"]);
+        assert!(
+            invoke(
+                &window,
+                "put_attachment",
+                InvokeBody::Raw(b"\x89PNG\r\n\x1a\nx".to_vec()),
+                headers,
+            )
+            .is_err()
+        );
+        let read = invoke(
+            &window,
+            "load_doc",
+            InvokeBody::Json(serde_json::json!({ "workspaceId": ws, "docId": DOC })),
+            HeaderMap::new(),
+        );
+        assert!(read.is_ok());
+        let list = json(&window, "workspaces", serde_json::json!({}));
+        assert_eq!(list[1]["role"], "viewer");
+        assert_eq!(list[1]["kind"], "shared");
     }
 
     #[test]
@@ -708,7 +936,7 @@ mod tests {
             garbage
                 .as_str()
                 .unwrap()
-                .contains("invalid document update"),
+                .contains("a change couldn't be read, so it wasn't saved"),
             "{garbage}"
         );
     }
@@ -722,7 +950,8 @@ mod tests {
         let root = _dir.path().join("mirror");
         std::fs::create_dir_all(&root).unwrap();
         let state = app.state::<AppState>();
-        *state.mirror.lock().unwrap() = Some(Mirror::open(&root).unwrap());
+        let ws = state.workspaces.get(&state.local_id).unwrap();
+        *ws.mirror.lock().unwrap() = Some(mirror::Mirror::open(&root).unwrap());
         invoke(
             &window,
             "apply_update",
@@ -730,10 +959,10 @@ mod tests {
                 "0199a0c4-0000-7000-8000-0000000000a1",
                 "Mirrored",
             )])),
-            doc_header(&state.workspace_id),
+            doc_header(&state.local_id),
         )
         .unwrap();
-        sync_mirror(app.handle(), &state, Instant::now(), true);
+        sync_mirror(app.handle(), &state, &ws, Instant::now(), true);
         assert!(root.join("Mirrored.md").is_file());
         let status = json(&window, "mirror_status", serde_json::json!({}));
         assert_eq!(status["pages"], 1);
@@ -760,5 +989,287 @@ mod tests {
                 .unwrap();
         assert_eq!(info["protocolVersion"], folio_protocol::PROTOCOL_VERSION);
         assert!(info["version"].is_string());
+    }
+
+    struct LiveServer {
+        url: String,
+        state: folio_server::AppState,
+        _dir: tempfile::TempDir,
+    }
+
+    fn live_server() -> LiveServer {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        listener.set_nonblocking(true).unwrap();
+        let config = folio_server::Config {
+            listen: addr.clone(),
+            ..Default::default()
+        };
+        let state = folio_server::State::open(dir.path(), config).unwrap();
+        let serving = state.clone();
+        tauri::async_runtime::spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            folio_server::serve(listener, serving, std::future::pending::<()>())
+                .await
+                .unwrap();
+        });
+        LiveServer {
+            url: format!("http://{addr}"),
+            state,
+            _dir: dir,
+        }
+    }
+
+    impl LiveServer {
+        fn user(&self, username: &str, password_hash: &str) -> String {
+            self.state
+                .db
+                .with(|c| {
+                    folio_server::accounts::insert_user(c, username, username, password_hash)
+                        .map(|u| u.id)
+                })
+                .unwrap()
+        }
+
+        fn workspace(&self, name: &str, owner: &str) -> String {
+            self.state
+                .db
+                .with(|c| folio_server::workspaces::create(c, name, owner))
+                .unwrap()
+        }
+
+        fn stored_titles(&self, workspace: &str) -> Vec<String> {
+            let key = folio_protocol::DocKey::new(workspace, workspace).unwrap();
+            let (doc, _) = self
+                .state
+                .db
+                .with(|c| folio_server::docs::load(c, &key))
+                .unwrap();
+            folio_core::extract::page_entries(&doc)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|e| e.title)
+                .collect()
+        }
+    }
+
+    fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !check() {
+            assert!(Instant::now() < deadline, "timed out waiting until {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn signing_in_syncs_workspaces_and_invites_add_more() {
+        let TestApp { app, window, _dir } = app();
+        let server = live_server();
+        let hash = folio_server::accounts::hash_password("correct horse").unwrap();
+        let ann = server.user("ann", &hash);
+        let shared = server.workspace("Trip", &ann);
+
+        let wrong = invoke(
+            &window,
+            "sign_in",
+            InvokeBody::Json(serde_json::json!({
+                "address": server.url, "username": "ann", "password": "nope",
+            })),
+            HeaderMap::new(),
+        )
+        .unwrap_err();
+        assert!(
+            wrong.as_str().unwrap().to_lowercase().contains("password"),
+            "{wrong}"
+        );
+
+        let account = json(
+            &window,
+            "sign_in",
+            serde_json::json!({ "address": server.url, "username": "ann", "password": "correct horse" }),
+        );
+        assert_eq!(account["user"]["username"], "ann");
+        assert_eq!(account["remembered"], true);
+        let list = json(&window, "workspaces", serde_json::json!({}));
+        let trip = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["id"] == shared.as_str())
+            .expect("the shared workspace is listed right after signing in");
+        assert_eq!(trip["kind"], "shared");
+        assert_eq!(trip["role"], "owner");
+        assert_eq!(trip["user"]["username"], "ann");
+
+        let account_id = account["id"].as_str().unwrap().to_owned();
+        let state = app.state::<AppState>();
+        wait_until("the workspace is synced", || {
+            state
+                .workspaces
+                .find(&shared)
+                .and_then(|w| w.meta().status)
+                .is_some_and(|s| s.state == folio_sync::State::Synced)
+        });
+        let mut headers = doc_header(&shared);
+        headers.insert(
+            "folio-workspace-id",
+            HeaderValue::from_str(&shared).unwrap(),
+        );
+        invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Raw(meta_update(&[(
+                "0199a0c4-0000-7000-8000-0000000000c1",
+                "Packing list",
+            )])),
+            headers,
+        )
+        .unwrap();
+        wait_until("the server has the new page", || {
+            server.stored_titles(&shared) == ["Packing list"]
+        });
+
+        let other_owner = server.user("bea", &hash);
+        let second = server.workspace("Book club", &other_owner);
+        let invite = server
+            .state
+            .db
+            .with(|c| {
+                folio_server::invites::create(
+                    c,
+                    Some((&second, folio_protocol::api::Role::Viewer)),
+                    Some(&other_owner),
+                    1,
+                    7,
+                )
+            })
+            .unwrap();
+        let link = format!("{}/invite/{}", server.url, invite.1);
+        let details = json(
+            &window,
+            "invite_details",
+            serde_json::json!({ "link": link }),
+        );
+        assert_eq!(details["workspace"]["name"], "Book club");
+        assert_eq!(details["role"], "viewer");
+        assert_eq!(details["accountId"], account_id.as_str());
+        assert_eq!(details["alreadyMember"], false);
+
+        let accepted = json(
+            &window,
+            "accept_invite",
+            serde_json::json!({ "link": link, "accountId": account_id }),
+        );
+        assert_eq!(accepted["workspaceId"], second.as_str());
+        let list = json(&window, "workspaces", serde_json::json!({}));
+        let club = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["id"] == second.as_str())
+            .expect("the invited workspace is listed right away");
+        assert_eq!(club["role"], "viewer");
+
+        let created = json(
+            &window,
+            "create_shared_workspace",
+            serde_json::json!({ "accountId": account_id, "name": "Garden" }),
+        );
+        let created = created.as_str().unwrap().to_owned();
+        let invite = json(
+            &window,
+            "create_invite",
+            serde_json::json!({ "workspaceId": created, "role": "editor" }),
+        );
+        assert!(invite["url"].as_str().unwrap().contains("/invite/"));
+        let members = json(
+            &window,
+            "members",
+            serde_json::json!({ "workspaceId": created }),
+        );
+        assert_eq!(members[0]["user"]["username"], "ann");
+        assert_eq!(members[0]["role"], "owner");
+
+        json(
+            &window,
+            "sign_out",
+            serde_json::json!({ "accountId": account_id }),
+        );
+        let list = json(&window, "workspaces", serde_json::json!({}));
+        assert_eq!(
+            list.as_array().unwrap().len(),
+            1,
+            "only the private notes remain: {list}"
+        );
+        assert_eq!(
+            json(&window, "accounts", serde_json::json!({})),
+            serde_json::json!([])
+        );
+        assert!(state.tokens.get(&account_id).unwrap().is_none());
+    }
+
+    fn app_with_updater(updater: serde_json::Value) -> App<MockRuntime> {
+        let mut context = mock_context(noop_assets());
+        context
+            .config_mut()
+            .plugins
+            .0
+            .insert("updater".into(), updater);
+        mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap()
+    }
+
+    #[test]
+    fn updates_stay_off_unless_a_release_build_fills_in_the_key_and_endpoint() {
+        let shipped: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let app = app_with_updater(shipped["plugins"]["updater"].clone());
+        assert!(!updates::configured(app.handle()));
+
+        let release = app_with_updater(serde_json::json!({
+            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkK",
+            "endpoints": ["https://example.com/releases/latest/download/latest.json"],
+            "requireSignedVersion": true,
+        }));
+        assert!(updates::configured(release.handle()));
+    }
+
+    #[test]
+    fn a_damaged_database_is_repaired_at_startup_and_reported_once() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("folio.db"), b"not a database at all").unwrap();
+        std::fs::write(dir.path().join("accounts.json"), b"{ not json").unwrap();
+
+        let state = AppState::open(dir.path()).unwrap();
+        let notices = std::mem::take(&mut *state.notices.lock().unwrap());
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert!(
+            notices[0]
+                .starts_with("Folio found damage in the saved copy of “My Notes” and repaired it.")
+        );
+        assert!(notices[0].contains("folio.db.damaged-"));
+        assert!(notices[1].starts_with("Folio couldn't read its list of servers and accounts"));
+        assert!(state.notices.lock().unwrap().is_empty());
+        drop(state);
+
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().any(|n| n.starts_with("folio.db.damaged-")),
+            "{names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|n| n.starts_with("accounts.json.damaged-")),
+            "{names:?}"
+        );
+        let state = AppState::open(dir.path()).unwrap();
+        assert!(state.notices.lock().unwrap().is_empty());
     }
 }

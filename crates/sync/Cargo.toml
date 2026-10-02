@@ -1,6 +1,6 @@
 [package]
 name = "folio-sync"
-description = "Folio client sync engine (built in Phase 8)."
+description = "Folio client sync engine: talks to folio-server for the desktop app. No Tauri or desktop dependencies."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,25 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+folio-core.workspace = true
 folio-protocol.workspace = true
+
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2", "charset"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+url = "2"
+yrs.workspace = true
+
+[dev-dependencies]
+folio-server = { path = "../server" }
+rusqlite.workspace = true
+tempfile.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
 
 [lints]
 workspace = true

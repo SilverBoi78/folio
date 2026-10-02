@@ -18,7 +18,7 @@
     Undo2,
   } from '@lucide/svelte';
   import { onMount, type Component } from 'svelte';
-  import { getAppUi, type PageAction } from '../ui.svelte';
+  import { getAppUi, READ_ONLY_ACTIONS, type PageAction } from '../ui.svelte';
   import { databaseOf } from '../workspace/pages';
   import { stepTarget } from './tree';
 
@@ -36,7 +36,9 @@
   let directlyTrashed = $derived(ui.workspace.byId.get(pageId)?.trashedAt != null);
 
   type Item = { action: PageAction; label: string; icon: Component; hint?: string; danger?: boolean };
-  let items = $derived.by((): Item[] => {
+  let items = $derived.by((): Item[] => all().filter((item) => ui.canEdit || READ_ONLY_ACTIONS.includes(item.action)));
+
+  function all(): Item[] {
     if (trashed) {
       return directlyTrashed
         ? [
@@ -55,8 +57,8 @@
     if (inTree) {
       if (can('up')) list.push({ action: 'up', label: 'Move up', icon: ArrowUp, hint: 'Alt+Shift+↑' });
       if (can('down')) list.push({ action: 'down', label: 'Move down', icon: ArrowDown, hint: 'Alt+Shift+↓' });
-      if (can('indent')) list.push({ action: 'indent', label: 'Move into page above', icon: IndentIncrease });
-      if (can('outdent')) list.push({ action: 'outdent', label: 'Move out of parent', icon: IndentDecrease });
+      if (can('indent')) list.push({ action: 'indent', label: 'Move into page above', icon: IndentIncrease, hint: 'Alt+Shift+→' });
+      if (can('outdent')) list.push({ action: 'outdent', label: 'Move out of parent', icon: IndentDecrease, hint: 'Alt+Shift+←' });
     }
     const kind = ui.workspace.byId.get(pageId)?.kind;
     if (kind === 'template') {
@@ -74,7 +76,7 @@
     if (pageId === ui.currentId) list.push({ action: 'print', label: 'Print or save as PDF', icon: Printer, hint: 'Ctrl+P' });
     list.push({ action: 'trash', label: 'Move to trash', icon: Trash, danger: true });
     return list;
-  });
+  }
 
   onMount(() => {
     computePosition(anchor, menu, {

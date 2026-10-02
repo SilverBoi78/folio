@@ -18,14 +18,20 @@ tauri-build.workspace = true
 blake3.workspace = true
 folio-core.workspace = true
 folio-protocol.workspace = true
+folio-sync.workspace = true
+keyring = "4"
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 tauri-plugin-opener.workspace = true
+tauri-plugin-updater = "2"
 thiserror.workspace = true
+tokio = { version = "1", features = ["net", "time"] }
 
 [dev-dependencies]
+folio-server = { path = "../../../crates/server" }
+rusqlite.workspace = true
 tempfile.workspace = true
 tauri = { workspace = true, features = ["test"] }
 yrs.workspace = true

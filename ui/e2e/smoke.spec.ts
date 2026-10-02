@@ -48,9 +48,9 @@ test('pages nest, and survive switching away and back', async ({ page }) => {
   await expect(tree.getByRole('treeitem', { name: /Child/ })).toHaveAttribute('aria-level', '2');
   await expect(page.getByRole('navigation', { name: 'Location' })).toContainText('Parent');
 
-  await tree.getByRole('button', { name: 'Parent', exact: true }).click();
+  await tree.getByRole('treeitem', { name: 'Parent', exact: true }).click();
   await expect(title).toHaveValue('Parent');
-  await tree.getByRole('button', { name: 'Child', exact: true }).click();
+  await tree.getByRole('treeitem', { name: 'Child', exact: true }).click();
   await expect(page.getByLabel('Page content')).toContainText('Remember me');
 });
 
@@ -75,7 +75,7 @@ test('drag pages to reorder and nest them', async ({ page }) => {
     await page.getByRole('textbox', { name: 'Page title' }).fill(name);
   }
   const tree = page.getByRole('tree', { name: 'Pages' });
-  const row = (name: string) => tree.getByRole('button', { name, exact: true });
+  const row = (name: string) => tree.getByRole('treeitem', { name, exact: true });
   const order = () => tree.getByRole('treeitem').evaluateAll((items) => items.map((i) => i.querySelector('.title')?.textContent));
   await expect.poll(order).toEqual(['One', 'Two', 'Three']);
 
@@ -85,4 +85,21 @@ test('drag pages to reorder and nest them', async ({ page }) => {
 
   await row('Two').dragTo(row('One'), { targetPosition: { x: 20, y: one.height / 2 } });
   await expect(tree.getByRole('treeitem', { name: /Two/ })).toHaveAttribute('aria-level', '2');
+});
+
+test('a startup problem is explained instead of an empty window', async ({ page }) => {
+  await page.goto('/?broken');
+  const alert = page.getByRole('alert');
+  await expect(alert.getByRole('heading', { name: "Folio couldn't open your notes" })).toBeVisible();
+  await expect(alert).toContainText("Folio isn't allowed to write there.");
+  await expect(alert).toContainText('Nothing has been deleted.');
+});
+
+test('a repaired database is reported once, after the notes open', async ({ page }) => {
+  await page.goto('/?repaired');
+  const dialog = page.getByRole('dialog', { name: 'Folio repaired your notes' });
+  await expect(dialog).toContainText('Nothing was lost.');
+  await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Welcome to Folio');
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toBeHidden();
 });

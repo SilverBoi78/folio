@@ -20,6 +20,7 @@ export interface CommandContext {
   toggleSidebar: () => void;
   openSettings: () => void;
   openTrash: () => void;
+  openShortcuts: () => void;
 }
 
 const THEMES: [ThemePreference, string][] = [
@@ -27,6 +28,20 @@ const THEMES: [ThemePreference, string][] = [
   ['light', 'Light'],
   ['system', 'Match the system'],
 ];
+
+const EDITS = new Set([
+  'new-page',
+  'new-database',
+  'new-subpage',
+  'rename',
+  'icon',
+  'unmake-template',
+  'make-template',
+  'trash-page',
+  'restore',
+  'import',
+  'starter-templates',
+]);
 
 const STYLES: [Style, string][] = [
   ['graphite', 'Graphite'],
@@ -62,7 +77,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       run: () => ui.openTasks(),
     },
   ];
-  for (const t of ws.templates) {
+  for (const t of ws.canEdit ? ws.templates : []) {
     list.push({
       id: `new-from-${t.id}`,
       title: `New page from template: ${displayTitle(t)}`,
@@ -127,6 +142,13 @@ export function buildCommands(ctx: CommandContext): Command[] {
     { id: 'settings', title: 'Open settings', shortcut: 'Ctrl+,', keywords: ['preferences', 'appearance', 'options'], run: ctx.openSettings },
     { id: 'trash', title: 'Open trash', keywords: ['deleted', 'restore', 'bin'], run: ctx.openTrash },
     {
+      id: 'shortcuts',
+      title: 'Show keyboard shortcuts',
+      shortcut: 'Ctrl+/',
+      keywords: ['keys', 'hotkeys', 'help', 'cheat sheet', 'keyboard'],
+      run: ctx.openShortcuts,
+    },
+    {
       id: 'import',
       title: 'Import a Markdown folder…',
       keywords: ['obsidian', 'vault', 'md', 'files', 'notes'],
@@ -151,6 +173,52 @@ export function buildCommands(ctx: CommandContext): Command[] {
       run: ctx.openSettings,
     },
   );
+  for (const other of ui.workspaces.filter((w) => w.id !== ws.info.id)) {
+    list.push({
+      id: `switch-${other.id}`,
+      title: `Switch to workspace: ${other.name}`,
+      keywords: ['workspace', 'switch', 'shared', 'team', other.kind === 'local' ? 'private' : 'server'],
+      run: () => ui.switchTo(other.id),
+    });
+  }
+  if (ui.folio) {
+    if (ws.shared) {
+      list.push({
+        id: 'share',
+        title: 'Share this workspace…',
+        keywords: ['invite', 'members', 'people', 'collaborate', 'roles', 'link'],
+        run: () => {
+          ui.dialog = { kind: 'share' };
+        },
+      });
+    }
+    list.push(
+      {
+        id: 'new-shared-workspace',
+        title: 'New shared workspace…',
+        keywords: ['team', 'collaborate', 'server', 'sync', 'create'],
+        run: () => {
+          ui.dialog = { kind: 'new-workspace' };
+        },
+      },
+      {
+        id: 'join-invite',
+        title: 'Join with an invite link…',
+        keywords: ['invite', 'accept', 'link', 'team', 'shared'],
+        run: () => {
+          ui.dialog = { kind: 'invite' };
+        },
+      },
+      {
+        id: 'add-server',
+        title: 'Add a server and sign in…',
+        keywords: ['account', 'login', 'sign in', 'sync', 'server', 'self-host'],
+        run: () => {
+          ui.dialog = { kind: 'sign-in' };
+        },
+      },
+    );
+  }
   if (ui.tagFilter) {
     const tag = ui.tagFilter;
     list.push({ id: 'clear-tag', title: `Stop showing only #${tag}`, keywords: ['tag', 'filter', 'clear'], run: () => ui.filterByTag(null) });
@@ -188,17 +256,10 @@ export function buildCommands(ctx: CommandContext): Command[] {
       id: 'rebuild-index',
       title: 'Rebuild search index',
       keywords: ['reindex', 'repair', 'search', 'backlinks', 'tags'],
-      run: async () => {
-        try {
-          await ws.backend.rebuildIndex();
-          ui.notify('Search index rebuilt.');
-        } catch (e) {
-          ui.notify(`Couldn't rebuild the search index: ${e instanceof Error ? e.message : String(e)}`);
-        }
-      },
+      run: () => ui.rebuildIndex(),
     },
   );
-  return list;
+  return ws.canEdit ? list : list.filter((c) => !EDITS.has(c.id));
 }
 
 function openIconPicker(ui: AppUi, pageId: string) {

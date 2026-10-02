@@ -31,7 +31,7 @@ test('[[ links a page, follows renames, and shows a backlink', async ({ page }) 
   await expect(editor.locator('a.page-link')).toHaveText(['Setup Guide', 'Setup Guide']);
   await expect(editor).not.toContainText('[[');
 
-  await tree(page).getByRole('button', { name: 'Setup Guide', exact: true }).click();
+  await tree(page).getByRole('treeitem', { name: 'Setup Guide', exact: true }).click();
   await page.getByRole('textbox', { name: 'Page title' }).fill('Server Setup');
   await expect(page.getByRole('region', { name: /Linked from 1 page/ })).toContainText('Weekly');
   const backlinks = page.getByRole('region', { name: /Linked from 1 page/ });
@@ -66,7 +66,7 @@ test('#tags are highlighted, listed in the sidebar, and filter pages', async ({ 
   await page.keyboard.type('Nothing tagged here, just `#code` and issue #42');
 
   await expect(page.getByLabel('Page content').locator('.tag')).toHaveCount(0);
-  await tree(page).getByRole('button', { name: 'Trip', exact: true }).click();
+  await tree(page).getByRole('treeitem', { name: 'Trip', exact: true }).click();
   await expect(page.getByLabel('Page content').locator('.tag')).toHaveText('#camping');
 
   const tags = page.getByRole('list', { name: 'Tags' });
