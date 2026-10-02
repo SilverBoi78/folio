@@ -1,0 +1,32 @@
+services:
+  folio:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: folio-server
+    restart: unless-stopped
+    environment:
+      FOLIO_PUBLIC_URL: https://${FOLIO_DOMAIN:?put FOLIO_DOMAIN=your.domain in deploy/.env}
+    volumes:
+      - folio-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - folio
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      FOLIO_DOMAIN: ${FOLIO_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  folio-data:
+  caddy-data:
+  caddy-config:

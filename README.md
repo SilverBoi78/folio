@@ -11,13 +11,14 @@ Linux and Windows.
 | Path | What it is |
 |---|---|
 | `crates/core` | Documents, storage (SQLite + Yjs CRDTs), the index (links, tags, tasks and due dates, page properties), full-text search, database queries, and Markdown/HTML import and export. No desktop dependencies. |
-| `crates/protocol` | Wire types and version constants shared by client and server. |
+| `crates/protocol` | What client and server send each other: sync frames (Yjs messages tagged with a doc name), REST request and response types, version constants. |
 | `crates/sync` | Client sync engine (Phase 8). |
-| `crates/server` | Self-hosted sync server (Phase 7). |
+| `crates/server` | `folio-server`, the self-hosted sync server: accounts, invites, workspaces and roles, real-time sync over one WebSocket, attachments, and the admin CLI. |
 | `apps/desktop/src-tauri` | The Tauri 2 desktop app, a thin layer over the crates, plus the Markdown mirror writer. |
 | `ui` | Svelte 5 frontend. It talks to Rust only through `ui/src/lib/backend/Backend.ts`. |
 | `design/mockups` | The Phase 0 look book. |
-| `docs` | `schema.md`: the editor's nodes and marks, how databases, templates and daily notes are stored, shared with the Rust side. |
+| `deploy` | Dockerfile, Docker Compose with Caddy, a systemd unit and a backup script for the server. |
+| `docs` | `schema.md`: the editor's nodes and marks, how databases, templates and daily notes are stored, shared with the Rust side. `self-hosting.md`: running the server. `protocol.md`: the server's REST API and sync frames. |
 
 ## Development
 
@@ -49,6 +50,16 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+The sync server, with its data in `./folio-data`:
+
+```sh
+cargo run -p folio-server -- init
+cargo run -p folio-server -- user add yourname
+cargo run -p folio-server -- serve           # http://127.0.0.1:8080/api/v1/server
+```
+
+To run your own, see [docs/self-hosting.md](docs/self-hosting.md).
 
 Installers:
 

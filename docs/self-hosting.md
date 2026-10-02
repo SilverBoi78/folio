@@ -1,0 +1,261 @@
+# Self-hosting Folio
+
+`folio-server` is one small program. It keeps everything in one data folder: a SQLite database, the
+attached images and a `folio.toml` settings file. It runs comfortably on the smallest VPS you can rent
+(1 vCPU, 1 GB RAM). Idle, it uses about 10 MB of memory.
+
+This guide takes a fresh Ubuntu 24.04 or Debian 12 server to a running Folio server with HTTPS. Most
+of it is copy and paste. Allow about 15 minutes, plus the time the server needs to build Folio if you
+take the Docker path.
+
+There are two ways to run it. Pick one:
+
+- **A. Docker Compose** (recommended). Two containers: Folio, and Caddy for automatic HTTPS. Updating
+  is one command.
+- **B. systemd**. The static `folio-server` binary as a system service, with Caddy installed from its
+  package. Nothing is compiled on the server, so this is the quickest way onto a 1 GB machine.
+
+## What you need
+
+- A VPS with a public IP address, running Ubuntu 24.04 or Debian 12, and SSH access as a user that
+  can `sudo`.
+- A domain name, or a subdomain such as `notes.example.com`. Its DNS needs an **A record** (and an
+  **AAAA record** if the server has IPv6) pointing at the server. Set this first: Caddy can only get
+  a certificate once the name resolves.
+- Ports 80 and 443 reachable from the internet. Caddy uses port 80 to prove to Let's Encrypt that it
+  owns the domain.
+
+Everywhere below, replace `notes.example.com` with your own domain.
+
+## 1. Prepare the server
+
+Log in, update it and turn on the firewall:
+
+```sh
+sudo apt update && sudo apt -y upgrade
+sudo apt -y install ufw
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443
+sudo ufw --force enable
+```
+
+Check that your domain points here. This should print the server's IP address:
+
+```sh
+getent hosts notes.example.com
+```
+
+## 2A. Run it with Docker Compose
+
+Install Docker:
+
+```sh
+curl -fsSL https://get.docker.com | sudo sh
+```
+
+On a 1 GB server, add 2 GB of swap first. Building Folio needs more memory than running it, and the
+build fails without swap:
+
+```sh
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+Get the Folio source and tell it your domain:
+
+```sh
+sudo apt -y install git
+git clone <your Folio repository URL> folio
+cd folio/deploy
+echo "FOLIO_DOMAIN=notes.example.com" > .env
+```
+
+Build and start. The first build takes about 10 minutes on 1 vCPU; later builds reuse most of the work:
+
+```sh
+sudo docker compose up -d --build
+```
+
+Check that it answers over HTTPS. The certificate can take a few seconds the first time:
+
+```sh
+curl https://notes.example.com/api/v1/server
+```
+
+You should see `{"name":"folio","version":"…","protocol":1,"open_signup":false}`.
+
+Admin commands run inside the container:
+
+```sh
+alias folio-server='sudo docker compose -f ~/folio/deploy/docker-compose.yml exec folio folio-server'
+```
+
+Continue with [step 3](#3-make-your-account).
+
+## 2B. Run it with systemd
+
+On your own computer, build the static binary. It runs on any x86-64 Linux:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+sudo apt install musl-tools          # on Arch: sudo pacman -S musl
+cargo build --release -p folio-server --target x86_64-unknown-linux-musl
+scp target/x86_64-unknown-linux-musl/release/folio-server deploy/folio-server.service deploy/backup.sh you@notes.example.com:
+```
+
+CI also builds this binary on every push (the `folio-server-linux-x86_64` artifact), if you'd rather
+download it.
+
+On the server, install it and create the account it runs as:
+
+```sh
+sudo install -m 755 folio-server /usr/local/bin/folio-server
+sudo install -m 755 backup.sh /usr/local/bin/folio-backup
+sudo install -m 644 folio-server.service /etc/systemd/system/folio-server.service
+sudo useradd --system --home-dir /var/lib/folio --shell /usr/sbin/nologin folio
+sudo install -d -o folio -g folio -m 700 /var/lib/folio
+```
+
+Every admin command has to run as that `folio` account. If root runs one, the files it creates
+aren't readable by the server. This alias does it for you:
+
+```sh
+alias folio-server='sudo -u folio FOLIO_DATA=/var/lib/folio /usr/local/bin/folio-server'
+```
+
+Create the settings file and start the service:
+
+```sh
+folio-server init --public-url https://notes.example.com
+sudo systemctl enable --now folio-server
+```
+
+Install Caddy from its official package:
+
+```sh
+sudo apt -y install debian-keyring debian-archive-keyring apt-transport-https curl
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update && sudo apt -y install caddy
+```
+
+Point it at Folio. Replace the whole of `/etc/caddy/Caddyfile` with:
+
+```
+notes.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+```sh
+sudo systemctl reload caddy
+curl https://notes.example.com/api/v1/server
+```
+
+## 3. Make your account
+
+```sh
+folio-server user add yourname --name "Your Name"
+```
+
+It asks for a password twice (at least 8 characters). Then open Folio on your computer, choose
+**Add a server**, enter `https://notes.example.com`, and sign in. *(The desktop app's side of this
+arrives in Phase 8.)*
+
+## 4. Invite people
+
+From the app, a workspace's owner can make invite links. You can also make one from the server:
+
+```sh
+folio-server invite --workspace "Family" --role editor
+folio-server invite                 # an account only, without a workspace
+```
+
+The link opens a short page that explains what to do with it. Links work once and last 7 days, unless
+you pass `--uses` and `--days`.
+
+**Roles:** *Owners* can do everything, including inviting people, changing roles and removing members.
+*Editors* can change pages. *Viewers* can read them and see who else is there, but the server refuses
+their edits. A workspace always keeps at least one owner.
+
+Other account commands:
+
+```sh
+folio-server user list
+folio-server user passwd yourname   # new password, and every device is signed out
+```
+
+## Settings
+
+`folio-server init` writes `folio.toml` in the data folder. Each setting can also come from an
+environment variable, which wins over the file (Docker Compose sets two that way).
+
+| Setting | Variable | Default | What it does |
+|---|---|---|---|
+| `listen` | `FOLIO_LISTEN` | `127.0.0.1:8080` | Address and port to listen on. Keep it on `127.0.0.1` behind Caddy. |
+| `public_url` | `FOLIO_PUBLIC_URL` | none | The `https://` address people use. Invite links are built from it. |
+| `open_signup` | `FOLIO_OPEN_SIGNUP` | `false` | Let anyone who can reach the server make an account. |
+| `attachment_quota_mb` | `FOLIO_ATTACHMENT_QUOTA_MB` | `1024` | Image storage each workspace may use. |
+| `session_days` | `FOLIO_SESSION_DAYS` | `90` | A device stays signed in this long after it was last used. |
+
+The data folder comes from `--data` or `FOLIO_DATA`. Restart the server after changing a setting
+(`sudo systemctl restart folio-server`, or `sudo docker compose restart folio`).
+
+## Backups
+
+`folio-server backup` writes one `.tar.gz` holding a consistent copy of the database (taken while the
+server keeps running), `folio.toml` and every attachment. `deploy/backup.sh` runs it and keeps the 14
+newest archives in `/var/backups/folio`.
+
+With systemd:
+
+```sh
+sudo /usr/local/bin/folio-backup
+echo '15 3 * * * root /usr/local/bin/folio-backup >/dev/null' | sudo tee /etc/cron.d/folio-backup
+```
+
+With Docker Compose:
+
+```sh
+sudo FOLIO_COMPOSE_DIR=$HOME/folio/deploy ~/folio/deploy/backup.sh
+echo "15 3 * * * root FOLIO_COMPOSE_DIR=$HOME/folio/deploy $HOME/folio/deploy/backup.sh >/dev/null" | sudo tee /etc/cron.d/folio-backup
+```
+
+A backup that only lives on the same server isn't much of a backup. Copy `/var/backups/folio`
+somewhere else from time to time, for example with `rsync` from your own computer.
+
+**Restoring:** stop the server, empty the data folder, unpack the archive into it, and start again.
+
+```sh
+sudo systemctl stop folio-server
+sudo -u folio sh -c 'rm -rf /var/lib/folio/* && tar -xzf /var/backups/folio/folio-backup-….tar.gz -C /var/lib/folio'
+sudo systemctl start folio-server
+```
+
+With Docker, use `sudo docker compose stop folio`, then
+`sudo docker compose run --rm --entrypoint sh -v /var/backups/folio:/backups folio -c 'rm -rf /data/* && tar -xzf /backups/folio-backup-….tar.gz -C /data'`,
+then `sudo docker compose up -d`.
+
+## Updating
+
+Docker Compose: `cd ~/folio && git pull && cd deploy && sudo docker compose up -d --build`.
+
+systemd: copy the new binary over the old one, then `sudo systemctl restart folio-server`.
+
+Database changes are applied automatically when the new version starts. Take a backup first.
+
+## Troubleshooting
+
+- **`curl` can't connect, or there's a certificate error.** Caddy hasn't got a certificate yet. Check
+  that the domain resolves to this server and that ports 80 and 443 are open, then read Caddy's log
+  (`sudo docker compose logs caddy` or `sudo journalctl -u caddy`).
+- **`502 Bad Gateway`.** Caddy is fine but Folio isn't running. Read its log:
+  `sudo docker compose logs folio` or `sudo journalctl -u folio-server`.
+- **`attempt to write a readonly database` or `permission denied`.** An admin command ran as the wrong
+  user. With systemd, fix the owner: `sudo chown -R folio:folio /var/lib/folio`.
+- **The Docker build stops with `signal: 9, SIGKILL`.** The server ran out of memory. Add the swap
+  file from step 2A.
+- **More detail in the log.** Set `RUST_LOG=folio_server=debug` in the service's environment.

@@ -1,0 +1,151 @@
+pub mod accounts;
+pub mod attachments;
+pub mod auth;
+pub mod backup;
+pub mod config;
+pub mod db;
+pub mod docs;
+mod error;
+pub mod invites;
+pub mod sync;
+pub mod workspaces;
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::routing::{delete, get, patch, post};
+use folio_core::AttachmentStore;
+use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+
+pub use config::Config;
+pub use db::Db;
+pub use error::{ApiError, Error, Result};
+pub use sync::Hub;
+
+pub const DATABASE_FILE: &str = "folio.db";
+pub const ATTACHMENTS_DIR: &str = "attachments";
+
+const PASSWORD_HASHES_AT_ONCE: usize = 2;
+
+pub struct State {
+    pub config: Config,
+    pub db: Db,
+    pub attachments: Arc<AttachmentStore>,
+    pub hub: Hub,
+    hashing: Semaphore,
+    login_failures: Mutex<HashMap<String, (u32, Instant)>>,
+}
+
+pub type AppState = Arc<State>;
+
+impl State {
+    pub fn open(data_dir: &Path, config: Config) -> Result<AppState> {
+        std::fs::create_dir_all(data_dir)?;
+        let db = Db::open(data_dir.join(DATABASE_FILE))?;
+        let attachments = AttachmentStore::open(data_dir.join(ATTACHMENTS_DIR))?;
+        Ok(Arc::new(Self {
+            config,
+            db,
+            attachments: Arc::new(attachments),
+            hub: Hub::default(),
+            hashing: Semaphore::new(PASSWORD_HASHES_AT_ONCE),
+            login_failures: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    pub async fn hash_password(&self, password: String) -> Result<String> {
+        let _permit = self
+            .hashing
+            .acquire()
+            .await
+            .map_err(|e| Error::Task(e.to_string()))?;
+        tokio::task::spawn_blocking(move || accounts::hash_password(&password))
+            .await
+            .map_err(|e| Error::Task(e.to_string()))?
+    }
+
+    pub async fn verify_password(&self, hash: String, password: String) -> Result<bool> {
+        let _permit = self
+            .hashing
+            .acquire()
+            .await
+            .map_err(|e| Error::Task(e.to_string()))?;
+        tokio::task::spawn_blocking(move || accounts::verify_password(&hash, &password))
+            .await
+            .map_err(|e| Error::Task(e.to_string()))
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    use folio_protocol::API_PREFIX as API;
+    Router::new()
+        .route(&format!("{API}/server"), get(auth::server_info))
+        .route(&format!("{API}/signup"), post(auth::signup))
+        .route(&format!("{API}/login"), post(auth::login))
+        .route(&format!("{API}/logout"), post(auth::logout))
+        .route(&format!("{API}/me"), get(auth::me))
+        .route(
+            &format!("{API}/workspaces"),
+            post(workspaces::create_workspace),
+        )
+        .route(
+            &format!("{API}/workspaces/{{id}}"),
+            get(workspaces::get_workspace)
+                .patch(workspaces::rename_workspace)
+                .delete(workspaces::delete_workspace),
+        )
+        .route(
+            &format!("{API}/workspaces/{{id}}/members"),
+            get(workspaces::list_members),
+        )
+        .route(
+            &format!("{API}/workspaces/{{id}}/members/{{user}}"),
+            patch(workspaces::set_role).delete(workspaces::remove_member),
+        )
+        .route(
+            &format!("{API}/workspaces/{{id}}/invites"),
+            get(invites::list_invites).post(invites::create_invite),
+        )
+        .route(
+            &format!("{API}/workspaces/{{id}}/invites/{{invite}}"),
+            delete(invites::revoke_invite),
+        )
+        .route(
+            &format!("{API}/workspaces/{{id}}/attachments/{{hash}}"),
+            get(attachments::get_attachment)
+                .put(attachments::put_attachment)
+                .layer(DefaultBodyLimit::max(attachments::BODY_LIMIT)),
+        )
+        .route(
+            &format!("{API}/invites/{{code}}"),
+            get(invites::invite_info),
+        )
+        .route(
+            &format!("{API}/invites/{{code}}/accept"),
+            post(invites::accept_invite),
+        )
+        .route(folio_protocol::SYNC_PATH, get(sync::sync_socket))
+        .route("/invite/{code}", get(invites::invite_page))
+        .fallback(|| async { ApiError::not_found("not-found", "There's nothing at this address.") })
+        .with_state(state)
+}
+
+pub async fn serve(
+    listener: TcpListener,
+    state: AppState,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    let hub_state = state.clone();
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(async move {
+            shutdown.await;
+            hub_state.hub.shutdown();
+        })
+        .await
+}

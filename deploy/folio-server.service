@@ -1,0 +1,32 @@
+[Unit]
+Description=Folio sync server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=folio
+Group=folio
+Environment=FOLIO_DATA=/var/lib/folio
+ExecStart=/usr/local/bin/folio-server serve
+Restart=on-failure
+RestartSec=2
+StateDirectory=folio
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

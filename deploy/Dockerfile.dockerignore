@@ -1,0 +1,8 @@
+.git
+target
+node_modules
+ui
+design
+apps/desktop/src-tauri/gen
+apps/desktop/src-tauri/icons
+deploy/.env

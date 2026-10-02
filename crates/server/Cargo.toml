@@ -1,6 +1,6 @@
 [package]
 name = "folio-server"
-description = "Self-hosted Folio sync server (built in Phase 7)."
+description = "Self-hosted Folio sync server: accounts, workspaces, real-time sync and attachments."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,35 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+folio-core.workspace = true
 folio-protocol.workspace = true
+
+anyhow = "1"
+argon2 = "0.6"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+blake3.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+rpassword = "7"
+rusqlite.workspace = true
+rusqlite_migration.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+thiserror.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt"] }
+uuid.workspace = true
+yrs.workspace = true
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+tempfile.workspace = true
+tokio-tungstenite = "0.29"
 
 [lints]
 workspace = true

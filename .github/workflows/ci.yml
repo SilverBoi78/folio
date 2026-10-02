@@ -49,6 +49,44 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
+  server:
+    name: Server (static Linux binary)
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p folio-server --target x86_64-unknown-linux-musl
+      - name: Check that the binary is static and runs
+        run: |
+          bin=target/x86_64-unknown-linux-musl/release/folio-server
+          file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          "$bin" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folio-server-linux-x86_64
+          path: target/x86_64-unknown-linux-musl/release/folio-server
+          if-no-files-found: error
+
+  docker:
+    name: Server (Docker image)
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/Dockerfile -t folio-server .
+      - name: Start the image and check it answers
+        run: |
+          docker run -d --name folio -p 8080:8080 folio-server
+          for i in $(seq 1 20); do curl -fsS localhost:8080/api/v1/server && exit 0; sleep 1; done
+          docker logs folio
+          exit 1
+      - run: docker exec folio folio-server user list
+
   bundle:
     name: Installers (${{ matrix.name }})
     needs: check

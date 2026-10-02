@@ -283,30 +283,39 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 
 ### Phase 7: Self-hosted server
 **Goal:** a single small binary that runs comfortably on a 1 vCPU / 1 GB VPS.
-- [ ] `folio-server` (axum + tokio + SQLite):
+- [x] `folio-server` (axum + tokio + SQLite):
   - users with argon2 password hashes
   - opaque session tokens, stored hashed
   - invite links; no open signup unless a config flag enables it
-- [ ] Workspaces, memberships and roles (Owner / Editor / Viewer). Owners can invite, change roles and remove members.
-- [ ] WebSocket `/api/v1/sync`:
+- [x] Workspaces, memberships and roles (Owner / Editor / Viewer). Owners can invite, change roles and remove members.
+- [x] WebSocket `/api/v1/sync`:
   - authenticated
   - many docs multiplexed over one socket
   - Yjs sync steps 1/2 + updates + awareness
   - the server rejects updates from Viewers
   - docs are persisted as update log + snapshots
-- [ ] Attachments: authenticated upload/download, content-addressed, with a per-workspace size quota.
-- [ ] Admin CLI: `folio-server init | user add | invite | backup`.
-- [ ] `deploy/`:
+- [x] Attachments: authenticated upload/download, content-addressed, with a per-workspace size quota.
+- [x] Admin CLI: `folio-server init | user add | invite | backup` (plus `user list`, `user passwd` and `serve`).
+- [x] `deploy/`:
   - a static musl binary
   - Dockerfile + docker-compose with **Caddy** for automatic HTTPS
   - a systemd unit as the alternative to Docker
   - a backup script (SQLite `.backup` + attachments tarball)
-- [ ] `docs/self-hosting.md`: from a fresh VPS to running in about 15 minutes.
+- [x] `docs/self-hosting.md`: from a fresh VPS to running in about 15 minutes. `docs/protocol.md` describes the REST API and the sync frames for Phase 8.
 
 **Exit:**
 - Integration tests: two simulated clients edit the same doc concurrently and converge, and a Viewer's write is rejected.
 - Idle RAM is under 50MB.
 - Deployed on a real VPS by following the guide word for word.
+
+**Status (2026-10-01):**
+- ✅ Convergence: two clients each make 60 edits as fast as they can, without waiting for each other. Both end up with the same text, holding every edit, and it matches the server's stored doc and a viewer who joins afterwards (`two_editors_typing_at_once_converge` in `crates/server/tests/sync.rs`). The tests run a real server on a random port, with Yjs clients over real WebSockets.
+- ✅ Viewers: a viewer reads the doc, but its edit gets `read-only`, and nothing is stored or relayed (`a_viewer_cannot_write`). The same file covers outsiders and bad doc names, offline edits uploading on reconnect, presence relayed and cleared on disconnect, 20 docs in two workspaces over one socket, a removed member being cut off at once, logout closing the socket, and docs surviving a restart with the log compacted.
+- ✅ API (`crates/server/tests/api.rs`): login, logout and wrong passwords (with the 429 after 10), closed and open signup, roles and the last-owner rule, invites (uses, expiry, revoking, making an account, account-only invites, the browser page) and attachments (hash check, image-only, roles, workspace isolation, quota, cleanup when a workspace is deleted).
+- ✅ Idle RAM: 9 MB resident for the release build, after `init`, a login and a new workspace. The peak was 28 MB, during the argon2 login. The binary is 6.2 MB.
+- ✅ The real binary end to end: `init`, `user add`, `user list`, `serve`, login over HTTP, `invite --workspace`, `backup` while serving, and a clean stop on SIGTERM.
+- ⏳ The static musl binary and the Docker image are built and checked by two new CI jobs. This machine has no musl toolchain or Docker, so their first run needs a push.
+- ⏳ Deploy on a real VPS by following `docs/self-hosting.md` word for word.
 
 ### Phase 8: Sync & real-time collaboration in the app
 **Goal:** connecting the desktop app to the server.
@@ -402,3 +411,16 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-10-01 | `{{title}}` is the title a new page gets (the template's own title with the date filled in), or the current page's title when a template is inserted with `/` | A value that is known when the template is used, so nothing has to be rewritten after the fact. The starter Meeting and Weekly review templates put `{{date}}` in their titles so each copy has its own name |
 | 2026-10-01 | The welcome page and starter templates are added only to a workspace with no pages, once (`settings.welcomed`) | Existing notes are never touched, and a second device joining a synced workspace won't add them again. The command palette can still add the starter templates |
 | 2026-10-01 | `Ctrl+J` opens today's note | J for journal, and it's free in the editor and in both platforms' webviews |
+| 2026-10-01 | A sync frame is the doc name (`workspaceId/docId`) as a varString, then a standard y-protocols message. A client's sync step 1 subscribes it to the doc. Two extra message types: 100 unsubscribe, 101 saved | One socket carries every open doc, stock Yjs encoders still work, and it's the layout Hocuspocus uses. The saved ack gives Phase 8 an honest "synced" indicator |
+| 2026-10-01 | The server keeps no docs in memory. A subscribe loads the doc from SQLite to work out what the client is missing; each update is checked, appended to the log and relayed as bytes | Memory stays flat however many docs clients open, which is what a 1 GB VPS needs. Yjs updates commute, so relaying the raw bytes converges |
+| 2026-10-01 | A client joins the doc's room before its diff is computed, and each update is relayed right after it is stored, while the database lock is still held | No update can fall between a client's first sync and its live stream, and every subscriber receives updates in the order they were stored |
+| 2026-10-01 | Every sync message checks the session and the role with one indexed query. Removing a member and logging out also act on open sockets at once | A role change, removal or logout applies to the very next message, with no cache to invalidate |
+| 2026-10-01 | A Viewer's non-empty update is refused with `read-only`; empty sync replies from viewers are ignored silently | Yjs clients always answer the server's step 1, so viewers would otherwise see an error on every connect |
+| 2026-10-01 | Session tokens are 32 random bytes, stored only as a BLAKE3 hash, valid 90 days from last use, sent as `Authorization: Bearer`. No cookies | A leaked database holds no working tokens, and a fast hash is enough for random tokens. Without cookies there's no cross-site request or WebSocket hijacking to defend against; a future web client can choose its own scheme |
+| 2026-10-01 | Argon2id with default parameters (19 MiB), at most two hashes at a time. Unknown usernames are checked against a dummy hash. 10 wrong passwords for one username in 15 minutes give `429` | Memory stays bounded on a small VPS, timing doesn't reveal which usernames exist, and online guessing is slow |
+| 2026-10-01 | Invites are single-use and last 7 days unless told otherwise, and only a hash of the code is stored. The app can invite editors and viewers; the CLI can also invite someone to make an account only. Accepting an invite to a workspace you're already in changes nothing and doesn't use it up | Leaked or forwarded links stop working quickly. Ownership is handed out deliberately, after someone has joined |
+| 2026-10-01 | The server has its own SQLite schema, with docs keyed by workspace and doc id. It uses `folio-core` only for attachment files and time helpers | The desktop store has index tables and workspace-free doc ids. Keying by workspace means a doc id can never reach into another workspace |
+| 2026-10-01 | Attachment files are shared on disk by hash, but a workspace can only read the ones uploaded to it, and its quota counts only those. Files are written and removed while the database lock is held | Duplicates cost nothing, and a known hash doesn't unlock another workspace's image. Deleting a workspace can't remove a file that someone is uploading to another workspace at the same moment |
+| 2026-10-01 | All server settings live in `folio.toml` in the data folder, each overridable by a `FOLIO_*` variable. Backups use `VACUUM INTO` plus a tar.gz of the attachments | One folder holds everything worth backing up. Docker sets variables instead of editing files. `VACUUM INTO` takes a consistent copy while the server keeps running |
+| 2026-10-01 | Docker Compose builds the image on the server (a 1 GB VPS needs swap for that); the systemd path uses the static binary CI builds. Publishing a ready-made image waits for the Phase 9 release pipeline | There's no public repository or registry yet. The guide says plainly which path is faster on a small machine |
+| 2026-10-01 | The server pings every 30 seconds and closes sockets that stay silent for 75 | A laptop that sleeps or drops off Wi-Fi would otherwise leave its cursor on everyone's screen |
