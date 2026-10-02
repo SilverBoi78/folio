@@ -161,7 +161,8 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 **Exit:** `npm run dev` opens the styled shell on Linux, the CI artifacts install and launch on Windows, and all tests pass.
 - ✅ Shell opens on Linux in Graphite dark (checked 2026-10-01).
 - ✅ All tests pass: core storage, IPC round trip, UI.
-- ⏳ Windows: needs a push to GitHub so CI can build the installer, then a test run on a Windows machine.
+- ✅ Windows: CI builds the NSIS installer on every push (first run 2026-10-02).
+- ⏳ A test run of that installer on a Windows machine.
 
 ### Phase 2: Pages & the editor (local only)
 **Goal:** a pleasant single-user notes app.
@@ -374,8 +375,9 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 - ✅ Storage: every store is opened through `DocStore::open_checked`. Tests damage real database pages: a broken search index is rebuilt with nothing lost, a broken page of the update log loses only the rows on that page, and a file that isn't a database is set aside. Images, the mirror and `accounts.json` are written with fsync and rename, and a damaged image is replaced the next time it arrives. A data folder that can't be opened shows an explanation instead of no window, and repairs are reported once after the notes open (`a_damaged_database_is_repaired_at_startup_and_reported_once`). **Rebuild the search index** is in **Settings › Help** as well as the command list.
 - ✅ Updates: the Tauri updater plugin, with the check, download progress and restart in `apps/desktop/src-tauri/src/updates.rs`, a banner, and **Settings › Updates**. Local and CI builds have no key or endpoint, so they never check (`updates_stay_off_unless_a_release_build_fills_in_the_key_and_endpoint`). `.github/workflows/release.yml` builds signed AppImage, .deb and NSIS installers and static server binaries for x86-64 and ARM64 into a draft release with `latest.json`; publishing it pushes a multi-arch image to ghcr.io.
 - ✅ Docs: `docs/user-guide.md`, `docs/architecture.md`, `CONTRIBUTING.md` (including how to make a release), and the self-hosting guide now covers the release binaries and image.
-- ⏳ The release pipeline's first run. The repository (github.com/SilverBoi78/folio, private for now) and the signing key in its secrets are set up (2026-10-02); what's left is bumping the version in `Cargo.toml` to 1.0.0 and pushing the tag (CONTRIBUTING.md › Making a release). Flatpak is left out for now.
-- ⏳ Install the draft's installers on fresh Linux and Windows VMs, and check an update from an older version.
+- ✅ The release pipeline's first run (2026-10-02): the repository is github.com/SilverBoi78/folio (private for now), the signing key is in its secrets, and pushing `v1.0.0` made a draft release with the signed AppImage, .deb and NSIS installers, `latest.json` pointing at them, server binaries for Linux x86-64, Linux ARM64 and Windows with checksums, and the install scripts. The downloaded Linux server matches its checksum, is static, reports 1.0.0 and runs `init --lan`. Flatpak is left out for now.
+- ⏳ Make the repository public and publish the draft. The install scripts and the updater only see published releases on a public repository, and publishing pushes the server image to ghcr.io.
+- ⏳ Install the draft's installers on fresh Linux and Windows VMs. The update path can only be checked once 1.0.1 exists, since 1.0.0 is the first signed release.
 - ⏳ A week of daily use with at least two friends on the VPS, without data loss.
 
 ### Phase 10: Install scripts & local-network hosting
