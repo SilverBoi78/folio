@@ -31,7 +31,15 @@ enum Command {
         public_url: Option<String>,
         #[arg(long, help = "The address and port to listen on")]
         listen: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "public_url",
+            help = "Serve the computers on this network directly, over HTTPS with the server's own certificate"
+        )]
+        lan: bool,
     },
+    #[command(about = "Print the address to paste into Folio's Add a server")]
+    Address,
     #[command(subcommand, about = "Add, list and change accounts")]
     User(UserCommand),
     #[command(about = "Make an invite link")]
@@ -90,7 +98,15 @@ fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Serve => serve(&cli.data),
-        Command::Init { public_url, listen } => init(&cli.data, public_url, listen),
+        Command::Init {
+            public_url,
+            listen,
+            lan,
+        } => init(&cli.data, public_url, listen, lan),
+        Command::Address => {
+            println!("{}", link(&cli.data, &Config::load(&cli.data)?, "")?);
+            Ok(())
+        }
         Command::User(command) => user(&cli.data, command),
         Command::Invite {
             workspace,
@@ -121,6 +137,13 @@ fn serve(data: &Path) -> anyhow::Result<()> {
             config.listen,
             config.base_url(),
         );
+        if let Some(pin) = state.pin() {
+            tracing::info!("certificate fingerprint {pin}");
+            tracing::info!(
+                "people add this server in Folio with: {}",
+                state.link("")
+            );
+        }
         folio_server::serve(listener, state, shutdown_signal()).await?;
         tracing::info!("stopped");
         Ok(())
@@ -144,16 +167,23 @@ async fn shutdown_signal() {
     }
 }
 
-fn init(data: &Path, public_url: Option<String>, listen: Option<String>) -> anyhow::Result<()> {
+fn init(
+    data: &Path,
+    public_url: Option<String>,
+    listen: Option<String>,
+    lan: bool,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(data)?;
     let path = data.join(CONFIG_FILE);
     if path.exists() {
         println!("{} already exists; leaving it as it is.", path.display());
     } else {
         let defaults = Config::default();
+        let default_listen = if lan { LAN_LISTEN } else { &defaults.listen };
         let mut config = Config {
             public_url,
-            listen: listen.unwrap_or(defaults.listen.clone()),
+            listen: listen.unwrap_or_else(|| default_listen.to_owned()),
+            self_signed_tls: lan,
             ..defaults
         };
         config.check()?;
@@ -161,11 +191,30 @@ fn init(data: &Path, public_url: Option<String>, listen: Option<String>) -> anyh
         println!("Wrote {}", path.display());
     }
     open_db(data)?;
+    let config = Config::load(data)?;
+    println!("Data folder ready: {}", data.display());
+    if config.self_signed_tls {
+        println!(
+            "\nPeople on this network add the server in Folio with this address:\n  {}\n\nIt ends in the fingerprint of the server's own certificate, so Folio can tell it's really this computer. \
+             `folio-server address` prints it again.",
+            link(data, &config, "")?
+        );
+    }
     println!(
-        "Data folder ready: {}\n\nNext:\n  folio-server user add <username>      make your account\n  folio-server serve                    start the server",
-        data.display()
+        "\nNext:\n  folio-server user add <username>      make your account\n  folio-server serve                    start the server"
     );
     Ok(())
+}
+
+const LAN_LISTEN: &str = "0.0.0.0:8443";
+
+fn link(data: &Path, config: &Config, path: &str) -> anyhow::Result<String> {
+    let base = config.base_url();
+    if !config.self_signed_tls {
+        return Ok(format!("{base}{path}"));
+    }
+    let identity = folio_server::tls::load_or_create(data)?;
+    Ok(format!("{base}{path}#pin={}", identity.pin))
 }
 
 fn open_db(data: &Path) -> anyhow::Result<Db> {
@@ -282,7 +331,7 @@ fn invite(
             days,
         )
     })?;
-    if config.public_url.is_none() {
+    if config.public_url.is_none() && !config.self_signed_tls {
         eprintln!("public_url isn't set in {CONFIG_FILE}, so this link uses the listen address.");
     }
     match &target {
@@ -290,8 +339,8 @@ fn invite(
         None => println!("Invite to make an account:"),
     }
     println!(
-        "{}/invite/{code}\n(valid for {days} days, {uses} use{})",
-        config.base_url(),
+        "{}\n(valid for {days} days, {uses} use{})",
+        link(data, &config, &format!("/invite/{code}"))?,
         if uses == 1 { "" } else { "s" }
     );
     Ok(())

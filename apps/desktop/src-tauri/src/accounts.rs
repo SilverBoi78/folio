@@ -617,8 +617,7 @@ pub async fn accounts(state: State<'_, AppState>) -> CommandResult<Vec<AccountIn
 
 #[tauri::command]
 pub async fn check_server(address: String) -> CommandResult<ServerCheck> {
-    let client = Client::new(&address)?;
-    let info = client.server_info().await?;
+    let (client, info) = Client::reach(&address).await?;
     Ok(ServerCheck {
         server: client.server().to_owned(),
         name: info.name,
@@ -634,8 +633,7 @@ pub async fn sign_in<R: Runtime>(
     password: String,
     state: State<'_, AppState>,
 ) -> CommandResult<AccountInfo> {
-    let client = Client::new(&address)?;
-    let info = client.server_info().await?;
+    let (client, info) = Client::reach(&address).await?;
     let session = client.login(&username, &password, &device_name()).await?;
     let id = add_account(&app, &state, &client, &info, session).await?;
     account_info(&state, &id)
@@ -648,8 +646,7 @@ pub async fn sign_up<R: Runtime>(
     account: NewAccount,
     state: State<'_, AppState>,
 ) -> CommandResult<AccountInfo> {
-    let client = Client::new(&address)?;
-    let info = client.server_info().await?;
+    let (client, info) = Client::reach(&address).await?;
     let session = client
         .signup(&SignupRequest {
             username: account.username.trim().to_owned(),

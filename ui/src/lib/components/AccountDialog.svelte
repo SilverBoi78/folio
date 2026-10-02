@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { Cloud, Link2, LoaderCircle, Users } from '@lucide/svelte';
+  import { Cloud, Link2, LoaderCircle, ShieldCheck, Users } from '@lucide/svelte';
   import type { AccountInfo, InviteDetails, ServerCheck } from '../backend';
+  import { isPinned, shownServer } from '../sync/address';
   import { getAppUi, type Dialog } from '../ui.svelte';
   import Modal from './Modal.svelte';
 
@@ -190,7 +191,10 @@
     </form>
   {:else if step.kind === 'sign-in'}
     <form onsubmit={signIn}>
-      <p>{step.server.server}</p>
+      <p>{shownServer(step.server.server)}</p>
+      {#if isPinned(step.server.server)}
+        <p class="pinned"><ShieldCheck size={15} />Checked against the fingerprint of its own certificate.</p>
+      {/if}
       <label>Username <input bind:value={username} autocomplete="username" spellcheck="false" /></label>
       <label>Password <input type="password" bind:value={password} autocomplete="current-password" /></label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -207,7 +211,10 @@
     </form>
   {:else if step.kind === 'sign-up'}
     <form onsubmit={signUp}>
-      <p>{step.server.server}</p>
+      <p>{shownServer(step.server.server)}</p>
+      {#if isPinned(step.server.server)}
+        <p class="pinned"><ShieldCheck size={15} />Checked against the fingerprint of its own certificate.</p>
+      {/if}
       <label>Username <input bind:value={username} autocomplete="username" spellcheck="false" /></label>
       <label>Your name <input bind:value={name} autocomplete="name" placeholder="Shown to people you share with" /></label>
       <label>Password <input type="password" bind:value={password} autocomplete="new-password" /></label>
@@ -345,6 +352,15 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .pinned {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: -8px;
+    color: var(--muted);
+    font-size: 0.875em;
   }
 
   .choices {

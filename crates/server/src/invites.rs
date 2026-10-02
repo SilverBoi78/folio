@@ -124,7 +124,7 @@ fn use_once(conn: &Connection, id: &str) -> rusqlite::Result<()> {
 }
 
 pub fn invite_url(state: &AppState, code: &str) -> String {
-    format!("{}/invite/{code}", state.config.base_url())
+    state.link(&format!("/invite/{code}"))
 }
 
 fn invite_gone() -> ApiError {

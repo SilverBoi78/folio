@@ -374,9 +374,33 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 - ✅ Storage: every store is opened through `DocStore::open_checked`. Tests damage real database pages: a broken search index is rebuilt with nothing lost, a broken page of the update log loses only the rows on that page, and a file that isn't a database is set aside. Images, the mirror and `accounts.json` are written with fsync and rename, and a damaged image is replaced the next time it arrives. A data folder that can't be opened shows an explanation instead of no window, and repairs are reported once after the notes open (`a_damaged_database_is_repaired_at_startup_and_reported_once`). **Rebuild the search index** is in **Settings › Help** as well as the command list.
 - ✅ Updates: the Tauri updater plugin, with the check, download progress and restart in `apps/desktop/src-tauri/src/updates.rs`, a banner, and **Settings › Updates**. Local and CI builds have no key or endpoint, so they never check (`updates_stay_off_unless_a_release_build_fills_in_the_key_and_endpoint`). `.github/workflows/release.yml` builds signed AppImage, .deb and NSIS installers and static server binaries for x86-64 and ARM64 into a draft release with `latest.json`; publishing it pushes a multi-arch image to ghcr.io.
 - ✅ Docs: `docs/user-guide.md`, `docs/architecture.md`, `CONTRIBUTING.md` (including how to make a release), and the self-hosting guide now covers the release binaries and image.
-- ⏳ The release pipeline's first run needs a GitHub repository, the signing key in its secrets, and the version in `Cargo.toml` bumped to 1.0.0 (CONTRIBUTING.md › Making a release). Flatpak is left out for now.
+- ⏳ The release pipeline's first run. The repository (github.com/SilverBoi78/folio, private for now) and the signing key in its secrets are set up (2026-10-02); what's left is bumping the version in `Cargo.toml` to 1.0.0 and pushing the tag (CONTRIBUTING.md › Making a release). Flatpak is left out for now.
 - ⏳ Install the draft's installers on fresh Linux and Windows VMs, and check an update from an older version.
 - ⏳ A week of daily use with at least two friends on the VPS, without data loss.
+
+### Phase 10: Install scripts & local-network hosting
+**Goal:** installing Folio is one command, and a team can host on its own network without a domain, a certificate or the internet.
+- [x] Install scripts, attached to every release:
+  - `install.sh`: the .deb through apt on Debian-based systems, otherwise the AppImage for the user alone (no sudo), with a menu entry and icon; `--uninstall`
+  - `install.ps1`: the NSIS installer, silently, per user
+  - `install-server.sh`: the server as a systemd service under a `folio` user, set up for the local network (or `--public-url` behind Caddy), the firewall opened, the first account made
+  - `install-server.ps1`: the server as a SYSTEM scheduled task at boot, data readable only by administrators, a firewall rule for private networks
+  - running any of them again updates in place
+- [x] `folio-server init --lan`: listen on `0.0.0.0:8443` and serve HTTPS with the server's own certificate (`self_signed_tls`), made on first use and kept in `tls/` (and in backups)
+- [x] Addresses and invite links carry the certificate's fingerprint (`#pin=`); the app trusts exactly that certificate for REST and the WebSocket, and says what to do when a pin is missing or wrong
+- [x] A Windows build of the server in CI and in releases
+- [x] Docs: README install section, a Local network section in `docs/self-hosting.md`, `docs/protocol.md`
+
+**Exit:**
+- On a real network: a Linux and a Windows machine each host with the script, and two app instances on other machines sync through them.
+- The install scripts work on a fresh Ubuntu, Fedora and Windows 11 VM against a published release.
+
+**Status (2026-10-02):**
+- ✅ Tests: Rust (pins in addresses and invite links, finding certificate errors inside nested I/O errors, the config, backups keeping the certificate, and two devices syncing through a server with its own certificate while an unpinned, wrong-pin or plain-HTTP client is refused with the right message: `a_server_with_its_own_certificate_syncs_once_its_fingerprint_is_pinned`), vitest (showing addresses without the pin) and Playwright (adding a local-network server by its address).
+- ✅ The real binary: `init --lan`, `address`, `invite` and `serve` on this machine; the fingerprint matches `openssl x509 -fingerprint -sha256`, and curl without the pin is refused.
+- ✅ `install.sh` against a fake release: install, menu entry, icon, uninstall.
+- ⏳ CI checks the scripts with shellcheck and PSScriptAnalyzer, and builds and runs the Windows server. Their first run is on the next push.
+- ⏳ The server scripts on real machines, and both exit criteria. They need a published release, so the repository has to be public (or the scripts pointed at a token) first.
 
 ---
 
@@ -473,3 +497,10 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-10-01 | Rust errors' `Display` text is written as a sentence saying what to do, because the UI shows it after "Couldn't …:" | One place to get the wording right, instead of mapping error strings in the UI |
 | 2026-10-01 | Updates use the Tauri updater with `requireSignedVersion`. The release workflow injects the public key and endpoint; Folio checks once a day (it can be turned off) and flushes everything before installing | Local and CI builds never phone home, and a tampered `latest.json` can't push people back to an old signed build |
 | 2026-10-01 | Releases stay drafts until their installers are tried on fresh VMs. Publishing pushes the server image, built from the release's static binaries | Nothing reaches people untested, and a multi-arch image takes seconds instead of compiling Rust under emulation |
+| 2026-10-02 | Local-network hosting is the same `folio-server` serving HTTPS itself with a self-made certificate, pinned by the SHA-256 fingerprint in the address (`#pin=`) instead of trusted through a CA | Plain HTTP would send passwords and notes across office Wi-Fi in the clear, and a local CA means installing roots on every computer. A pin rides along in links people already paste, needs no prompt, and the fragment never reaches the server |
+| 2026-10-02 | The pin is part of the stored server address, not a separate field | Everything that keeps a server address (accounts, invite details, the UI) carries it without changes, and the UI only hides it when showing the address |
+| 2026-10-02 | Without a public URL, a server listening on `0.0.0.0` builds links from the address the computer uses to reach the network, found when the link is made | A DHCP address can change; working it out each time keeps printed links right, and the docs ask for a reserved address |
+| 2026-10-02 | An address typed without `http(s)://` that fails over HTTP on a private network is retried over HTTPS | `192.168.1.54:8443` then gets "this server uses its own certificate, paste the whole address" instead of "couldn't reach the server" |
+| 2026-10-02 | Install scripts are release assets, fetched from `releases/latest/download/` | Each script matches the release it installs, and the one-line commands never change |
+| 2026-10-02 | On Windows the server runs as a SYSTEM scheduled task at boot, not a Windows service | A service needs the program to speak the service control protocol; a scheduled task runs the same binary unchanged, restarts it after a crash, and needs no window |
+| 2026-10-02 | The Linux app script installs the .deb on Debian-based systems and the AppImage elsewhere | The .deb pulls in WebKit and needs no FUSE 2, which recent Ubuntu lacks. The AppImage needs no root on everything else |

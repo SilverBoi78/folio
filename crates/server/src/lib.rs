@@ -7,7 +7,9 @@ pub mod db;
 pub mod docs;
 mod error;
 pub mod invites;
+pub mod lan;
 pub mod sync;
+pub mod tls;
 pub mod workspaces;
 
 use std::collections::HashMap;
@@ -38,6 +40,7 @@ pub struct State {
     pub db: Db,
     pub attachments: Arc<AttachmentStore>,
     pub hub: Hub,
+    pub tls: Option<tls::Identity>,
     hashing: Semaphore,
     login_failures: Mutex<HashMap<String, (u32, Instant)>>,
 }
@@ -49,14 +52,32 @@ impl State {
         std::fs::create_dir_all(data_dir)?;
         let db = Db::open(data_dir.join(DATABASE_FILE))?;
         let attachments = AttachmentStore::open(data_dir.join(ATTACHMENTS_DIR))?;
+        let tls = if config.self_signed_tls {
+            Some(tls::load_or_create(data_dir)?)
+        } else {
+            None
+        };
         Ok(Arc::new(Self {
             config,
+            tls,
             db,
             attachments: Arc::new(attachments),
             hub: Hub::default(),
             hashing: Semaphore::new(PASSWORD_HASHES_AT_ONCE),
             login_failures: Mutex::new(HashMap::new()),
         }))
+    }
+
+    pub fn pin(&self) -> Option<&str> {
+        self.tls.as_ref().map(|identity| identity.pin.as_str())
+    }
+
+    pub fn link(&self, path: &str) -> String {
+        let base = self.config.base_url();
+        match self.pin() {
+            Some(pin) => format!("{base}{path}#pin={pin}"),
+            None => format!("{base}{path}"),
+        }
     }
 
     pub async fn hash_password(&self, password: String) -> Result<String> {
@@ -141,6 +162,21 @@ pub async fn serve(
     state: AppState,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    match state.tls.as_ref().map(|identity| identity.config.clone()) {
+        Some(config) => serve_on(tls::TlsListener::new(listener, config)?, state, shutdown).await,
+        None => serve_on(listener, state, shutdown).await,
+    }
+}
+
+async fn serve_on<L>(
+    listener: L,
+    state: AppState,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()>
+where
+    L: axum::serve::Listener,
+    L::Addr: std::fmt::Debug,
+{
     let hub_state = state.clone();
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {

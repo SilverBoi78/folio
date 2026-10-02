@@ -2,10 +2,11 @@ mod address;
 pub mod api;
 mod attachments;
 mod engine;
+pub mod tls;
 
 use std::sync::{Arc, Mutex, Once};
 
-pub use address::{normalize_server, parse_invite, websocket_url};
+pub use address::{normalize_server, parse_invite, split_pin, websocket_url};
 pub use api::Client;
 pub use engine::{Engine, Event, Host, State, Status, Target};
 

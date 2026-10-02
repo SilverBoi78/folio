@@ -341,7 +341,16 @@ impl Runner {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE_BYTES))
             .max_frame_size(Some(MAX_MESSAGE_BYTES));
-        let connecting = tokio_tungstenite::connect_async_with_config(request, Some(config), false);
+        let connector = self
+            .client
+            .pin()
+            .map(|pin| tokio_tungstenite::Connector::Rustls(crate::tls::pinned_config(pin)));
+        let connecting = tokio_tungstenite::connect_async_tls_with_config(
+            request,
+            Some(config),
+            false,
+            connector,
+        );
         let socket = match self.race(connecting, false).await {
             Raced::Stopped => return Ended::Stopped,
             Raced::Woken => unreachable!("only sleeps can be woken"),
@@ -351,7 +360,7 @@ impl Runner {
             {
                 return Ended::SignedOut;
             }
-            Raced::Done(Err(e)) => return Ended::Failed(describe(&e)),
+            Raced::Done(Err(e)) => return Ended::Failed(describe(&e, self.client.pin().is_some())),
         };
         self.session(socket).await
     }
@@ -399,7 +408,7 @@ impl Runner {
                     Ok(None) | Ok(Some(Ok(WsMessage::Close(_)))) => {
                         break Ended::Dropped("The server closed the connection.".into(), started.elapsed());
                     }
-                    Ok(Some(Err(e))) => break Ended::Dropped(describe(&e), started.elapsed()),
+                    Ok(Some(Err(e))) => break Ended::Dropped(describe(&e, self.client.pin().is_some()), started.elapsed()),
                     Ok(Some(Ok(WsMessage::Binary(bytes)))) => self.on_frame(&bytes),
                     Ok(Some(Ok(_))) => {}
                 },
@@ -859,7 +868,10 @@ fn jittered(base: Duration) -> Duration {
     base.mul_f64(factor)
 }
 
-fn describe(e: &tungstenite::Error) -> String {
+fn describe(e: &tungstenite::Error, pinned: bool) -> String {
+    if let Some(problem) = crate::tls::certificate_problem(e, pinned) {
+        return problem.into();
+    }
     match e {
         tungstenite::Error::Io(e) => format!("Couldn't reach the server ({e})."),
         tungstenite::Error::Tls(e) => {

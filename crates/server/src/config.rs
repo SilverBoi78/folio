@@ -15,6 +15,7 @@ pub struct Config {
     pub open_signup: bool,
     pub attachment_quota_mb: u64,
     pub session_days: u32,
+    pub self_signed_tls: bool,
 }
 
 impl Default for Config {
@@ -25,6 +26,7 @@ impl Default for Config {
             open_signup: false,
             attachment_quota_mb: 1024,
             session_days: 90,
+            self_signed_tls: false,
         }
     }
 }
@@ -60,12 +62,16 @@ impl Config {
         if let Some(v) = var("FOLIO_PUBLIC_URL") {
             self.public_url = Some(v).filter(|v| !v.trim().is_empty());
         }
+        let flag = |key: &str, v: &str| match v.trim() {
+            "1" | "true" | "yes" => Ok(true),
+            "0" | "false" | "no" | "" => Ok(false),
+            _ => Err(bad(key, v)),
+        };
         if let Some(v) = var("FOLIO_OPEN_SIGNUP") {
-            self.open_signup = match v.trim() {
-                "1" | "true" | "yes" => true,
-                "0" | "false" | "no" | "" => false,
-                _ => return Err(bad("FOLIO_OPEN_SIGNUP", &v)),
-            };
+            self.open_signup = flag("FOLIO_OPEN_SIGNUP", &v)?;
+        }
+        if let Some(v) = var("FOLIO_SELF_SIGNED_TLS") {
+            self.self_signed_tls = flag("FOLIO_SELF_SIGNED_TLS", &v)?;
         }
         if let Some(v) = var("FOLIO_ATTACHMENT_QUOTA_MB") {
             self.attachment_quota_mb = v
@@ -101,7 +107,15 @@ impl Config {
     pub fn base_url(&self) -> String {
         match &self.public_url {
             Some(url) => url.clone(),
-            None => format!("http://{}", self.listen),
+            None => format!(
+                "{}://{}",
+                if self.self_signed_tls {
+                    "https"
+                } else {
+                    "http"
+                },
+                crate::tls::shown_host(&self.listen)
+            ),
         }
     }
 
@@ -180,5 +194,25 @@ mod tests {
     #[test]
     fn without_a_public_url_links_use_the_listen_address() {
         assert_eq!(Config::default().base_url(), "http://127.0.0.1:8080");
+        let lan = Config {
+            listen: "0.0.0.0:8443".into(),
+            self_signed_tls: true,
+            ..Config::default()
+        };
+        let url = lan.base_url();
+        assert!(
+            url.starts_with("https://") && url.ends_with(":8443"),
+            "{url}"
+        );
+        assert!(!url.contains("0.0.0.0"), "{url}");
+    }
+
+    #[test]
+    fn self_signed_tls_can_be_turned_on_from_the_environment() {
+        let mut config = Config::default();
+        config
+            .apply_env(|k| (k == "FOLIO_SELF_SIGNED_TLS").then(|| "yes".into()))
+            .unwrap();
+        assert!(config.self_signed_tls);
     }
 }

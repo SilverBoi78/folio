@@ -105,7 +105,8 @@ For each release:
 2. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`.
 3. The workflow checks that the tag matches the version, builds the Linux (AppImage, .deb) and Windows
    (NSIS) installers, signs them for the updater, builds the static server binaries for x86-64 and
-   ARM64, and puts everything in a **draft** release with `latest.json`.
+   ARM64 and the Windows server, attaches the install scripts from `install/`, and puts everything in
+   a **draft** release with `latest.json`.
 4. Install the draft's installers on fresh Linux and Windows virtual machines. Check that an older
    version offers the update and installs it.
 5. Publish the release. Installed copies see it within a day, and publishing also pushes the server

@@ -4,6 +4,17 @@ How the Folio desktop app (and any future client) talks to `folio-server`. The R
 this live in `crates/protocol` (`folio-protocol`). The version is `PROTOCOL_VERSION = 1`, and every
 path starts with `/api/v1`.
 
+## Addresses and certificates
+
+A server address is `http(s)://host[:port][/path]`. A server that serves HTTPS with its own
+certificate (`self_signed_tls`, set by `folio-server init --lan`) adds `#pin=` and the lowercase hex
+SHA-256 of its certificate's DER bytes: `https://192.168.1.54:8443#pin=45b8…fb6b`. Invite links carry
+the same fragment after the code. Browsers never send a fragment, so the server never sees it.
+
+A client that has a pin accepts exactly that certificate, for both REST and the WebSocket, and skips
+the usual name and issuer checks. Without a pin, the system's trust store applies as usual. The app
+stores the address with its pin, so it keeps checking the same certificate on every connection.
+
 ## Authentication
 
 `POST /api/v1/login` returns an opaque session token. Send it as `Authorization: Bearer <token>` on

@@ -49,6 +49,43 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
+  install-scripts:
+    name: Install scripts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck install/*.sh
+      - name: PowerShell scripts parse and pass the analyzer
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem install/*.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors; exit 1 }
+          }
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $found = Invoke-ScriptAnalyzer -Path install -Severity Error
+          if ($found) { $found; exit 1 }
+
+  server-windows:
+    name: Server (Windows)
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p folio-server
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+      - name: Set up a local-network data folder and print its address
+        shell: bash
+        run: |
+          bin=target/release/folio-server.exe
+          "$bin" --version
+          "$bin" --data lan init --lan
+          "$bin" --data lan address | grep -E '^https://.+#pin=[0-9a-f]{64}$'
+
   server:
     name: Server (static Linux binary)
     needs: check

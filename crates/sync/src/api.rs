@@ -18,20 +18,28 @@ const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(300);
 pub struct Client {
     http: reqwest::Client,
     server: String,
+    base: String,
+    pinned: bool,
     token: Option<String>,
 }
 
 impl Client {
     pub fn new(server: &str) -> Result<Self> {
         crate::install_crypto();
-        let http = reqwest::Client::builder()
+        let server = crate::normalize_server(server)?;
+        let (base, pin) = crate::split_pin(&server);
+        let mut builder = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| Error::Network(e.to_string()))?;
+            .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")));
+        if let Some(pin) = pin {
+            builder = builder.tls_backend_preconfigured((*crate::tls::pinned_config(pin)).clone());
+        }
+        let http = builder.build().map_err(|e| Error::Network(e.to_string()))?;
         Ok(Self {
             http,
-            server: crate::normalize_server(server)?,
+            base: base.to_owned(),
+            pinned: pin.is_some(),
+            server,
             token: None,
         })
     }
@@ -47,8 +55,35 @@ impl Client {
         &self.server
     }
 
+    pub fn pin(&self) -> Option<&str> {
+        crate::split_pin(&self.server).1
+    }
+
     pub fn token(&self) -> Option<&str> {
         self.token.as_deref()
+    }
+
+    pub async fn reach(address: &str) -> Result<(Self, ServerInfo)> {
+        let client = Self::new(address)?;
+        let first = match client.server_info().await {
+            Ok(info) => return Ok((client, info)),
+            Err(e) => e,
+        };
+        let guessed_http = !address.contains("://") && client.server().starts_with("http://");
+        if !guessed_http || !matches!(first, Error::Network(_)) {
+            return Err(first);
+        }
+        let secure = Self::new(&format!("https://{}", address.trim()))?;
+        match secure.server_info().await {
+            Ok(info) => Ok((secure, info)),
+            Err(Error::Network(message))
+                if message == crate::tls::OWN_CERTIFICATE
+                    || message == crate::tls::PIN_MISMATCH =>
+            {
+                Err(Error::Network(message))
+            }
+            Err(_) => Err(first),
+        }
     }
 
     pub async fn server_info(&self) -> Result<ServerInfo> {
@@ -186,7 +221,7 @@ impl Client {
             )
             .send()
             .await
-            .map_err(network)?;
+            .map_err(|e| self.network(e))?;
         match res.status() {
             s if s.is_success() => Ok(true),
             StatusCode::NOT_FOUND => Ok(false),
@@ -209,7 +244,7 @@ impl Client {
             .body(bytes)
             .send()
             .await
-            .map_err(network)?;
+            .map_err(|e| self.network(e))?;
         check(res).await.map(drop)
     }
 
@@ -222,16 +257,22 @@ impl Client {
             .timeout(ATTACHMENT_TIMEOUT)
             .send()
             .await
-            .map_err(network)?;
+            .map_err(|e| self.network(e))?;
         if res.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
         let res = check(res).await?;
-        Ok(Some(res.bytes().await.map_err(network)?.to_vec()))
+        Ok(Some(
+            res.bytes().await.map_err(|e| self.network(e))?.to_vec(),
+        ))
+    }
+
+    fn network(&self, e: reqwest::Error) -> Error {
+        network(e, self.pinned)
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        let url = format!("{}{}{path}", self.server, folio_protocol::API_PREFIX);
+        let url = format!("{}{}{path}", self.base, folio_protocol::API_PREFIX);
         let mut req = self.http.request(method, url).timeout(REQUEST_TIMEOUT);
         if let Some(token) = &self.token {
             req = req.bearer_auth(token);
@@ -249,7 +290,7 @@ impl Client {
         if let Some(body) = body {
             req = req.json(body);
         }
-        let res = check(req.send().await.map_err(network)?).await?;
+        let res = check(req.send().await.map_err(|e| self.network(e))?).await?;
         res.json::<T>()
             .await
             .map_err(|e| Error::Network(format!("unexpected answer: {e}")))
@@ -265,7 +306,9 @@ impl Client {
         if let Some(body) = body {
             req = req.json(body);
         }
-        check(req.send().await.map_err(network)?).await.map(drop)
+        check(req.send().await.map_err(|e| self.network(e))?)
+            .await
+            .map(drop)
     }
 }
 
@@ -293,8 +336,10 @@ async fn check(res: reqwest::Response) -> Result<reqwest::Response> {
     })
 }
 
-fn network(e: reqwest::Error) -> Error {
-    if e.is_timeout() {
+fn network(e: reqwest::Error, pinned: bool) -> Error {
+    if let Some(problem) = crate::tls::certificate_problem(&e, pinned) {
+        Error::Network(problem.into())
+    } else if e.is_timeout() {
         Error::Network("The server took too long to answer.".into())
     } else if e.is_connect() {
         Error::Network("Couldn't reach the server. Check the address and your connection.".into())

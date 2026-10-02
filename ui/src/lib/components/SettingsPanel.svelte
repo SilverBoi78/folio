@@ -7,6 +7,7 @@
   import type { AccountInfo, AppInfo, MirrorStatus } from '../backend';
   import { describeSync } from '../sync/status';
   import { exportWorkspace, importFolder, message, plural } from '../portability';
+  import { shownServer } from '../sync/address';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
 
@@ -209,7 +210,7 @@
         <div class="account">
           <span class="account-text">
             <b>{account.serverName}</b>
-            <small>{account.server.replace(/^https?:\/\//, '')} · {account.user.name || account.user.username}</small>
+            <small>{shownServer(account.server).replace(/^https?:\/\//, '')} · {account.user.name || account.user.username}</small>
             <small class="state {line.tone}" title={line.detail}>{account.status.state === 'synced' ? 'Connected' : line.label}</small>
           </span>
           {#if account.status.state === 'signed-out'}

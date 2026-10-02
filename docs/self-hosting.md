@@ -4,18 +4,86 @@
 attached images and a `folio.toml` settings file. It runs comfortably on the smallest VPS you can rent
 (1 vCPU, 1 GB RAM). Idle, it uses about 10 MB of memory.
 
-This guide takes a fresh Ubuntu 24.04 or Debian 12 server to a running Folio server with HTTPS. Most
-of it is copy and paste. Allow about 15 minutes, plus the time the server needs to build Folio if you
-take the Docker path.
+There are two places to run it:
 
-There are two ways to run it. Pick one:
+- **On your own network**, for an office or a household. Any always-on Linux or Windows computer
+  will do. No domain name, no open ports on the internet, and it keeps working when the internet is
+  down. One script sets it up in a few minutes: see [Local network](#local-network).
+- **On a VPS**, so people can sync from anywhere. The rest of this guide takes a fresh Ubuntu 24.04
+  or Debian 12 server to a running Folio server with HTTPS. Most of it is copy and paste. Allow about
+  15 minutes, plus the time the server needs to build Folio if you take the Docker path.
+
+On a VPS there are two ways to run it. Pick one:
 
 - **A. Docker Compose** (recommended). Two containers: Folio, and Caddy for automatic HTTPS. Updating
   is one command.
 - **B. systemd**. The static `folio-server` binary as a system service, with Caddy installed from its
   package. Nothing is compiled on the server, so this is the quickest way onto a 1 GB machine.
 
-## What you need
+## Local network
+
+On a network you control, the server talks to Folio directly over HTTPS with a certificate it makes
+for itself. Nobody has to buy a domain or a certificate. Instead, the address the server gives you
+ends in the certificate's fingerprint (`#pin=` and 64 characters), and Folio accepts that certificate
+and no other. Someone else on the same Wi-Fi can't pose as the server or read what's sent.
+
+**Linux** (any distribution with systemd, x86-64 or ARM64):
+
+```sh
+curl -fsSL https://github.com/SilverBoi78/folio/releases/latest/download/install-server.sh | sh
+```
+
+It asks for sudo, installs `/usr/local/bin/folio-server`, keeps its data in `/var/lib/folio`, runs it
+as a `folio` system user with systemd, and opens port 8443 if ufw or firewalld is on.
+
+**Windows** 10 or 11: open PowerShell with **Run as administrator**, then:
+
+```powershell
+irm https://github.com/SilverBoi78/folio/releases/latest/download/install-server.ps1 | iex
+```
+
+It installs to `C:\Program Files\Folio Server`, keeps its data in `C:\ProgramData\Folio Server`
+(readable only by administrators), starts it at boot as a scheduled task running as SYSTEM, and lets
+port 8443 through Windows Firewall on private networks.
+
+Both scripts then ask for a username for your account, and print the address to use:
+
+```
+In Folio, choose Add a server and paste this address:
+  https://192.168.1.54:8443#pin=45b8cc3aacd112cc8f91cee96941568c9a022a68098514236a77c2d71675fb6b
+```
+
+Paste the whole line into **Add a server** in Folio and sign in. To bring other people in, make a
+shared workspace and use **Share**: the invite links it makes carry the fingerprint too, so the
+people you send them to just paste them into Folio.
+
+A few things worth knowing:
+
+- **Give the server a fixed address.** In your router's settings, reserve its current IP address for
+  it (often called a *DHCP reservation*). If its address changes, people's Folio can't find it.
+- **On Windows, the network must be Private.** Windows blocks incoming connections on networks marked
+  *Public*. Change it in **Settings › Network & internet › (your network) › Network profile type**.
+- **Keep the `tls` folder.** The certificate lives in the data folder's `tls` folder, and backups
+  include it. If it's deleted, the server makes a new one with a new fingerprint, and everyone has to
+  add the server again with the new address.
+- **Admin commands** run as the server's account. On Linux:
+  `sudo -u folio FOLIO_DATA=/var/lib/folio folio-server invite`. On Windows, as administrator:
+  `& 'C:\Program Files\Folio Server\folio-server.exe' --data 'C:\ProgramData\Folio Server' invite`.
+  `folio-server address` prints the address again.
+- **Updating:** run the same script again. It replaces the program and keeps the data and settings.
+
+To do it by hand instead, download the binary from the releases page and run:
+
+```sh
+folio-server init --lan        # listen on 0.0.0.0:8443 with the server's own certificate
+folio-server user add yourname
+folio-server serve
+```
+
+The rest of this guide is about running Folio on a VPS. [Make your account](#3-make-your-account),
+[Invite people](#4-invite-people), [Settings](#settings) and [Backups](#backups) apply to both.
+
+## On a VPS: what you need
 
 - A VPS with a public IP address, running Ubuntu 24.04 or Debian 12, and SSH access as a user that
   can `sudo`.
@@ -110,7 +178,12 @@ cargo build --release -p folio-server --target x86_64-unknown-linux-musl
 scp target/x86_64-unknown-linux-musl/release/folio-server deploy/folio-server.service deploy/backup.sh you@notes.example.com:
 ```
 
-Or skip the build: every release has ready-made static binaries, `folio-server-linux-x86_64` and
+Or skip the build and the next two steps: on the server,
+`curl -fsSL https://github.com/SilverBoi78/folio/releases/latest/download/install-server.sh | sh -s -- --public-url https://notes.example.com`
+downloads the release binary, checks it, creates the `folio` user and data folder, and starts the
+service listening on `127.0.0.1:8080`. Then continue with Caddy below.
+
+Every release also has the static binaries on their own, `folio-server-linux-x86_64` and
 `folio-server-linux-aarch64` (for ARM servers), each with a `.sha256` file to check it against
 (`sha256sum -c folio-server-linux-x86_64.sha256`). CI also builds the x86-64 binary on every push
 (the `folio-server-linux-x86_64` artifact).
@@ -212,6 +285,7 @@ environment variable, which wins over the file (Docker Compose sets two that way
 | `open_signup` | `FOLIO_OPEN_SIGNUP` | `false` | Let anyone who can reach the server make an account. |
 | `attachment_quota_mb` | `FOLIO_ATTACHMENT_QUOTA_MB` | `1024` | Image storage each workspace may use. |
 | `session_days` | `FOLIO_SESSION_DAYS` | `90` | A device stays signed in this long after it was last used. |
+| `self_signed_tls` | `FOLIO_SELF_SIGNED_TLS` | `false` | Serve HTTPS directly, with a certificate the server makes in `tls/`. For a local network, without Caddy. Links include its fingerprint. |
 
 The data folder comes from `--data` or `FOLIO_DATA`. Restart the server after changing a setting
 (`sudo systemctl restart folio-server`, or `sudo docker compose restart folio`).
@@ -256,7 +330,8 @@ then `sudo docker compose up -d`.
 Docker Compose: `cd ~/folio && git pull && cd deploy && sudo docker compose up -d --build`. With the
 published image, `sudo docker compose pull && sudo docker compose up -d`.
 
-systemd: copy the new binary over the old one, then `sudo systemctl restart folio-server`.
+systemd: copy the new binary over the old one, then `sudo systemctl restart folio-server`. If you used
+the install script, running it again does this.
 
 The desktop app and the server check each other's protocol version. When a release changes it, the
 release notes say so; update the server and the apps together.
@@ -274,4 +349,10 @@ Database changes are applied automatically when the new version starts. Take a b
   user. With systemd, fix the owner: `sudo chown -R folio:folio /var/lib/folio`.
 - **The Docker build stops with `signal: 9, SIGKILL`.** The server ran out of memory. Add the swap
   file from step 2A.
+- **Folio says it can't reach a server on the local network.** Check that the server's computer
+  still has the address in the link (`folio-server address` prints it), that the firewall allows port
+  8443, and on Windows that the network is set to Private.
+- **Folio says the certificate doesn't match the fingerprint.** The server's `tls` folder was deleted
+  or replaced, so it has a new certificate. Everyone adds the server again with the new address. If
+  nobody touched the folder, something else is answering at that address: don't sign in.
 - **More detail in the log.** Set `RUST_LOG=folio_server=debug` in the service's environment.

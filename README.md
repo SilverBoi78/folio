@@ -4,12 +4,52 @@ A local-first notes app that sits between a plain doc and Notion: pages, links, 
 real-time collaboration through a small server you host yourself. It works fully offline and runs natively on
 Linux and Windows.
 
-Download it from the [releases page](../../releases): an AppImage or .deb for Linux, an installer for
-Windows. Folio keeps itself up to date.
+## Install
+
+Folio needs no account and no internet connection. Your notes stay on your computer.
+
+**Linux** (x86-64). On Debian and Ubuntu this installs the .deb; elsewhere it installs the AppImage
+for you alone, without sudo:
+
+```sh
+curl -fsSL https://github.com/SilverBoi78/folio/releases/latest/download/install.sh | sh
+```
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://github.com/SilverBoi78/folio/releases/latest/download/install.ps1 | iex
+```
+
+Or download an installer from the [releases page](../../releases): an AppImage or .deb for Linux, a
+setup .exe for Windows. Folio keeps itself up to date (**Settings › Updates** turns that off).
+
+### Working together
+
+To share workspaces, one computer runs the Folio server. Everyone else's Folio syncs with it when it
+can, and keeps working when it can't.
+
+- **On your own network** (an office or home): run the server on any always-on Linux or Windows
+  computer. It needs no domain name and no internet connection.
+
+  ```sh
+  curl -fsSL https://github.com/SilverBoi78/folio/releases/latest/download/install-server.sh | sh
+  ```
+
+  ```powershell
+  irm https://github.com/SilverBoi78/folio/releases/latest/download/install-server.ps1 | iex   # as administrator
+  ```
+
+  It prints an address to paste into Folio's **Add a server**.
+- **Over the internet**: a small VPS with a domain name, about 15 minutes.
+
+Both are covered step by step in [self-hosting.md](docs/self-hosting.md).
+
+## Documentation
 
 - [User guide](docs/user-guide.md): everything Folio does, and what to do when something goes wrong.
-- [Self-hosting](docs/self-hosting.md): run a server so friends can share notes, from a fresh VPS in
-  about 15 minutes.
+- [Self-hosting](docs/self-hosting.md): run a server so a team or friends can share notes, on your
+  own network or on a VPS.
 - [Contributing](CONTRIBUTING.md) and [how Folio is built](docs/architecture.md).
 - [PLAN.md](PLAN.md): the build plan, what is done, and why things are the way they are.
 
@@ -25,6 +65,7 @@ Windows. Folio keeps itself up to date.
 | `ui` | Svelte 5 frontend. It talks to Rust only through `ui/src/lib/backend/Backend.ts`. |
 | `design/mockups` | The Phase 0 look book. |
 | `deploy` | Dockerfile, Docker Compose with Caddy, a systemd unit and a backup script for the server. |
+| `install` | The install scripts for the app and the server, on Linux and Windows. Each release carries a copy. |
 | `docs` | `user-guide.md`: using Folio. `architecture.md`: how the code fits together. `schema.md`: the editor's nodes and marks, how databases, templates and daily notes are stored, shared with the Rust side. `self-hosting.md`: running the server. `protocol.md`: the server's REST API, sync frames, and how the app uses them. |
 
 ## Development

@@ -26,11 +26,16 @@ struct Server {
 
 impl Server {
     async fn start() -> Self {
+        Self::start_with(false).await
+    }
+
+    async fn start_with(self_signed_tls: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let config = Config {
             listen: addr.clone(),
+            self_signed_tls,
             ..Config::default()
         };
         let state = ServerState::open(dir.path(), config).unwrap();
@@ -72,7 +77,7 @@ impl Server {
     }
 
     fn url(&self) -> String {
-        format!("http://{}", self.addr)
+        self.state.link("")
     }
 
     fn user(&self, username: &str) -> (String, String) {
@@ -744,6 +749,53 @@ async fn an_unreachable_server_is_offline_and_retried() {
     assert!(retry.0.is_some_and(|ms| ms < 2000), "{retry:?}");
     assert!(retry.1.is_some());
     engine.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_with_its_own_certificate_syncs_once_its_fingerprint_is_pinned() {
+    let server = Server::start_with(true).await;
+    let pin = server.state.pin().unwrap().to_owned();
+    assert_eq!(server.url(), format!("https://{}#pin={pin}", server.addr));
+    let (ann, ann_token) = server.user("ann");
+    let (bob, bob_token) = server.user("bob");
+    let ws = server.workspace(&ann, &[(&bob, Role::Editor)]);
+
+    let unpinned = Client::new(&format!("https://{}", server.addr)).unwrap();
+    let error = unpinned.server_info().await.unwrap_err().to_string();
+    assert_eq!(error, folio_sync::tls::OWN_CERTIFICATE);
+
+    let wrong = format!("https://{}#pin={}", server.addr, "0".repeat(64));
+    let error = Client::new(&wrong)
+        .unwrap()
+        .server_info()
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), folio_sync::tls::PIN_MISMATCH);
+
+    let plain = Client::new(&format!("http://{}", server.addr)).unwrap();
+    assert!(plain.server_info().await.is_err());
+    let typed = format!("localhost:{}", server.addr.rsplit_once(':').unwrap().1);
+    let error = Client::reach(&typed).await.err().unwrap();
+    assert_eq!(error.to_string(), folio_sync::tls::OWN_CERTIFICATE);
+    let (pinned, info) = Client::reach(&server.url()).await.unwrap();
+    assert_eq!(pinned.pin(), Some(pin.as_str()));
+    assert!(!info.open_signup);
+
+    let a = Device::connect(&server, &ann_token);
+    let b = Device::connect(&server, &bob_token);
+    a.wait_for_workspace(&ws).await;
+    b.wait_for_workspace(&ws).await;
+    a.add_page(&ws, "page-1", "Office", None);
+    a.type_text(&ws, "page-1", None, "Over TLS");
+    until("bob sees ann's text over the pinned connection", || {
+        b.text(&ws, "page-1") == "Over TLS"
+    })
+    .await;
+    until("both are synced", || {
+        a.status(&ws) == Some(State::Synced) && b.status(&ws) == Some(State::Synced)
+    })
+    .await;
+    assert_eq!(server.stored_text(&ws, "page-1"), "Over TLS");
 }
 
 #[test]

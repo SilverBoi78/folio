@@ -92,7 +92,10 @@ properties at the top: text, numbers, dates, checkboxes, links and choices from 
 Sharing needs a Folio server. One person runs it (see [self-hosting.md](self-hosting.md)) and invites
 the others.
 
-- **Sign in:** click your workspace's name at the top of the sidebar, then **Add a server**.
+- **Sign in:** click your workspace's name at the top of the sidebar, then **Add a server**. A server
+  on your own network gives you an address ending in `#pin=` and a long code: paste all of it. The
+  code is the fingerprint of the server's own certificate, so Folio knows it's talking to that
+  computer and nothing in between.
 - **Join a workspace:** open the invite link you were sent, or paste it into **Join with an invite
   link** in the same menu.
 - **Make a shared workspace:** **New shared workspace** in the same menu.

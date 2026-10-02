@@ -46,6 +46,12 @@ fn write_archive(data_dir: &Path, db_path: &Path, scratch: &Path, target: &Path)
     if config.exists() {
         tar.append_path_with_name(&config, CONFIG_FILE)?;
     }
+    for name in [crate::tls::CERT_FILE, crate::tls::KEY_FILE] {
+        let file = data_dir.join(crate::tls::TLS_DIR).join(name);
+        if file.exists() {
+            tar.append_path_with_name(&file, format!("{}/{name}", crate::tls::TLS_DIR))?;
+        }
+    }
     let attachments = data_dir.join(ATTACHMENTS_DIR);
     if attachments.is_dir() {
         append_attachments(&mut tar, &attachments)?;
@@ -82,13 +88,14 @@ mod tests {
     use flate2::read::GzDecoder;
 
     #[test]
-    fn backups_hold_the_database_config_and_attachments() {
+    fn backups_hold_the_database_config_certificate_and_attachments() {
         let data = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
         let db = Db::open(data.path().join(DATABASE_FILE)).unwrap();
         db.with(|c| c.execute("INSERT INTO workspaces VALUES ('ws', 'Kept', 0)", []))
             .unwrap();
         fs::write(data.path().join(CONFIG_FILE), "open_signup = true\n").unwrap();
+        let identity = crate::tls::load_or_create(data.path()).unwrap();
         let files = folio_core::AttachmentStore::open(data.path().join(ATTACHMENTS_DIR)).unwrap();
         let png = files.put(b"\x89PNG\r\n\x1a\nimage bytes").unwrap();
         fs::write(files.dir().join(&png.id[..2]).join("junk.tmp"), "x").unwrap();
@@ -114,6 +121,10 @@ mod tests {
             .unwrap();
         assert_eq!(name, "Kept");
         assert!(restored.path().join(CONFIG_FILE).exists());
+        assert_eq!(
+            crate::tls::load_or_create(restored.path()).unwrap().pin,
+            identity.pin
+        );
         let restored_files =
             folio_core::AttachmentStore::open(restored.path().join(ATTACHMENTS_DIR)).unwrap();
         assert!(restored_files.get(&png.id).unwrap().is_some());

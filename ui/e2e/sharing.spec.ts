@@ -234,3 +234,25 @@ test('pasting an invite link into Add a server goes straight to joining', async 
   const join = page.getByRole('dialog', { name: 'Join a shared workspace' });
   await expect(join).toContainText('Bea invited you to edit this workspace on Folio server.');
 });
+
+test('a server on the local network is added with the address it shows, fingerprint and all', async ({ page }) => {
+  const pin = '45b8cc3aacd112cc8f91cee96941568c9a022a68098514236a77c2d71675fb6b';
+  await page.goto('/?blank');
+  await switcher(page).click();
+  await workspaces(page).getByRole('button', { name: 'Add a server' }).click();
+  const add = page.getByRole('dialog', { name: 'Add a server' });
+  await add.getByLabel('Server address').fill('192.168.1.54:8443');
+  await add.getByRole('button', { name: 'Continue' }).click();
+  await expect(add.getByRole('alert')).toContainText('it ends in #pin=');
+
+  await add.getByLabel('Server address').fill(`https://192.168.1.54:8443#pin=${pin}`);
+  await add.getByRole('button', { name: 'Continue' }).click();
+  const signInDialog = page.getByRole('dialog', { name: 'Sign in to Folio server' });
+  await expect(signInDialog).toContainText('https://192.168.1.54:8443');
+  await expect(signInDialog).not.toContainText(pin);
+  await expect(signInDialog).toContainText('Checked against the fingerprint of its own certificate.');
+  await signInDialog.getByLabel('Username').fill('ann');
+  await signInDialog.getByLabel('Password').fill('correct horse');
+  await signInDialog.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('dialog', { name: "You're signed in" })).toContainText('as Ann');
+});

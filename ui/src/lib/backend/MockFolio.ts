@@ -16,6 +16,7 @@ import type {
   WorkspaceInfo,
 } from './Backend';
 import { MockBackend, type MockPeer, type MockSeed } from './MockBackend';
+import { isPinned } from '../sync/address';
 
 const SERVER_NAME = 'Folio server';
 const SYNCED: SyncStatus = { state: 'synced', message: null, retryInMs: null };
@@ -114,6 +115,7 @@ export class MockFolio implements Folio {
   async checkServer(address: string): Promise<ServerCheck> {
     if (!address.trim()) throw new Error('Type the address of your Folio server.');
     if (/nowhere/i.test(address)) throw new Error("Couldn't reach the server. Check the address and your connection.");
+    if (/^(https?:\/\/)?(192\.168|10)\./.test(address.trim()) && !isPinned(normalize(address))) throw new Error(OWN_CERTIFICATE);
     return { server: normalize(address), name: SERVER_NAME, openSignup: true };
   }
 
@@ -144,9 +146,10 @@ export class MockFolio implements Folio {
   async reconnect(): Promise<void> {}
 
   async inviteDetails(link: string): Promise<InviteDetails> {
-    const match = /^(.*)\/invite\/([A-Za-z0-9]+)\s*$/.exec(link.trim());
+    const [withoutPin, pin] = link.trim().split('#');
+    const match = /^(.*)\/invite\/([A-Za-z0-9]+)\s*$/.exec(withoutPin);
     if (!match) throw new Error("That doesn't look like a Folio invite link. It ends with /invite/ and a code.");
-    const server = normalize(match[1]);
+    const server = normalize(pin ? `${match[1]}#${pin}` : match[1]);
     const code = match[2];
     const workspaceId = `invite-${code}`;
     return {
@@ -287,8 +290,14 @@ export class MockFolio implements Folio {
   }
 }
 
+const OWN_CERTIFICATE =
+  'This server uses its own security certificate, so Folio needs its fingerprint. Paste the whole address the server shows (it ends in #pin=…), or an invite link from it.';
+
 function normalize(address: string): string {
-  let a = address.trim().replace(/\/+$/, '');
+  const [base, fragment = ''] = address.trim().split('#');
+  let a = base.replace(/\/+$/, '');
   if (!/^https?:\/\//.test(a)) a = `${/^(localhost|127\.)/.test(a) ? 'http' : 'https'}://${a}`;
-  return a.replace(/\/api(\/v1)?$/, '');
+  a = a.replace(/\/api(\/v1)?$/, '');
+  const pin = /^pin=([0-9a-f]{64})$/i.exec(fragment);
+  return pin ? `${a}#pin=${pin[1].toLowerCase()}` : a;
 }

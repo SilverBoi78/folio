@@ -91,7 +91,9 @@ jobs:
 
             - **Windows:** `Folio_…_x64-setup.exe`
             - **Linux:** `Folio_…_amd64.AppImage` (any distribution), or `Folio_…_amd64.deb` (Debian, Ubuntu)
-            - **Server:** `folio-server-linux-x86_64` or `folio-server-linux-aarch64`, or the `ghcr.io` image. See docs/self-hosting.md.
+            - **Server:** `folio-server-linux-x86_64`, `folio-server-linux-aarch64` or `folio-server-windows-x86_64.exe`, or the `ghcr.io` image. See docs/self-hosting.md.
+
+            Or install from a terminal. Linux: `curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | sh`. Windows (PowerShell): `irm https://github.com/${{ github.repository }}/releases/latest/download/install.ps1 | iex`.
 
             Folio checks for updates once a day and offers to install them.
           releaseDraft: true
@@ -125,3 +127,36 @@ jobs:
           cp "$bin" folio-server-linux-${{ matrix.arch }}
           sha256sum folio-server-linux-${{ matrix.arch }} > folio-server-linux-${{ matrix.arch }}.sha256
           gh release upload "$GITHUB_REF_NAME" folio-server-linux-${{ matrix.arch }} folio-server-linux-${{ matrix.arch }}.sha256 --clobber
+
+  server-windows:
+    name: Server binary (Windows)
+    needs: desktop
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p folio-server
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+      - name: Attach it to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          name=folio-server-windows-x86_64.exe
+          cp target/release/folio-server.exe "$name"
+          "./$name" --version
+          sha256sum "$name" > "$name.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$name" "$name.sha256" --clobber
+
+  install-scripts:
+    name: Install scripts
+    needs: desktop
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attach them to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" install/install.sh install/install-server.sh install/install.ps1 install/install-server.ps1 --clobber
