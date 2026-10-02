@@ -314,7 +314,7 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 - ✅ API (`crates/server/tests/api.rs`): login, logout and wrong passwords (with the 429 after 10), closed and open signup, roles and the last-owner rule, invites (uses, expiry, revoking, making an account, account-only invites, the browser page) and attachments (hash check, image-only, roles, workspace isolation, quota, cleanup when a workspace is deleted).
 - ✅ Idle RAM: 9 MB resident for the release build, after `init`, a login and a new workspace. The peak was 28 MB, during the argon2 login. The binary is 6.2 MB.
 - ✅ The real binary end to end: `init`, `user add`, `user list`, `serve`, login over HTTP, `invite --workspace`, `backup` while serving, and a clean stop on SIGTERM.
-- ⏳ The static musl binary and the Docker image are built and checked by two new CI jobs. This machine has no musl toolchain or Docker, so their first run needs a push.
+- ✅ The static musl binary and the Docker image build and pass their checks in CI (first run 2026-10-02).
 - ⏳ Deploy on a real VPS by following `docs/self-hosting.md` word for word.
 
 ### Phase 8: Sync & real-time collaboration in the app
@@ -399,7 +399,7 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 - ✅ Tests: Rust (pins in addresses and invite links, finding certificate errors inside nested I/O errors, the config, backups keeping the certificate, and two devices syncing through a server with its own certificate while an unpinned, wrong-pin or plain-HTTP client is refused with the right message: `a_server_with_its_own_certificate_syncs_once_its_fingerprint_is_pinned`), vitest (showing addresses without the pin) and Playwright (adding a local-network server by its address).
 - ✅ The real binary: `init --lan`, `address`, `invite` and `serve` on this machine; the fingerprint matches `openssl x509 -fingerprint -sha256`, and curl without the pin is refused.
 - ✅ `install.sh` against a fake release: install, menu entry, icon, uninstall.
-- ⏳ CI checks the scripts with shellcheck and PSScriptAnalyzer, and builds and runs the Windows server. Their first run is on the next push.
+- ✅ CI checks the scripts with shellcheck and PSScriptAnalyzer, and builds the Windows server, runs `init --lan` and checks the address it prints. The Linux and Windows installers also build in CI.
 - ⏳ The server scripts on real machines, and both exit criteria. They need a published release, so the repository has to be public (or the scripts pointed at a token) first.
 
 ---
