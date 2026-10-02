@@ -130,7 +130,9 @@ Terminal=false
 Categories=Office;
 StartupWMClass=Folio
 EOF
-command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(dirname "$DESKTOP_FILE")" >/dev/null 2>&1 || true
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$(dirname "$DESKTOP_FILE")" >/dev/null 2>&1 || true
+fi
 
 say ""
 say "Folio $version is installed. Open it from your applications menu, or run: folio"

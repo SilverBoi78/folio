@@ -53,8 +53,9 @@ asset_url() {
 }
 
 [ "$(uname -s)" = Linux ] || fail "this script is for Linux. On Windows, use install-server.ps1."
-command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] ||
+if ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
     fail "this needs systemd. Without it, follow the Docker steps in docs/self-hosting.md."
+fi
 case "$(uname -m)" in
     x86_64|amd64) arch=x86_64 ;;
     aarch64|arm64) arch=aarch64 ;;
@@ -86,7 +87,9 @@ fetch "$API/repos/$REPO/releases/latest" "$tmp/release.json" ||
 version="$(grep -o '"tag_name": *"[^"]*"' "$tmp/release.json" | sed 's/.*"\([^"]*\)"$/\1/')"
 url="$(asset_url "$tmp/release.json" "folio-server-linux-$arch")"
 sum_url="$(asset_url "$tmp/release.json" "folio-server-linux-$arch.sha256")"
-[ -n "$url" ] && [ -n "$sum_url" ] || fail "release $version has no server for $arch."
+if [ -z "$url" ] || [ -z "$sum_url" ]; then
+    fail "release $version has no server for $arch."
+fi
 
 say "Downloading folio-server $version for $arch…"
 fetch "$url" "$tmp/folio-server-linux-$arch"
