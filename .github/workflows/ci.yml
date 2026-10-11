@@ -108,6 +108,7 @@ jobs:
           name: folio-server-linux-x86_64
           path: target/x86_64-unknown-linux-musl/release/folio-server
           if-no-files-found: error
+          retention-days: 3
 
   docker:
     name: Server (Docker image)
@@ -166,3 +167,4 @@ jobs:
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/nsis/*.exe
           if-no-files-found: error
+          retention-days: 3
