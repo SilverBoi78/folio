@@ -5,6 +5,10 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 export const caretBlockKey = new PluginKey('caretBlock');
 
+export function needsCaretBlock(userAgent: string): boolean {
+  return /\bChrome\//.test(userAgent);
+}
+
 function topLevelAt(doc: PMNode, pos: number): { from: number; to: number } | null {
   const $pos = doc.resolve(pos);
   if ($pos.depth === 0) {

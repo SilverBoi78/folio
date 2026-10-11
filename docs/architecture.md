@@ -106,7 +106,9 @@ viewport, so a workspace with 10,000 pages starts as fast as one with ten. It is
 `tree` with one tab stop and arrow-key navigation.
 
 Long pages stay fast because top-level blocks use `content-visibility: auto`, so the browser skips
-layout and painting for blocks that are off screen.
+layout and painting for blocks that are off screen. In Chromium the block holding the caret is always
+rendered (`caretBlock.ts`), because Chromium can't place the caret in a block it hasn't laid out yet.
+WebKitGTK 2.50 crashes when that override moves between blocks, so WebKit goes without it.
 
 ## Sync
 
