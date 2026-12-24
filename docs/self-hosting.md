@@ -181,6 +181,32 @@ alias folio-server='sudo docker compose -f ~/folio/deploy/docker-compose.yml exe
 
 Continue with [step 3](#3-make-your-account).
 
+### If the server already runs a web server in Docker
+
+Ports 80 and 443 can only belong to one program, so let the web server that's there pass Folio's address on.
+`deploy/docker-compose.proxy.yml` starts only Folio, which keeps it out of the other project's network. Save
+it as `docker-compose.yml` in a folder of its own, with this `.env` next to it, and run
+`sudo docker compose up -d`:
+
+```sh
+FOLIO_DOMAIN=notes.example.com
+FOLIO_BIND=172.17.0.1
+```
+
+`172.17.0.1` is Docker's own address for the server. Containers can reach it and the internet can't. For a web
+server that doesn't run in Docker, leave `FOLIO_BIND` out and use `127.0.0.1:8080` below. If the web server is
+Caddy, add this to its `Caddyfile` and reload it:
+
+```
+notes.example.com {
+	encode zstd gzip
+	reverse_proxy 172.17.0.1:8080
+}
+```
+
+A VPS without a domain can use a name such as `folio.203-0-113-9.sslip.io`, which points at the IP address in it.
+Then browsers trust the server and nobody needs a fingerprint.
+
 ## 2B. Run it with systemd
 
 On your own computer, build the static binary. It runs on any x86-64 Linux:

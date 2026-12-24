@@ -1,0 +1,31 @@
+name: folio
+
+services:
+  folio:
+    image: ${FOLIO_IMAGE:-ghcr.io/silverboi78/folio-server:latest}
+    restart: unless-stopped
+    init: true
+    environment:
+      FOLIO_PUBLIC_URL: https://${FOLIO_DOMAIN:?put FOLIO_DOMAIN=your.domain in deploy/.env}
+    ports:
+      - "${FOLIO_BIND:-127.0.0.1}:8080:8080"
+    volumes:
+      - folio-data:/data
+    mem_limit: 256m
+    cpus: 0.75
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+volumes:
+  folio-data:

@@ -4,6 +4,7 @@ services:
   folio:
     image: ${FOLIO_IMAGE:-ghcr.io/silverboi78/folio-server:latest}
     restart: unless-stopped
+    init: true
     environment:
       FOLIO_LISTEN: 0.0.0.0:8443
       FOLIO_SELF_SIGNED_TLS: "true"
