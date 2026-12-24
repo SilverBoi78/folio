@@ -2,9 +2,11 @@ mod address;
 pub mod api;
 mod attachments;
 mod engine;
+mod platform;
+#[cfg(not(target_family = "wasm"))]
 pub mod tls;
 
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 
 pub use address::{normalize_server, parse_invite, split_pin, websocket_url};
 pub use api::Client;
@@ -49,8 +51,9 @@ impl Error {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn install_crypto() {
-    static ONCE: Once = Once::new();
+    static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });

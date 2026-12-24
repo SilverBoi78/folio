@@ -13,6 +13,8 @@
   "include": [
     "vite.config.ts",
     "playwright.config.ts",
-    "e2e/**/*.ts"
+    "playwright.web.config.ts",
+    "e2e/**/*.ts",
+    "e2e-web/**/*.ts"
   ]
 }

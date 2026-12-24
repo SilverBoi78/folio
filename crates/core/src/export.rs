@@ -12,7 +12,8 @@ use crate::database::{self, Schema};
 use crate::extract::{self, PageEntry};
 use crate::layout::{ATTACHMENTS_DIR, Layout, PlannedPage, encode_path, relative_path, sanitize};
 use crate::markdown::{self, LinkContext, LinkedPage, display_title, frontmatter};
-use crate::{DocStore, Result, html};
+use crate::zip::Zip;
+use crate::{DocStore, Error, Result, html};
 
 pub const FRONTMATTER_KEYS: &[&str] = &["id", "created", "title", "icon"];
 pub const TEMPLATE_KEY: &str = "template";
@@ -514,6 +515,31 @@ pub fn single_page(
             BTreeSet::new()
         },
     })
+}
+
+pub fn zip_bundle(
+    files: &[(String, String)],
+    images: &BTreeSet<String>,
+    attachments: &AttachmentStore,
+) -> Result<(Vec<u8>, usize)> {
+    let mut zip = Zip::default();
+    let too_big = || Error::from(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
+    for (path, text) in files {
+        if !zip.add(path, text.as_bytes()) {
+            return Err(too_big());
+        }
+    }
+    let names = Images::new(attachments);
+    let mut copied = 0;
+    for id in images {
+        if let Some((bytes, _)) = attachments.get(id)? {
+            if !zip.add(&names.path(id), &bytes) {
+                return Err(too_big());
+            }
+            copied += 1;
+        }
+    }
+    Ok((zip.finish(), copied))
 }
 
 pub fn write_single(

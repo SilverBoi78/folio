@@ -44,10 +44,10 @@
     { title: 'New database', detail: 'A table or board of pages', icon: Database, run: () => ui.newDatabase() },
     { title: 'Import a folder', detail: 'Markdown files or an Obsidian vault', icon: FolderInput, run: () => importFolder(ui) },
   ];
-  if (ws.shared && ui.folio) {
+  if (ws.shared && ui.folio && ui.workspaces.length > 1) {
     actions.push({
       title: 'Bring in pages',
-      detail: 'From My Notes or another workspace',
+      detail: ui.can.privateNotes ? 'From My Notes or another workspace' : 'From another workspace',
       icon: ArrowLeftRight,
       run: () => {
         const from = ui.workspaces.find((w) => w.kind === 'local')?.id;

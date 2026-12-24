@@ -7,18 +7,12 @@ use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signat
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, OtherError, SignatureScheme};
 
-pub const PIN_LEN: usize = 64;
-
 pub const OWN_CERTIFICATE: &str = "This server uses its own security certificate, so Folio needs its fingerprint. Paste the whole address the server shows (it ends in #pin=…), or an invite link from it.";
 pub const PIN_MISMATCH: &str = "This server's security certificate doesn't match the fingerprint Folio was given. If the server made a new certificate, add it again with the address it shows now.";
 
 pub fn fingerprint(cert_der: &[u8]) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, cert_der);
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
-}
-
-pub fn is_pin(text: &str) -> bool {
-    text.len() == PIN_LEN && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[derive(Debug)]
@@ -134,6 +128,7 @@ fn find_rustls<'a>(mut e: &'a (dyn StdError + 'static)) -> Option<&'a rustls::Er
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::address::is_pin;
 
     #[test]
     fn fingerprints_are_lowercase_sha256_hex() {

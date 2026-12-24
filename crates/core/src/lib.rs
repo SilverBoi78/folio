@@ -16,6 +16,7 @@ pub mod order_key;
 pub mod store;
 pub mod time;
 pub mod transfer;
+pub mod zip;
 
 pub use attachments::AttachmentStore;
 pub use database::{DbRow, Query};

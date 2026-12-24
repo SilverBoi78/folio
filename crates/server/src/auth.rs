@@ -1,10 +1,16 @@
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::Json;
 use axum::extract::{FromRequestParts, State as Extract};
-use axum::http::StatusCode;
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{
+    AUTHORIZATION, COOKIE as COOKIE_HEADER, HOST, ORIGIN, SET_COOKIE, UPGRADE,
+};
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode};
+use axum::response::IntoResponse;
+use axum::{Extension, Json};
 use folio_core::time;
 use folio_protocol::PROTOCOL_VERSION;
 use folio_protocol::api::{
@@ -13,10 +19,12 @@ use folio_protocol::api::{
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::JsonBody;
+use crate::web::Caller;
 use crate::{ApiError, AppState, Error, accounts};
 
 const REFRESH_AFTER_MS: i64 = 3_600_000;
 const MAX_FAILURES: u32 = 10;
+const MAX_FAILURES_BY_ADDRESS: u32 = 50;
 const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 pub fn random_hex(bytes: usize) -> String {
@@ -33,6 +41,7 @@ pub fn secret_hash(secret: &str) -> String {
 pub struct Session {
     pub id: String,
     pub user: User,
+    pub in_browser: bool,
 }
 
 pub fn create_session(
@@ -89,7 +98,100 @@ pub fn lookup_session(
             params![id, now, now + lifetime_ms],
         )?;
     }
-    Ok(Some(Session { id, user }))
+    Ok(Some(Session {
+        id,
+        user,
+        in_browser: false,
+    }))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Guesser {
+    Username(String),
+    Address(IpAddr),
+}
+
+const WANTS_COOKIE: &str = "folio-session";
+const COOKIE: &str = "folio";
+const SECURE_COOKIE: &str = "__Host-folio";
+
+fn cookie_name(state: &crate::State) -> &'static str {
+    if state.config.base_url().starts_with("https://") {
+        SECURE_COOKIE
+    } else {
+        COOKIE
+    }
+}
+
+fn set_cookie(state: &crate::State, token: &str, seconds: i64) -> (HeaderName, String) {
+    let name = cookie_name(state);
+    let secure = if name == SECURE_COOKIE {
+        "; Secure"
+    } else {
+        ""
+    };
+    (
+        SET_COOKIE,
+        format!("{name}={token}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}"),
+    )
+}
+
+pub fn forget_cookie(state: &crate::State) -> [(HeaderName, String); 1] {
+    [set_cookie(state, "", 0)]
+}
+
+pub fn give_session(
+    state: &crate::State,
+    headers: &HeaderMap,
+    session: &mut SessionResponse,
+) -> Option<[(HeaderName, String); 1]> {
+    let wants = headers.get(WANTS_COOKIE).is_some_and(|v| v == "cookie");
+    wants.then(|| {
+        let token = std::mem::take(&mut session.token);
+        [set_cookie(state, &token, state.config.session_ms() / 1000)]
+    })
+}
+
+fn cookie(parts: &Parts, name: &str) -> Option<String> {
+    parts
+        .headers
+        .get_all(COOKIE_HEADER)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(key, value)| *key == name && !value.is_empty())
+        .map(|(_, value)| value.to_owned())
+}
+
+fn from_our_pages(parts: &Parts) -> bool {
+    let reads =
+        matches!(parts.method, Method::GET | Method::HEAD) && !parts.headers.contains_key(UPGRADE);
+    if reads {
+        return true;
+    }
+    let text = |name| parts.headers.get(name).and_then(|v| v.to_str().ok());
+    let origin = text(ORIGIN).and_then(|o| o.split_once("://")).map(|o| o.1);
+    let host = text(HOST).or_else(|| parts.uri.authority().map(|a| a.as_str()));
+    origin.is_some() && origin == host
+}
+
+fn token_in(state: &crate::State, parts: &Parts) -> Result<Option<String>, ApiError> {
+    if let Some(token) = bearer(parts) {
+        return Ok(Some(token.to_owned()));
+    }
+    let Some(token) = cookie(parts, cookie_name(state)) else {
+        return Ok(None);
+    };
+    if from_our_pages(parts) {
+        Ok(Some(token))
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "other-site",
+            "Another website tried to use your sign-in, so this was refused.",
+        ))
+    }
 }
 
 pub fn bearer(parts: &Parts) -> Option<&str> {
@@ -103,12 +205,17 @@ impl FromRequestParts<AppState> for Session {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        let token = bearer(parts).ok_or_else(ApiError::unauthorized)?.to_owned();
+        let token = token_in(state, parts)?.ok_or_else(ApiError::unauthorized)?;
         let lifetime = state.config.session_ms();
+        let in_browser = bearer(parts).is_none();
         state
             .db
             .call(move |c| lookup_session(c, &token, lifetime).map_err(Error::from))
             .await?
+            .map(|session| Self {
+                in_browser,
+                ..session
+            })
             .ok_or_else(ApiError::unauthorized)
     }
 }
@@ -119,7 +226,7 @@ impl FromRequestParts<AppState> for MaybeSession {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        if bearer(parts).is_none() {
+        if token_in(state, parts)?.is_none() {
             return Ok(Self(None));
         }
         Session::from_request_parts(parts, state)
@@ -139,10 +246,15 @@ pub async fn server_info(Extract(state): Extract<AppState>) -> Json<ServerInfo> 
 
 pub async fn login(
     Extract(state): Extract<AppState>,
+    Extension(Caller(address)): Extension<Caller>,
+    headers: HeaderMap,
     JsonBody(req): JsonBody<LoginRequest>,
-) -> Result<Json<SessionResponse>, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     let username = req.username.trim().to_lowercase();
     state.check_throttle(&username)?;
+    if let Some(address) = address {
+        state.check_guesses(&Guesser::Address(address), MAX_FAILURES_BY_ADDRESS)?;
+    }
     let lookup = username.clone();
     let found = state
         .db
@@ -155,6 +267,9 @@ pub async fn login(
     let matches = state.verify_password(hash, req.password).await?;
     let Some(user) = user.filter(|_| matches) else {
         state.record_failure(&username);
+        if let Some(address) = address {
+            state.record_guess(Guesser::Address(address));
+        }
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "wrong-login",
@@ -170,13 +285,16 @@ pub async fn login(
             create_session(c, &user_id, req.device.as_deref(), lifetime).map_err(Error::from)
         })
         .await?;
-    Ok(Json(SessionResponse { token, user }))
+    let mut session = SessionResponse { token, user };
+    let cookie = give_session(&state, &headers, &mut session);
+    Ok((cookie, Json(session)))
 }
 
 pub async fn signup(
     Extract(state): Extract<AppState>,
+    headers: HeaderMap,
     JsonBody(req): JsonBody<SignupRequest>,
-) -> Result<(StatusCode, Json<SessionResponse>), ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     if !state.config.open_signup {
         return Err(ApiError::forbidden(
             "This server is invite-only. Ask its owner for an invite link.",
@@ -184,7 +302,7 @@ pub async fn signup(
     }
     let account = state.prepare_account(req).await?;
     let lifetime = state.config.session_ms();
-    let session = state
+    let mut session = state
         .db
         .call(move |c| {
             let tx = c.transaction()?;
@@ -193,13 +311,14 @@ pub async fn signup(
             Ok::<_, ApiError>(session)
         })
         .await?;
-    Ok((StatusCode::CREATED, Json(session)))
+    let cookie = give_session(&state, &headers, &mut session);
+    Ok((StatusCode::CREATED, cookie, Json(session)))
 }
 
 pub async fn logout(
     Extract(state): Extract<AppState>,
     session: Session,
-) -> Result<StatusCode, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     let id = session.id.clone();
     state
         .db
@@ -209,7 +328,7 @@ pub async fn logout(
         })
         .await?;
     state.hub.kick_session(&session.id);
-    Ok(StatusCode::NO_CONTENT)
+    Ok((StatusCode::NO_CONTENT, forget_cookie(&state)))
 }
 
 pub async fn me(Extract(state): Extract<AppState>, session: Session) -> Result<Json<Me>, ApiError> {
@@ -279,12 +398,27 @@ impl crate::State {
     }
 
     pub(crate) fn check_throttle(&self, username: &str) -> Result<(), ApiError> {
-        let failures = self
-            .login_failures
+        self.check_guesses(&Guesser::Username(username.to_owned()), MAX_FAILURES)
+    }
+
+    pub(crate) fn record_failure(&self, username: &str) {
+        self.record_guess(Guesser::Username(username.to_owned()));
+    }
+
+    pub(crate) fn clear_failures(&self, username: &str) {
+        self.failures()
+            .remove(&Guesser::Username(username.to_owned()));
+    }
+
+    fn failures(&self) -> MutexGuard<'_, HashMap<Guesser, (u32, Instant)>> {
+        self.login_failures
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        match failures.get(username) {
-            Some((count, since)) if *count >= MAX_FAILURES && since.elapsed() < FAILURE_WINDOW => {
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn check_guesses(&self, who: &Guesser, most: u32) -> Result<(), ApiError> {
+        match self.failures().get(who) {
+            Some((count, since)) if *count >= most && since.elapsed() < FAILURE_WINDOW => {
                 Err(ApiError::new(
                     StatusCode::TOO_MANY_REQUESTS,
                     "too-many-attempts",
@@ -295,24 +429,10 @@ impl crate::State {
         }
     }
 
-    pub(crate) fn record_failure(&self, username: &str) {
-        let mut failures = self
-            .login_failures
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+    fn record_guess(&self, who: Guesser) {
+        let mut failures = self.failures();
         failures.retain(|_, (_, since)| since.elapsed() < FAILURE_WINDOW);
-        let entry = failures
-            .entry(username.to_owned())
-            .or_insert((0, Instant::now()));
-        entry.0 += 1;
-    }
-
-    pub(crate) fn clear_failures(&self, username: &str) {
-        let mut failures = self
-            .login_failures
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        failures.remove(username);
+        failures.entry(who).or_insert((0, Instant::now())).0 += 1;
     }
 }
 

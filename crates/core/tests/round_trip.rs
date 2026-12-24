@@ -354,3 +354,35 @@ fn single_pages_export_with_their_images() {
     );
     assert!(html.images.is_empty());
 }
+
+#[test]
+fn files_picked_in_a_browser_import_like_a_folder() {
+    for name in ["vault", "obsidian"] {
+        let dir = fixture(name);
+        let mut from_disk = Workspace::new();
+        let expected = from_disk.import(&dir, Some("Notes"));
+
+        let mut picked = import::Uploaded::default();
+        for (path, bytes) in files_in(&dir) {
+            picked.insert(&path, bytes, Some(1_790_000_000_000));
+        }
+        picked.insert(".obsidian/app.json", b"{}".to_vec(), None);
+        picked.insert("../outside.md", b"no".to_vec(), None);
+        let ws = Workspace::new();
+        let report =
+            import::import_from(&ws.hub, &ws.attachments, &ws.id, &picked, Some("Notes")).unwrap();
+        assert_eq!(report.pages, expected.pages, "{name}");
+        assert_eq!(report.images, expected.images, "{name}");
+        assert_eq!(report.skipped, expected.skipped, "{name}");
+        assert_eq!(
+            ws.titles().keys().collect::<Vec<_>>(),
+            from_disk.titles().keys().collect::<Vec<_>>()
+        );
+
+        let bundle = ws.export(Format::Markdown);
+        let (zip, images) =
+            export::zip_bundle(&bundle.files, &bundle.images, &ws.attachments).unwrap();
+        assert_eq!(images, report.images);
+        assert!(zip.starts_with(b"PK"));
+    }
+}

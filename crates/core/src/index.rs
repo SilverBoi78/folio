@@ -549,7 +549,9 @@ pub(crate) fn tasks(conn: &Connection) -> Result<Vec<TaskEntry>> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+
+    use web_time::Instant;
 
     use yrs::{Doc, ReadTxn, StateVector, Transact, XmlFragment};
 

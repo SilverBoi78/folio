@@ -1,8 +1,8 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State as Extract};
-use axum::http::StatusCode;
-use axum::response::Html;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
 use folio_core::html::escape;
 use folio_core::{ids, time};
 use folio_protocol::api::{
@@ -11,11 +11,13 @@ use folio_protocol::api::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::auth::{MaybeSession, Session, create_session, random_hex, role_from, secret_hash};
+use crate::auth::{
+    MaybeSession, Session, create_session, give_session, random_hex, role_from, secret_hash,
+};
 use crate::error::JsonBody;
 use crate::people::{self, Pass};
 use crate::workspaces::{add_member, require, role_of};
-use crate::{ApiError, AppState, Error, accounts};
+use crate::{ApiError, AppState, Error, accounts, web};
 
 pub const DEFAULT_DAYS: u32 = 7;
 pub const MAX_DAYS: u32 = 30;
@@ -332,8 +334,23 @@ pub async fn accept_invite(
     Extract(state): Extract<AppState>,
     MaybeSession(session): MaybeSession,
     Path(code): Path<String>,
+    headers: HeaderMap,
     body: Bytes,
-) -> Result<Json<AcceptedInvite>, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
+    let mut accepted = accept(&state, session, code, body).await?;
+    let cookie = accepted
+        .session
+        .as_mut()
+        .and_then(|session| give_session(&state, &headers, session));
+    Ok((cookie, Json(accepted)))
+}
+
+async fn accept(
+    state: &AppState,
+    session: Option<Session>,
+    code: String,
+    body: Bytes,
+) -> Result<AcceptedInvite, ApiError> {
     let req: AcceptInvite = if body.iter().all(u8::is_ascii_whitespace) {
         AcceptInvite::default()
     } else {
@@ -344,7 +361,7 @@ pub async fn accept_invite(
     let lookup = code.clone();
     match state.db.call(move |c| find_link(c, &lookup)).await? {
         Some(Link::Pass(pass)) => {
-            return use_pass(&state, code, pass, req, lifetime).await.map(Json);
+            return use_pass(state, code, pass, req, lifetime).await;
         }
         Some(Link::Invite(_)) => {}
         None => return Err(invite_gone()),
@@ -403,13 +420,19 @@ pub async fn accept_invite(
             })
         })
         .await?;
-    Ok(Json(accepted))
+    Ok(accepted)
 }
 
 pub async fn invite_page(
     Extract(state): Extract<AppState>,
     Path(code): Path<String>,
-) -> Result<Html<String>, ApiError> {
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    if state.config.web
+        && let Some(page) = web::index(&headers)
+    {
+        return Ok(page);
+    }
     let lookup = code.clone();
     let found = state.db.call(move |c| find_link(c, &lookup)).await?;
     let server = escape(&state.config.base_url());
@@ -465,7 +488,8 @@ pub async fn invite_page(
          @media (prefers-color-scheme: light){{body{{color:#181c1d;background:#fdfefe}}.muted{{color:#5a6566}}\
          .open{{background:#146189;color:#fff}}}}</style>\
          </head><body>{body}</body></html>"
-    )))
+    ))
+    .into_response())
 }
 
 fn percent_encode(text: &str) -> String {

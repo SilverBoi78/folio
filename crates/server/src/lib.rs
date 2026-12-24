@@ -11,6 +11,7 @@ pub mod lan;
 pub mod people;
 pub mod sync;
 pub mod tls;
+pub mod web;
 pub mod workspaces;
 
 use std::collections::HashMap;
@@ -43,7 +44,7 @@ pub struct State {
     pub hub: Hub,
     pub tls: Option<tls::Identity>,
     hashing: Semaphore,
-    login_failures: Mutex<HashMap<String, (u32, Instant)>>,
+    login_failures: Mutex<HashMap<auth::Guesser, (u32, Instant)>>,
 }
 
 pub type AppState = Arc<State>;
@@ -180,7 +181,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route(folio_protocol::SYNC_PATH, get(sync::sync_socket))
         .route("/invite/{code}", get(invites::invite_page))
-        .fallback(|| async { ApiError::not_found("not-found", "There's nothing at this address.") })
+        .fallback(web::page_or_file)
+        .layer(axum::middleware::from_fn(web::note_caller))
         .with_state(state)
 }
 
@@ -203,9 +205,11 @@ async fn serve_on<L>(
 where
     L: axum::serve::Listener,
     L::Addr: std::fmt::Debug,
+    web::Peer: for<'a> axum::extract::connect_info::Connected<axum::serve::IncomingStream<'a, L>>,
 {
     let hub_state = state.clone();
-    axum::serve(listener, router(state))
+    let app = router(state).into_make_service_with_connect_info::<web::Peer>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown.await;
             hub_state.hub.shutdown();

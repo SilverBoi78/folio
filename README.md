@@ -82,6 +82,14 @@ npm run dev          # run the desktop app with hot reload
 npm run dev -w ui    # run only the UI in a browser, with an in-memory MockBackend
 ```
 
+The web app that the server hands out needs one more Rust target and `clang`:
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm run build:web -w ui       # then build or run folio-server, which includes it
+npm run test:web -w ui        # browser tests against a real server
+```
+
 The browser preview starts like a first launch, with the welcome page and starter templates. Add `?blank` to the
 URL to start from an empty workspace instead; the Playwright tests do this.
 

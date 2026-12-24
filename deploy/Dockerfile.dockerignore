@@ -1,8 +1,13 @@
 .git
 target
-node_modules
-ui
+**/node_modules
+ui/dist
+ui/dist-web
+ui/wasm
+ui/e2e
+ui/e2e-web
+ui/test-results
+ui/test-results-web
 design
 apps/desktop/src-tauri/gen
-apps/desktop/src-tauri/icons
 deploy/.env

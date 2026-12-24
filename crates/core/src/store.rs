@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use web_time::Instant;
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params, params_from_iter};
@@ -59,7 +59,20 @@ impl DocStore {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let conn = Connection::open(path)?;
+        Self::open_with(Connection::open(path)?)
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn open_exclusive(conn: Connection) -> Result<Self> {
+        conn.pragma_update(None, "page_size", 16_384)?;
+        conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "cache_size", -32_000)?;
+        conn.pragma_update(None, "wal_autocheckpoint", 2_000)?;
+        Self::open_with(conn)
+    }
+
+    fn open_with(conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init(conn)
@@ -120,15 +133,23 @@ impl DocStore {
     }
 
     pub fn apply_update(&self, doc_id: &str, update: &[u8]) -> Result<()> {
-        check_id(doc_id)?;
-        Update::decode_v1(update).map_err(|e| Error::InvalidUpdate(e.to_string()))?;
+        self.apply_updates(&[(doc_id, update)])
+    }
+
+    pub fn apply_updates(&self, updates: &[(&str, &[u8])]) -> Result<()> {
+        for (doc_id, update) in updates {
+            check_id(doc_id)?;
+            Update::decode_v1(update).map_err(|e| Error::InvalidUpdate(e.to_string()))?;
+        }
         let tx = self.conn.unchecked_transaction()?;
-        execute(
-            &tx,
-            "INSERT INTO doc_updates (doc_id, data, created_at) VALUES (?1, ?2, ?3)",
-            params![doc_id, update, now_ms()],
-        )?;
-        index::enqueue(&tx, doc_id)?;
+        for (doc_id, update) in updates {
+            execute(
+                &tx,
+                "INSERT INTO doc_updates (doc_id, data, created_at) VALUES (?1, ?2, ?3)",
+                params![doc_id, update, now_ms()],
+            )?;
+            index::enqueue(&tx, doc_id)?;
+        }
         tx.commit()?;
         Ok(())
     }

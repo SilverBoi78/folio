@@ -16,6 +16,7 @@ pub struct Config {
     pub attachment_quota_mb: u64,
     pub session_days: u32,
     pub self_signed_tls: bool,
+    pub web: bool,
 }
 
 impl Default for Config {
@@ -27,6 +28,7 @@ impl Default for Config {
             attachment_quota_mb: 1024,
             session_days: 90,
             self_signed_tls: false,
+            web: true,
         }
     }
 }
@@ -69,6 +71,9 @@ impl Config {
         };
         if let Some(v) = var("FOLIO_OPEN_SIGNUP") {
             self.open_signup = flag("FOLIO_OPEN_SIGNUP", &v)?;
+        }
+        if let Some(v) = var("FOLIO_WEB") {
+            self.web = flag("FOLIO_WEB", &v)?;
         }
         if let Some(v) = var("FOLIO_SELF_SIGNED_TLS") {
             self.self_signed_tls = flag("FOLIO_SELF_SIGNED_TLS", &v)?;

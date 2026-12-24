@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 
 use crate::{Error, Result};
 
+#[cfg(not(target_family = "wasm"))]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -26,16 +27,9 @@ pub struct Client {
 
 impl Client {
     pub fn new(server: &str) -> Result<Self> {
-        crate::install_crypto();
         let server = crate::normalize_server(server)?;
         let (base, pin) = crate::split_pin(&server);
-        let mut builder = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")));
-        if let Some(pin) = pin {
-            builder = builder.tls_backend_preconfigured((*crate::tls::pinned_config(pin)).clone());
-        }
-        let http = builder.build().map_err(|e| Error::Network(e.to_string()))?;
+        let http = http_client(pin)?;
         Ok(Self {
             http,
             base: base.to_owned(),
@@ -77,10 +71,7 @@ impl Client {
         let secure = Self::new(&format!("https://{}", address.trim()))?;
         match secure.server_info().await {
             Ok(info) => Ok((secure, info)),
-            Err(Error::Network(message))
-                if message == crate::tls::OWN_CERTIFICATE
-                    || message == crate::tls::PIN_MISMATCH =>
-            {
+            Err(Error::Network(message)) if is_certificate_problem(&message) => {
                 Err(Error::Network(message))
             }
             Err(_) => Err(first),
@@ -394,6 +385,51 @@ async fn check(res: reqwest::Response) -> Result<reqwest::Response> {
     })
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn http_client(pin: Option<&str>) -> Result<reqwest::Client> {
+    crate::install_crypto();
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")));
+    if let Some(pin) = pin {
+        builder = builder.tls_backend_preconfigured((*crate::tls::pinned_config(pin)).clone());
+    }
+    builder.build().map_err(|e| Error::Network(e.to_string()))
+}
+
+#[cfg(target_family = "wasm")]
+fn http_client(_pin: Option<&str>) -> Result<reqwest::Client> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        "folio-session",
+        reqwest::header::HeaderValue::from_static("cookie"),
+    );
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .build()
+        .map_err(|e| Error::Network(e.to_string()))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn is_certificate_problem(message: &str) -> bool {
+    message == crate::tls::OWN_CERTIFICATE || message == crate::tls::PIN_MISMATCH
+}
+
+#[cfg(target_family = "wasm")]
+fn is_certificate_problem(_message: &str) -> bool {
+    false
+}
+
+#[cfg(target_family = "wasm")]
+fn network(e: reqwest::Error, _pinned: bool) -> Error {
+    Error::Network(if e.is_timeout() {
+        "The server took too long to answer.".into()
+    } else {
+        "Couldn't reach the server. Check your connection.".into()
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn network(e: reqwest::Error, pinned: bool) -> Error {
     if let Some(problem) = crate::tls::certificate_problem(&e, pinned) {
         Error::Network(problem.into())

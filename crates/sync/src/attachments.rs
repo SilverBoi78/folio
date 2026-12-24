@@ -5,14 +5,15 @@ use std::time::Duration;
 use folio_core::extract;
 use folio_core::hub::lock;
 use tokio::sync::mpsc::{self, UnboundedSender};
-use tokio::time::{Instant, sleep_until};
 
 use crate::engine::{Command, Event, Host};
+use crate::platform::{self, Instant, log, sleep, sleep_until};
 use crate::{Client, Error, SharedHub};
 
 const SETTLE: Duration = Duration::from_secs(1);
 const RETRY_SOON: Duration = Duration::from_secs(15);
 const RETRY_LATER: Duration = Duration::from_secs(300);
+const CHECKS_IN_A_ROW: usize = 100;
 
 pub(crate) enum Job {
     Check {
@@ -101,9 +102,10 @@ pub(crate) fn spawn(
     engine: UnboundedSender<Command>,
 ) -> UnboundedSender<Job> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
-    tokio::spawn(async move {
+    platform::spawn(async move {
         let mut queue = Queue::default();
         let mut reported: HashMap<String, usize> = HashMap::new();
+        let mut checked = 0usize;
         loop {
             let next = queue.next_due();
             let touched = tokio::select! {
@@ -125,10 +127,11 @@ pub(crate) fn spawn(
                         workspace
                     }
                 },
-                () = sleep_until(next.unwrap_or_else(Instant::now)), if next.is_some() => {
+                () = wait_until(next, checked), if next.is_some() => {
                     let Some((key, pending)) = queue.pop_due(Instant::now()) else {
                         continue;
                     };
+                    checked += 1;
                     let (workspace, doc) = &key;
                     let (retry, uploads) = process(&client, &host, workspace, doc, &pending).await;
                     let workspace = workspace.clone();
@@ -151,6 +154,15 @@ pub(crate) fn spawn(
     tx
 }
 
+async fn wait_until(due: Option<Instant>, checked: usize) {
+    if checked.is_multiple_of(CHECKS_IN_A_ROW) {
+        sleep(Duration::ZERO).await;
+    }
+    if let Some(due) = due.filter(|due| *due > Instant::now()) {
+        sleep_until(due).await;
+    }
+}
+
 fn scan(hub: &SharedHub, doc: &str, host: &Arc<dyn Host>) -> Work {
     let store = host.attachments();
     let hub = lock(hub);
@@ -165,7 +177,8 @@ fn scan(hub: &SharedHub, doc: &str, host: &Arc<dyn Host>) -> Work {
                     work.uploads.push(id);
                 }
             }
-            Ok(None) => work.downloads.push(id),
+            Ok(None) if host.keeps_images() => work.downloads.push(id),
+            Ok(None) => {}
             Err(_) => {}
         }
     }
@@ -238,10 +251,6 @@ async fn process(
         }
     }
     (retry, uploads_left)
-}
-
-fn log(message: &str) {
-    eprintln!("folio-sync: {message}");
 }
 
 #[cfg(test)]

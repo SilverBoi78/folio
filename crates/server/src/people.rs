@@ -1,6 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State as Extract};
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use folio_core::time;
 use folio_protocol::api::{
     ChangePassword, ConfirmPassword, CreatedInvite, CreatedLink, Device, LinkKind, Person,
@@ -8,7 +9,7 @@ use folio_protocol::api::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::auth::{Session, random_hex, secret_hash};
+use crate::auth::{Session, forget_cookie, random_hex, secret_hash};
 use crate::error::JsonBody;
 use crate::{ApiError, AppState, Error, accounts, invites, workspaces};
 
@@ -317,12 +318,12 @@ pub async fn delete_me(
     Extract(state): Extract<AppState>,
     session: Session,
     JsonBody(req): JsonBody<ConfirmPassword>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     state.confirm_password(&session, req.password).await?;
     let user = session.user.id.clone();
     let removed = state.db.call(move |c| remove_account(c, &user)).await?;
     finish_removal(&state, &session.user.id, removed);
-    Ok(StatusCode::NO_CONTENT)
+    Ok((StatusCode::NO_CONTENT, forget_cookie(&state)))
 }
 
 pub async fn list_people(

@@ -2,10 +2,14 @@ use std::net::Ipv4Addr;
 
 use url::Url;
 
-use crate::tls::is_pin;
 use crate::{Error, Result};
 
 const PIN_MARK: &str = "#pin=";
+const PIN_LEN: usize = 64;
+
+pub fn is_pin(text: &str) -> bool {
+    text.len() == PIN_LEN && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 pub fn split_pin(server: &str) -> (&str, Option<&str>) {
     match server.split_once(PIN_MARK) {

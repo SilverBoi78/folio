@@ -140,6 +140,19 @@ the top of the page. The sidebar lists who's here right now.
 the connection comes back. If two people changed the same page in the meantime, both sets of changes
 are kept. The cloud icon under the workspace name says whether everything has reached the server.
 
+## In a browser
+
+Open your server's address in any browser and sign in with the same account. It's the same Folio, with your
+workspaces from that server.
+
+- **Keep my notes on this device** makes it open faster and work offline. Leave it off on a computer that
+  isn't yours: nothing is stored there, and signing out or closing the tab leaves nothing behind.
+- Browsers keep a few shortcuts for themselves, so use **Alt+N** for a new page, **Alt+T** for a new tab and
+  **Alt+W** to close one. **Ctrl+/** lists them all.
+- Exports arrive as downloads. The Markdown mirror and *My Notes* are only in the Folio app for computers.
+- On an iPhone or iPad, add Folio to the Home Screen if you keep notes on it. Safari deletes what websites
+  store after a week without a visit. Anything already sent to the server is safe either way.
+
 ## Moving notes around
 
 **Copy or move pages**, in the workspace menu, works between any two workspaces: from My Notes to a

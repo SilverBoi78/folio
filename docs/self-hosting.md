@@ -303,10 +303,30 @@ environment variable, which wins over the file (Docker Compose sets two that way
 | `open_signup` | `FOLIO_OPEN_SIGNUP` | `false` | Let anyone who can reach the server make an account. |
 | `attachment_quota_mb` | `FOLIO_ATTACHMENT_QUOTA_MB` | `1024` | Image storage each workspace may use. |
 | `session_days` | `FOLIO_SESSION_DAYS` | `90` | A device stays signed in this long after it was last used. |
+| `web` | `FOLIO_WEB` | `true` | Serve the web app at the server's address. |
 | `self_signed_tls` | `FOLIO_SELF_SIGNED_TLS` | `false` | Serve HTTPS directly, with a certificate the server makes in `tls/`. For a local network, without Caddy. Links include its fingerprint. |
 
 The data folder comes from `--data` or `FOLIO_DATA`. Restart the server after changing a setting
 (`sudo systemctl restart folio-server`, or `sudo docker compose restart folio`).
+
+## Reach your notes from anywhere
+
+Open the server's address in any browser and sign in. There's nothing else to install: the web app is
+part of the server. On a phone, the browser's **Add to Home Screen** makes it open like an app.
+
+Browsers need a certificate they trust, so the web app needs one of these:
+
+- **A domain**, as in the VPS guide above. Caddy gets the certificate.
+- **A home server through [Tailscale](https://tailscale.com)**, without a domain or open ports. Install it
+  on the server and on your devices, turn on *HTTPS certificates* in its admin page, and run
+  `sudo tailscale serve --bg 8080` with `listen = "127.0.0.1:8080"`. Put the `https://….ts.net` address it
+  prints in `public_url`.
+
+With the server's own certificate (`self_signed_tls`) browsers show a warning, and the web app can't keep
+notes for working offline. The Folio app for computers has no such limit.
+
+People who guess passwords are slowed down after 10 tries for a username, or 50 from one address. Behind a
+proxy, the address comes from the last entry of `X-Forwarded-For`, which Caddy sets.
 
 ## Backups
 

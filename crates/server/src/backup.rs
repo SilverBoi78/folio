@@ -98,7 +98,7 @@ mod tests {
         let identity = crate::tls::load_or_create(data.path()).unwrap();
         let files = folio_core::AttachmentStore::open(data.path().join(ATTACHMENTS_DIR)).unwrap();
         let png = files.put(b"\x89PNG\r\n\x1a\nimage bytes").unwrap();
-        fs::write(files.dir().join(&png.id[..2]).join("junk.tmp"), "x").unwrap();
+        fs::write(files.file(&png.id).unwrap().with_file_name("junk.tmp"), "x").unwrap();
 
         let archive = backup(data.path(), out.path()).unwrap();
         assert!(

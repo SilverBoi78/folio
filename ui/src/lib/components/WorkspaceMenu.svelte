@@ -40,7 +40,7 @@
 </script>
 
 <Popover {anchor} label="Workspaces" width="min(300px, calc(100vw - 16px))" {onClose}>
-  <p class="group">On this device</p>
+  {#if local.length}<p class="group">On this device</p>{/if}
   {#each local as w (w.id)}
     <button type="button" aria-current={w.id === ui.workspace.info.id ? 'true' : undefined} onclick={() => pick(w.id)}>
       <HardDrive size={16} />
@@ -65,7 +65,9 @@
   <div class="actions">
     <button type="button" onclick={() => dialog('new-workspace')}><Plus size={16} />New shared workspace</button>
     <button type="button" onclick={() => dialog('invite')}><Link2 size={16} />Use a link</button>
-    <button type="button" onclick={() => dialog('sign-in')}><Server size={16} />Add a server</button>
+    {#if ui.can.manyServers}
+      <button type="button" onclick={() => dialog('sign-in')}><Server size={16} />Add a server</button>
+    {/if}
     <button type="button" onclick={() => dialog('transfer')}><ArrowLeftRight size={16} />Copy or move pages</button>
   </div>
 </Popover>

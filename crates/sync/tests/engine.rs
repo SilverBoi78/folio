@@ -809,6 +809,19 @@ async fn workspaces_created_elsewhere_appear_on_refresh() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_workspace_made_while_connecting_is_not_forgotten() {
+    let server = Server::start().await;
+    let (ann, ann_token) = server.user("ann");
+    for _ in 0..20 {
+        let a = Device::connect(&server, &ann_token);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let ws = server.workspace(&ann, &[]);
+        a.engine.refresh();
+        a.wait_for_workspace(&ws).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unreachable_server_is_offline_and_retried() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();

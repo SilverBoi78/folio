@@ -42,6 +42,7 @@ import type {
 
 export class TauriFolio implements Folio {
   readonly kind = 'tauri';
+  readonly can = { privateNotes: true, manyServers: true, mirror: true };
 
   startupProblem(): Promise<string | null> {
     return invoke<string | null>('startup_problem');
@@ -261,8 +262,9 @@ export class TauriBackend implements Backend {
     return invoke<AttachmentInfo>('put_attachment', bytes, { headers: { 'folio-workspace-id': this.workspaceId } });
   }
 
-  attachmentUrl(id: string): string {
-    return convertFileSrc(id, 'attachment');
+  attachmentUrl(id: string, fresh = false): string {
+    const url = convertFileSrc(id, 'attachment');
+    return fresh ? `${url}?r=${Date.now()}` : url;
   }
 
   search(query: string, limit?: number): Promise<SearchHit[]> {

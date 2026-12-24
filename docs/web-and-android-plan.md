@@ -1,6 +1,6 @@
 # Folio on the web and on Android: Build Plan
 
-*Written 2026-12-24. Status: Phase 11 is built. The rest isn't started. It continues the phases in
+*Written 2026-12-24. Status: Phases 11 and 12 are built. Phases 13 and 14 aren't started. It continues the phases in
 [PLAN.md](../PLAN.md), which ends at Phase 10.*
 
 ## The goal
@@ -118,39 +118,39 @@ Each phase ends with **exit criteria**, as in PLAN.md. Sizes are relative to eac
 **Goal:** open your server's address in a browser, sign in, and use Folio.
 
 *12a. Make the core portable*
-- [ ] `folio-core` builds for `wasm32-unknown-unknown`, checked in CI
-- [ ] File access behind a small interface, so export can write a `.zip` and import can read one
-- [ ] `folio-sync`: put the socket, timers and task spawning behind an interface, with today's
+- [x] `folio-core` builds for `wasm32-unknown-unknown`, checked in CI
+- [x] File access behind a small interface, so export can write a `.zip` and import can read one
+- [x] `folio-sync`: put the socket, timers and task spawning behind an interface, with today's
   versions for desktop and Android and a browser version. The sync logic stays in one place
 
 *12b. The browser backend*
-- [ ] `crates/web`: a thin layer that exposes the core and the sync engine to a worker
-- [ ] `ui/src/lib/backend/WebBackend.ts` and `WebFolio.ts`, implementing `Backend.ts`
-- [ ] `Backend.ts` gains a list of what a backend can do (mirror, updates, several servers, a private
+- [x] `crates/web`: a thin layer that exposes the core and the sync engine to a worker
+- [x] `ui/src/lib/backend/WebBackend.ts` and `WebFolio.ts`, implementing `Backend.ts`
+- [x] `Backend.ts` gains a list of what a backend can do (mirror, updates, several servers, a private
   workspace), and the UI hides what isn't there instead of showing buttons that fail
-- [ ] Several tabs: one tab owns the database and the connection, the others go through it. If that
+- [x] Several tabs: one tab owns the database and the connection, the others go through it. If that
   tab closes, another takes over
-- [ ] The first sync saves many pages per transaction. One at a time, 2,000 pages took 17 seconds
-- [ ] Where the browser has no private storage (some private windows), notes stay in memory, and
+- [x] The first sync saves many pages per transaction. One at a time, 2,000 pages took 17 seconds
+- [x] Where the browser has no private storage (some private windows), notes stay in memory, and
   Folio says so
 
 *12c. The server*
-- [ ] Serve the web app at `/`, built into the binary; `web = false` in `folio.toml` turns it off
-- [ ] Cookie sessions (`HttpOnly`, `Secure`, `SameSite=Strict`) next to today's bearer tokens
-- [ ] Refuse changes and WebSockets that come from another site's pages (`Origin` check)
-- [ ] A strict Content-Security-Policy, no framing by other sites, no referrer
-- [ ] Limit sign-in attempts by address as well as by username, since the sign-in page is now public
-- [ ] Invite links open the web app and can be accepted there, with "Open in the Folio app" beside it
+- [x] Serve the web app at `/`, built into the binary; `web = false` in `folio.toml` turns it off
+- [x] Cookie sessions (`HttpOnly`, `Secure`, `SameSite=Strict`) next to today's bearer tokens
+- [x] Refuse changes and WebSockets that come from another site's pages (`Origin` check)
+- [x] A strict Content-Security-Policy, no framing by other sites, no referrer
+- [x] Limit sign-in attempts by address as well as by username, since the sign-in page is now public
+- [x] Invite links open the web app and can be accepted there, with "Open in the Folio app" beside it
 
 *12d. A good web citizen*
-- [ ] Installable, and opens without a connection when notes are kept on the device
-- [ ] New versions load at the next start, never in the middle of typing
-- [ ] Ask the browser to keep the storage. Safari deletes it after 7 days of use without a visit unless
+- [x] Installable, and opens without a connection when notes are kept on the device
+- [x] New versions load at the next start, never in the middle of typing
+- [x] Ask the browser to keep the storage. Safari deletes it after 7 days of use without a visit unless
   the app is on the Home Screen, so show unsent edits clearly and warn before closing with any
-- [ ] Signing out deletes everything kept in that browser
-- [ ] Browsers keep Ctrl+N, Ctrl+T, Ctrl+W and Ctrl+Tab for themselves. Give those commands a second
+- [x] Signing out deletes everything kept in that browser
+- [x] Browsers keep Ctrl+N, Ctrl+T, Ctrl+W and Ctrl+Tab for themselves. Give those commands a second
   shortcut, and show the one that works where you are
-- [ ] Self-hosting guide: "Reach your notes from anywhere", covering a VPS with a domain (the current
+- [x] Self-hosting guide: "Reach your notes from anywhere", covering a VPS with a domain (the current
   guide) and a home server through Tailscale, which supplies a certificate and opens no ports
 
 **Exit:**
@@ -161,6 +161,20 @@ Each phase ends with **exit criteria**, as in PLAN.md. Sizes are relative to eac
 - With three tabs open, closing any of them loses nothing.
 - A 10,000-page workspace opens in under 2 seconds on a return visit.
 - After signing out, nothing of the notes is left in the browser's storage.
+
+**Status (2026-12-24):**
+- ✅ `ui/e2e-web` runs the web app from a real `folio-server` in Chromium and Firefox: signing in, two people
+  on one page, several tabs closing in turn, reloading and editing offline, images, exports, imports, being
+  signed out from elsewhere, and nothing left in the browser after signing out.
+- ✅ Typing shows up for the other person in about 40 ms. The desktop app uses the same engine and server.
+- ✅ 10,000 pages: the first download takes 5 s and a return visit opens in 1.5 s in Chromium.
+- ✅ Signing in, syncing and reloading work in WebKitGTK 2.54. It can't keep notes on the device, and Folio
+  says so. CI runs the full set in Playwright's WebKit.
+- ✅ Changed from the plan: closing a tab only asks when notes aren't kept on the device and something hasn't
+  been sent. Kept notes are safe either way.
+- ⏳ Safari itself, on a Mac and an iPhone.
+- ⏳ The Docker image's new web stage has only been written. CI builds it on the next push.
+- ⏳ A trusted certificate for a VPS that only has an IP address.
 
 ### Phase 13: Comfortable on a phone (size: M)
 **Goal:** writing on a phone feels made for it. It helps the web app straight away and Android next.

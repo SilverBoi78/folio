@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { AppearanceStore } from './lib/appearance.svelte';
-  import { createFolio, type WorkspaceInfo } from './lib/backend';
+  import type { Folio, WorkspaceInfo } from './lib/backend';
   import Modal from './lib/components/Modal.svelte';
   import Shell from './lib/components/Shell.svelte';
+  import SignIn from './lib/components/SignIn.svelte';
   import UpdateBanner from './lib/components/UpdateBanner.svelte';
   import { setUpdates, Updates } from './lib/updates.svelte';
   import { welcome } from './lib/workspace/starter';
@@ -12,7 +13,14 @@
 
   const CURRENT_KEY = 'folio.workspace';
 
-  const folio = createFolio();
+  interface Props {
+    folio: Folio;
+  }
+
+  let { folio }: Props = $props();
+  // svelte-ignore state_referenced_locally
+  const session = folio.session;
+  // svelte-ignore state_referenced_locally
   const updates = new Updates(folio);
   setUpdates(updates);
   const appearance = new AppearanceStore((theme) => {
@@ -25,13 +33,16 @@
   let notice = $state<string | null>(null);
   let repairs = $state<string[]>([]);
   let link = $state<string | null>(null);
+  let gate = $state<'closed' | 'open' | 'ended'>('closed');
   let switching: Promise<void> = Promise.resolve();
 
   onMount(() => {
     const stop = folio.onWorkspacesChanged(() => void refreshList());
     const stopLinks = folio.onLinkOpened(() => void readLink());
+    const stopSession = session?.onEnded(() => void onSessionEnded()) ?? (() => {});
     void start();
     return () => {
+      stopSession();
       stop();
       stopLinks();
       void workspace?.close();
@@ -40,15 +51,37 @@
 
   async function start() {
     try {
+      if (session && !(await session.resume())) {
+        gate = 'open';
+        return;
+      }
+      await enter();
+    } catch (e) {
+      error = message(e);
+    }
+  }
+
+  async function onSessionEnded() {
+    const previous = workspace;
+    workspace = null;
+    gate = 'ended';
+    await previous?.close().catch(() => {});
+  }
+
+  async function enter() {
+    gate = 'closed';
+    try {
       const problem = await folio.startupProblem();
       if (problem) {
         error = problem;
         return;
       }
-      const [list, localId] = await Promise.all([folio.workspaces(), folio.localWorkspaceId()]);
+      const localId = await folio.localWorkspaceId();
+      const list = await folio.workspaces();
       workspaces = list;
       const saved = readCurrent();
       await open(list.some((w) => w.id === saved) ? saved! : localId);
+      notice ??= session?.notice() ?? null;
       repairs = await folio.startupNotices();
       await readLink();
       void updates.start();
@@ -84,7 +117,7 @@
   async function open(id: string) {
     const previous = workspace;
     const next = await Workspace.open(folio.open(id));
-    if (next.info.kind === 'local') {
+    if (next.info.kind === 'local' || session?.isNew(id)) {
       try {
         await welcome(next);
       } catch (e) {
@@ -123,7 +156,9 @@
   }
 </script>
 
-{#if workspace}
+{#if gate !== 'closed' && session}
+  <SignIn {session} ended={gate === 'ended'} onSignedIn={enter} />
+{:else if workspace}
   {#key workspace}
     <Shell
       {folio}
@@ -142,7 +177,9 @@
   <div class="startup" role="alert">
     <h1>Folio couldn't open your notes</h1>
     <p>{error}</p>
-    <p class="hint">Nothing has been deleted. Once the problem is fixed, restart Folio.</p>
+    <p class="hint">
+      Nothing has been deleted. {session ? 'Check your connection, then reload the page.' : 'Once the problem is fixed, restart Folio.'}
+    </p>
   </div>
 {/if}
 

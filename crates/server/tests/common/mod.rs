@@ -37,7 +37,11 @@ pub struct TestServer {
 
 impl TestServer {
     pub async fn start() -> Self {
-        Self::start_with(Config::default()).await
+        Self::start_with(Config {
+            web: false,
+            ..Config::default()
+        })
+        .await
     }
 
     pub async fn start_with(config: Config) -> Self {

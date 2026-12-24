@@ -83,6 +83,29 @@ export const SHORTCUTS: ShortcutGroup[] = [
   },
 ];
 
-export function keyParts(combo: string): string[] {
+const TAKEN_BY_BROWSERS: Record<string, string> = {
+  'Ctrl+N': 'Alt+N',
+  'Ctrl+T': 'Alt+T',
+  'Ctrl+W': 'Alt+W',
+  'Ctrl+Shift+T': 'Alt+Shift+T',
+  'Ctrl+Tab': 'Alt+PageDown',
+  'Ctrl+Shift+Tab': 'Alt+PageUp',
+  'Ctrl+1': 'Alt+1',
+};
+
+let inBrowser = false;
+
+export function useBrowserShortcuts() {
+  inBrowser = true;
+}
+
+export function browserKey(e: KeyboardEvent): string | null {
+  if (!inBrowser || !e.altKey || e.ctrlKey || e.metaKey) return null;
+  const match = /^(?:Key([NTW])|Digit([1-9])|(PageUp|PageDown))$/.exec(e.code);
+  return match ? (match[1] ?? match[2] ?? match[3]).toLowerCase() : null;
+}
+
+export function keyParts(shown: string): string[] {
+  const combo = (inBrowser && TAKEN_BY_BROWSERS[shown]) || shown;
   return combo.length > 1 ? combo.split('+') : [combo];
 }

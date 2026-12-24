@@ -4,7 +4,10 @@
 # Node
 node_modules/
 /ui/dist/
+/ui/dist-web/
+/ui/wasm/
 /ui/test-results/
+/ui/test-results-web/
 /ui/playwright-report/
 
 # Tauri generated files

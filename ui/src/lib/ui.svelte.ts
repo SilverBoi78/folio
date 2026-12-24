@@ -1,6 +1,6 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
-import type { AccountInfo, Folio, TagCount, TaskEntry, WorkspaceInfo } from './backend';
+import type { Abilities, AccountInfo, Folio, TagCount, TaskEntry, WorkspaceInfo } from './backend';
 import { dropTarget, stepTarget, type DropZone } from './components/tree';
 import { today } from './dates';
 import { message } from './errors';
@@ -121,6 +121,10 @@ export class AppUi {
 
   get workspaces(): WorkspaceInfo[] {
     return this.#workspaces();
+  }
+
+  get can(): Abilities {
+    return this.folio?.can ?? { privateNotes: true, manyServers: false, mirror: true };
   }
 
   get canEdit(): boolean {

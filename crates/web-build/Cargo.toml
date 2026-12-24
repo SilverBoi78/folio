@@ -1,0 +1,15 @@
+[package]
+name = "folio-web-build"
+description = "Turns the compiled browser core into files the web app can load."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+wasm-bindgen-cli-support = "=0.2.129"
+
+[lints]
+workspace = true

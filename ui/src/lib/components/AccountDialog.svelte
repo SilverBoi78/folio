@@ -276,11 +276,13 @@
     {:else}
       <p>You're not in any workspaces on this server yet. Make one, or ask someone for an invite link.</p>
     {/if}
-    <div class="card bring">
-      <b>Bring your notes along?</b>
-      <span class="hint">My Notes is only on this device. Copy or move any of it to the server to have it everywhere.</span>
-      <button class="secondary" onclick={bringNotes}><ArrowLeftRight size={15} />Choose what to bring</button>
-    </div>
+    {#if ui.can.privateNotes}
+      <div class="card bring">
+        <b>Bring your notes along?</b>
+        <span class="hint">My Notes is only on this device. Copy or move any of it to the server to have it everywhere.</span>
+        <button class="secondary" onclick={bringNotes}><ArrowLeftRight size={15} />Choose what to bring</button>
+      </div>
+    {/if}
     <div class="actions">
       <button class="link" onclick={() => (step = { kind: 'new-workspace' })}>New shared workspace</button>
       <button class="primary" data-autofocus onclick={onClose}>Done</button>

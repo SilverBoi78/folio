@@ -1,5 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Error, Result};
 
@@ -13,14 +16,31 @@ pub struct Attachment {
 }
 
 pub struct AttachmentStore {
-    dir: PathBuf,
+    kept: Kept,
+}
+
+enum Kept {
+    Files(PathBuf),
+    Rows(Mutex<Connection>),
 }
 
 impl AttachmentStore {
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
-        Ok(Self { dir })
+        Ok(Self {
+            kept: Kept::Files(dir),
+        })
+    }
+
+    pub fn in_database(conn: Connection) -> Result<Self> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY NOT NULL, bytes BLOB NOT NULL) STRICT",
+            [],
+        )?;
+        Ok(Self {
+            kept: Kept::Rows(Mutex::new(conn)),
+        })
     }
 
     pub fn put(&self, bytes: &[u8]) -> Result<Attachment> {
@@ -29,11 +49,21 @@ impl AttachmentStore {
         }
         let mime = sniff_image(bytes).ok_or(Error::UnsupportedAttachment)?;
         let id = blake3::hash(bytes).to_hex().to_string();
-        let path = self.path_of(&id);
-        if !intact(&path, &id, bytes.len()) {
-            let parent = path.parent().expect("attachment paths have a parent");
-            fs::create_dir_all(parent)?;
-            crate::fsutil::write_atomic(&path, bytes)?;
+        match &self.kept {
+            Kept::Files(dir) => {
+                let path = path_in(dir, &id);
+                if !intact(&path, &id, bytes.len()) {
+                    let parent = path.parent().expect("attachment paths have a parent");
+                    fs::create_dir_all(parent)?;
+                    crate::fsutil::write_atomic(&path, bytes)?;
+                }
+            }
+            Kept::Rows(conn) => {
+                rows(conn).execute(
+                    "INSERT INTO attachments (id, bytes) VALUES (?1, ?2) ON CONFLICT (id) DO NOTHING",
+                    params![id, bytes],
+                )?;
+            }
         }
         Ok(Attachment {
             id,
@@ -44,10 +74,16 @@ impl AttachmentStore {
 
     pub fn get(&self, id: &str) -> Result<Option<(Vec<u8>, &'static str)>> {
         check_id(id)?;
-        let bytes = match fs::read(self.path_of(id)) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
+        let bytes = match &self.kept {
+            Kept::Files(dir) => match fs::read(path_in(dir, id)) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e.into()),
+            },
+            Kept::Rows(conn) => match first_bytes(conn, id, None)? {
+                Some(bytes) => bytes,
+                None => return Ok(None),
+            },
         };
         if blake3::hash(&bytes).to_hex().as_str() != id {
             return Ok(None);
@@ -58,28 +94,54 @@ impl AttachmentStore {
 
     pub fn mime(&self, id: &str) -> Result<Option<&'static str>> {
         check_id(id)?;
-        let mut head = [0u8; 16];
-        let mut file = match fs::File::open(self.path_of(id)) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        let n = std::io::Read::read(&mut file, &mut head)?;
-        Ok(sniff_image(&head[..n]))
+        match &self.kept {
+            Kept::Files(dir) => {
+                let mut head = [0u8; HEAD_BYTES];
+                let mut file = match fs::File::open(path_in(dir, id)) {
+                    Ok(file) => file,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(e) => return Err(e.into()),
+                };
+                let n = std::io::Read::read(&mut file, &mut head)?;
+                Ok(sniff_image(&head[..n]))
+            }
+            Kept::Rows(conn) => {
+                Ok(first_bytes(conn, id, Some(HEAD_BYTES))?.and_then(|head| sniff_image(&head)))
+            }
+        }
     }
 
     pub fn file(&self, id: &str) -> Result<PathBuf> {
         check_id(id)?;
-        Ok(self.path_of(id))
+        match &self.kept {
+            Kept::Files(dir) => Ok(path_in(dir, id)),
+            Kept::Rows(_) => Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into()),
+        }
     }
+}
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
+const HEAD_BYTES: usize = 16;
 
-    fn path_of(&self, id: &str) -> PathBuf {
-        self.dir.join(&id[..2]).join(id)
-    }
+fn rows(conn: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    conn.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn first_bytes(
+    conn: &Mutex<Connection>,
+    id: &str,
+    limit: Option<usize>,
+) -> Result<Option<Vec<u8>>> {
+    let sql = match limit {
+        Some(_) => "SELECT substr(bytes, 1, ?2) FROM attachments WHERE id = ?1",
+        None => "SELECT bytes FROM attachments WHERE id = ?1 AND ?2 = 0",
+    };
+    Ok(rows(conn)
+        .query_row(sql, params![id, limit.unwrap_or(0) as i64], |r| r.get(0))
+        .optional()?)
+}
+
+fn path_in(dir: &Path, id: &str) -> PathBuf {
+    dir.join(&id[..2]).join(id)
 }
 
 fn intact(path: &Path, id: &str, len: usize) -> bool {
@@ -143,6 +205,19 @@ mod tests {
     }
 
     #[test]
+    fn images_can_be_kept_in_a_database() {
+        let store = AttachmentStore::in_database(Connection::open_in_memory().unwrap()).unwrap();
+        let a = store.put(PNG).unwrap();
+        assert_eq!(store.put(PNG).unwrap(), a, "storing it twice is fine");
+        assert_eq!(store.mime(&a.id).unwrap(), Some("image/png"));
+        assert_eq!(store.get(&a.id).unwrap(), Some((PNG.to_vec(), "image/png")));
+        let missing = "0".repeat(64);
+        assert_eq!(store.mime(&missing).unwrap(), None);
+        assert_eq!(store.get(&missing).unwrap(), None);
+        assert!(store.file(&a.id).is_err());
+    }
+
+    #[test]
     fn put_then_get_round_trips() {
         let (_dir, store) = store();
         let a = store.put(PNG).unwrap();
@@ -177,7 +252,9 @@ mod tests {
         let a = store.put(PNG).unwrap();
         let b = store.put(PNG).unwrap();
         assert_eq!(a, b);
-        let files = fs::read_dir(store.dir().join(&a.id[..2])).unwrap().count();
+        let files = fs::read_dir(store.file(&a.id).unwrap().parent().unwrap())
+            .unwrap()
+            .count();
         assert_eq!(files, 1, "no temp files or duplicates are left behind");
     }
 

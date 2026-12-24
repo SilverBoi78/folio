@@ -369,7 +369,9 @@ function workspaceCommands({ ui }: CommandContext): Command[] {
         ui.dialog = { kind: 'transfer' };
       },
     },
-    {
+  );
+  if (ui.can.manyServers) {
+    list.push({
       id: 'add-server',
       group,
       icon: Server,
@@ -378,8 +380,8 @@ function workspaceCommands({ ui }: CommandContext): Command[] {
       run: () => {
         ui.dialog = { kind: 'sign-in' };
       },
-    },
-  );
+    });
+  }
   return list;
 }
 

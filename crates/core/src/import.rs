@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 use yrs::{Any, Doc, Map, MapPrelim, ReadTxn, StateVector, Transact};
@@ -47,6 +47,74 @@ struct NewPage {
     created_at: i64,
 }
 
+pub trait Source {
+    fn files(&self, skipped: &mut Vec<String>) -> Vec<String>;
+    fn size(&self, file: &str) -> std::result::Result<u64, String>;
+    fn read(&self, file: &str) -> std::result::Result<Vec<u8>, String>;
+    fn modified(&self, file: &str) -> Option<i64>;
+}
+
+struct Folder<'a>(&'a Path);
+
+impl Source for Folder<'_> {
+    fn files(&self, skipped: &mut Vec<String>) -> Vec<String> {
+        let mut files = Vec::new();
+        walk(self.0, "", &mut files, skipped);
+        files
+    }
+
+    fn size(&self, file: &str) -> std::result::Result<u64, String> {
+        fs::metadata(self.0.join(file))
+            .map(|meta| meta.len())
+            .map_err(|e| e.to_string())
+    }
+
+    fn read(&self, file: &str) -> std::result::Result<Vec<u8>, String> {
+        fs::read(self.0.join(file)).map_err(|e| e.to_string())
+    }
+
+    fn modified(&self, file: &str) -> Option<i64> {
+        let at = fs::metadata(self.0.join(file)).ok()?.modified().ok()?;
+        let since = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(since.as_millis() as i64)
+    }
+}
+
+#[derive(Default)]
+pub struct Uploaded(pub BTreeMap<String, (Vec<u8>, Option<i64>)>);
+
+impl Uploaded {
+    pub fn insert(&mut self, path: &str, bytes: Vec<u8>, modified: Option<i64>) {
+        if let Some(path) = normalize(path)
+            && !path.split('/').any(|part| part.starts_with('.'))
+        {
+            self.0.insert(path, (bytes, modified));
+        }
+    }
+
+    fn get(&self, file: &str) -> std::result::Result<&(Vec<u8>, Option<i64>), String> {
+        self.0.get(file).ok_or_else(|| "missing".to_owned())
+    }
+}
+
+impl Source for Uploaded {
+    fn files(&self, _skipped: &mut Vec<String>) -> Vec<String> {
+        self.0.keys().cloned().collect()
+    }
+
+    fn size(&self, file: &str) -> std::result::Result<u64, String> {
+        self.get(file).map(|(bytes, _)| bytes.len() as u64)
+    }
+
+    fn read(&self, file: &str) -> std::result::Result<Vec<u8>, String> {
+        self.get(file).map(|(bytes, _)| bytes.clone())
+    }
+
+    fn modified(&self, file: &str) -> Option<i64> {
+        self.get(file).ok()?.1
+    }
+}
+
 pub fn import_folder(
     hub: &Mutex<DocHub>,
     attachments: &AttachmentStore,
@@ -54,9 +122,22 @@ pub fn import_folder(
     dir: &Path,
     wrap_in: Option<&str>,
 ) -> Result<ImportReport> {
+    import_from(hub, attachments, workspace_id, &Folder(dir), wrap_in)
+}
+
+pub fn import_from(
+    hub: &Mutex<DocHub>,
+    attachments: &AttachmentStore,
+    workspace_id: &str,
+    source: &dyn Source,
+    wrap_in: Option<&str>,
+) -> Result<ImportReport> {
     let mut report = ImportReport::default();
-    let mut files = Vec::new();
-    walk(dir, "", &mut files, &mut report);
+    let mut unreadable = Vec::new();
+    let mut files = source.files(&mut unreadable);
+    for message in unreadable {
+        skip(&mut report, message);
+    }
     files.sort();
 
     let known = lock(hub).store().load(workspace_id)?;
@@ -71,8 +152,7 @@ pub fn import_folder(
             );
             break;
         }
-        let path = dir.join(rel);
-        match read_note(&path, rel, hub, &mut used_ids) {
+        match read_note(source, rel, hub, &mut used_ids) {
             Ok(note) => notes.push(note),
             Err(reason) => skip(&mut report, format!("{rel}: {reason}")),
         }
@@ -129,7 +209,7 @@ pub fn import_folder(
         });
     }
 
-    let mut resolver = VaultResolver::new(dir, &files, &notes, attachments);
+    let mut resolver = VaultResolver::new(source, &files, &notes, attachments);
     let mut docs: Vec<(&str, Vec<u8>)> = Vec::with_capacity(notes.len());
     for note in &notes {
         resolver.current_dir = split_dir(&note.rel).0.to_owned();
@@ -186,7 +266,7 @@ fn skip(report: &mut ImportReport, message: String) {
     }
 }
 
-fn walk(root: &Path, rel: &str, out: &mut Vec<String>, report: &mut ImportReport) {
+fn walk(root: &Path, rel: &str, out: &mut Vec<String>, skipped: &mut Vec<String>) {
     let dir = if rel.is_empty() {
         root.to_path_buf()
     } else {
@@ -195,10 +275,7 @@ fn walk(root: &Path, rel: &str, out: &mut Vec<String>, report: &mut ImportReport
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) => {
-            skip(
-                report,
-                format!("{}: {e}", if rel.is_empty() { "." } else { rel }),
-            );
+            skipped.push(format!("{}: {e}", if rel.is_empty() { "." } else { rel }));
             return;
         }
     };
@@ -216,7 +293,7 @@ fn walk(root: &Path, rel: &str, out: &mut Vec<String>, report: &mut ImportReport
             format!("{rel}/{name}")
         };
         if kind.is_dir() {
-            walk(root, &child, out, report);
+            walk(root, &child, out, skipped);
         } else if kind.is_file() {
             out.push(child);
         }
@@ -267,16 +344,15 @@ fn folder_parent(
 }
 
 fn read_note(
-    path: &Path,
+    source: &dyn Source,
     rel: &str,
     hub: &Mutex<DocHub>,
     used: &mut HashSet<String>,
 ) -> std::result::Result<Note, String> {
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    if meta.len() > MAX_NOTE_BYTES {
+    if source.size(rel)? > MAX_NOTE_BYTES {
         return Err("larger than 10 MB".into());
     }
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = source.read(rel)?;
     let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
     let (yaml, body) = frontmatter::split(&text);
     let mut props: BTreeMap<String, Any> = BTreeMap::new();
@@ -309,11 +385,7 @@ fn read_note(
         _ => crate::ids::new_id(),
     };
     used.insert(id.clone());
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as i64);
+    let modified = source.modified(rel);
     let file = split_dir(rel).1;
     Ok(Note {
         rel: rel.to_owned(),
@@ -387,7 +459,7 @@ fn add_pages(
 }
 
 struct VaultResolver<'a> {
-    root: PathBuf,
+    source: &'a dyn Source,
     current_dir: String,
     notes_by_path: HashMap<String, String>,
     notes_by_stem: HashMap<String, Vec<(String, String)>>,
@@ -402,13 +474,13 @@ struct VaultResolver<'a> {
 
 impl<'a> VaultResolver<'a> {
     fn new(
-        root: &Path,
+        source: &'a dyn Source,
         files: &[String],
         notes: &[Note],
         attachments: &'a AttachmentStore,
     ) -> Self {
         let mut resolver = VaultResolver {
-            root: root.to_path_buf(),
+            source,
             current_dir: String::new(),
             notes_by_path: HashMap::new(),
             notes_by_stem: HashMap::new(),
@@ -530,8 +602,9 @@ impl Resolver for VaultResolver<'_> {
         if let Some(cached) = self.images.get(&file) {
             return cached.clone();
         }
-        let result = fs::read(self.root.join(&file))
-            .map_err(|e| e.to_string())
+        let result = self
+            .source
+            .read(&file)
             .and_then(|bytes| self.attachments.put(&bytes).map_err(|e| e.to_string()));
         let id = match result {
             Ok(attachment) => {

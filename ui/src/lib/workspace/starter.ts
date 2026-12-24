@@ -27,7 +27,7 @@ const doc = (...content: JSONContent[]): JSONContent => ({ type: 'doc', content 
 
 export function welcomeContent(templatesId: string, date: string): JSONContent {
   return doc(
-    p(t('Folio keeps your notes on this computer and saves as you type. This page is an ordinary note: edit it, check things off, delete it when you’re done.')),
+    p(t('Folio saves as you type. This page is an ordinary note: edit it, check things off, delete it when you’re done.')),
     h2('Write'),
     bullets(
       [t('Type '), b('/'), t(' on an empty line for headings, checklists, tables, images and databases.')],

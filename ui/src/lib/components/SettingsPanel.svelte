@@ -106,7 +106,7 @@
       [
         ['appearance', 'Appearance', Palette],
         ['daily', 'Daily notes', CalendarDays],
-        ['servers', 'Servers and accounts', Server],
+        ['servers', ui.can.manyServers ? 'Servers and accounts' : 'Account', Server],
         ['files', 'Files', Files],
         ['updates', 'Updates', Download],
         ['help', 'Help', CircleHelp],
@@ -409,9 +409,13 @@
 
       {#if ui.folio}
         <section data-section="servers" aria-labelledby="servers-title">
-          <h3 id="servers-title">Servers and accounts</h3>
+          <h3 id="servers-title">{ui.can.manyServers ? 'Servers and accounts' : 'Account'}</h3>
           <p class="lead">
+            {#if !ui.can.manyServers}
+              Your notes are on this server. The Folio app for your computer uses the same account.
+            {:else}
             Reach your notes from other devices and share them, through a Folio server you or someone you know runs. My Notes stays on this device until you copy or move pages to a server.
+            {/if}
           </p>
           {#each accounts as account (account.id)}
             {@const line = describeSync(account.status)}
@@ -444,7 +448,9 @@
             {/if}
           {/each}
           <div class="actions">
-            <button type="button" class="btn" onclick={() => openDialog('sign-in')}><Server size={14} />Add a server…</button>
+            {#if ui.can.manyServers}
+              <button type="button" class="btn" onclick={() => openDialog('sign-in')}><Server size={14} />Add a server…</button>
+            {/if}
             <button type="button" class="btn" onclick={() => openDialog('invite')}><Link2 size={14} />Use a link…</button>
             <button type="button" class="btn" onclick={() => openDialog('transfer')}><ArrowLeftRight size={14} />Copy or move pages…</button>
           </div>
@@ -453,8 +459,9 @@
 
       <section data-section="files" aria-labelledby="files-title">
         <h3 id="files-title">{ws.shared ? `Files for ${ws.info.name}` : 'Files'}</h3>
-        <p class="lead">Your notes are yours. Keep a live copy as plain files, bring pages in, or take everything out.</p>
+        <p class="lead">Your notes are yours. {ui.can.mirror ? 'Keep a live copy as plain files, bring' : 'Bring'} pages in, or take everything out.</p>
 
+        {#if ui.can.mirror}
         <div class="block">
           <h4>Markdown mirror</h4>
           <p class="hint">Keep a plain Markdown copy of every page in a folder, updated as you write. Any notes app can open it.</p>
@@ -480,6 +487,7 @@
             </div>
           {/if}
         </div>
+        {/if}
 
         <div class="block">
           <h4>Import</h4>
@@ -550,7 +558,7 @@
           <dl class="about">
             <dt>Version</dt>
             <dd>{info.version}</dd>
-            <dt>Data folder</dt>
+            <dt>{ui.can.mirror ? 'Data folder' : 'Notes are kept'}</dt>
             <dd class="path">{info.dataDir ?? 'In memory (browser preview, nothing is saved)'}</dd>
           </dl>
         {/if}

@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use crate::store::{Batch, DEFAULT_COMPACT_THRESHOLD};
 use crate::{DocStore, Error, Result};
@@ -96,6 +98,15 @@ impl DocHub {
         self.apply_update_at(doc_id, update, origin, Instant::now())
     }
 
+    pub fn apply_updates(&mut self, updates: &[(&str, &[u8])], origin: Option<&str>) -> Result<()> {
+        self.store.apply_updates(updates)?;
+        let now = Instant::now();
+        for (doc_id, update) in updates {
+            self.note_update(doc_id, update, origin, now);
+        }
+        Ok(())
+    }
+
     fn apply_update_at(
         &mut self,
         doc_id: &str,
@@ -104,6 +115,11 @@ impl DocHub {
         now: Instant,
     ) -> Result<()> {
         self.store.apply_update(doc_id, update)?;
+        self.note_update(doc_id, update, origin, now);
+        Ok(())
+    }
+
+    fn note_update(&mut self, doc_id: &str, update: &[u8], origin: Option<&str>, now: Instant) {
         match self
             .store
             .compact_if_needed(doc_id, DEFAULT_COMPACT_THRESHOLD)
@@ -123,7 +139,6 @@ impl DocHub {
         if let Some(observer) = &self.observer {
             observer(doc_id, update, origin);
         }
-        Ok(())
     }
 
     pub fn delete(&mut self, doc_id: &str) -> Result<()> {

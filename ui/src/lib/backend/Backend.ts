@@ -198,7 +198,7 @@ export interface MirrorStatus {
 export type { DbQuery, DbRow };
 
 export interface Backend {
-  readonly kind: 'tauri' | 'mock';
+  readonly kind: 'tauri' | 'mock' | 'web';
 
   readonly workspaceId: string;
 
@@ -218,7 +218,7 @@ export interface Backend {
 
   putAttachment(bytes: Uint8Array): Promise<AttachmentInfo>;
 
-  attachmentUrl(id: string): string;
+  attachmentUrl(id: string, fresh?: boolean): string;
 
   search(query: string, limit?: number): Promise<SearchHit[]>;
 
@@ -271,8 +271,40 @@ export interface Backend {
   setWindowTheme(theme: 'dark' | 'light'): Promise<void>;
 }
 
+export interface Abilities {
+  privateNotes: boolean;
+  manyServers: boolean;
+  mirror: boolean;
+}
+
+export interface WebSession {
+  resume(): Promise<boolean>;
+
+  signIn(username: string, password: string, keep: boolean, invite?: string | null): Promise<void>;
+
+  signUp(account: NewAccount, keep: boolean): Promise<void>;
+
+  link(): string | null;
+
+  openLink(link: string): Promise<InviteDetails>;
+
+  useLink(link: string, as: AcceptAs, keep: boolean): Promise<void>;
+
+  server(): Promise<ServerCheck>;
+
+  isNew(workspaceId: string): boolean;
+
+  notice(): string | null;
+
+  onEnded(listener: () => void): () => void;
+}
+
 export interface Folio {
-  readonly kind: 'tauri' | 'mock';
+  readonly can: Abilities;
+
+  readonly session?: WebSession;
+
+  readonly kind: 'tauri' | 'mock' | 'web';
 
   startupProblem(): Promise<string | null>;
 

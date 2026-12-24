@@ -134,6 +134,7 @@ pub async fn get_attachment(
     session: Session,
     Path((workspace, hash)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
+    let in_browser = session.in_browser;
     check_hash(&hash)?;
     let (ws, h) = (workspace, hash.clone());
     let known = state
@@ -164,7 +165,11 @@ pub async fn get_attachment(
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=31536000, immutable"),
+        HeaderValue::from_static(if in_browser {
+            "no-store"
+        } else {
+            "private, max-age=31536000, immutable"
+        }),
     );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,

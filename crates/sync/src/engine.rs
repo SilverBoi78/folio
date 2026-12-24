@@ -10,19 +10,17 @@ use folio_protocol::{
     AwarenessUpdate, DENIED_NOT_A_MEMBER, DENIED_READ_ONLY, DocKey, Frame, MSG_SAVED,
     MSG_UNSUBSCRIBE, Message, SyncMessage,
 };
-use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use tokio::time::{Instant, sleep, sleep_until, timeout};
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header};
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{StateVector, Transact, Update};
+use yrs::{ReadTxn, StateVector, Transact, Update};
 
 use crate::attachments::{self, Job};
+use crate::platform::{
+    self, HEARS_PINGS, Incoming, Instant, Refused, Shared, Socket, interval_at, log, sleep,
+    sleep_until, timeout,
+};
 use crate::{Client, Error, SYNC_ORIGIN, SharedHub};
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
@@ -30,7 +28,11 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(60);
 const STABLE_SESSION: Duration = Duration::from_secs(30);
 const REFRESH_EVERY: Duration = Duration::from_secs(120);
-const MAX_MESSAGE_BYTES: usize = 32 << 20;
+const FRAMES_AT_ONCE: usize = 250;
+const PAGES_AT_ONCE: usize = 500;
+const GATHER_FOR: Duration = Duration::from_millis(150);
+const BIG_DOWNLOAD: usize = 50;
+const KEEP_ALIVE: Duration = Duration::from_secs(30);
 
 pub struct Target {
     pub workspace: String,
@@ -38,10 +40,14 @@ pub struct Target {
     pub hub: SharedHub,
 }
 
-pub trait Host: Send + Sync + 'static {
+pub trait Host: Shared + 'static {
     fn workspaces(&self, me: &Me) -> Vec<Target>;
     fn event(&self, event: Event);
     fn attachments(&self) -> Arc<AttachmentStore>;
+
+    fn keeps_images(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -127,7 +133,6 @@ pub struct Engine {
 
 impl Engine {
     pub fn start(client: Client, host: Arc<dyn Host>) -> Engine {
-        crate::install_crypto();
         let (tx, rx) = mpsc::unbounded_channel();
         let jobs = attachments::spawn(client.clone(), host.clone(), tx.clone());
         let runner = Runner {
@@ -138,9 +143,11 @@ impl Engine {
             jobs,
             workspaces: HashMap::new(),
             out: None,
+            refresh_due: false,
+            arrived: Arrived::default(),
             account: Status::new(State::Connecting, None),
         };
-        tokio::spawn(runner.run());
+        platform::spawn(runner.run());
         Engine { tx }
     }
 
@@ -333,8 +340,17 @@ struct Runner {
     rx: UnboundedReceiver<Command>,
     jobs: UnboundedSender<Job>,
     workspaces: HashMap<String, Ws>,
-    out: Option<UnboundedSender<WsMessage>>,
+    out: Option<UnboundedSender<Vec<u8>>>,
+    refresh_due: bool,
+    arrived: Arrived,
     account: Status,
+}
+
+#[derive(Default)]
+struct Arrived {
+    pages: HashMap<String, Vec<(String, Vec<u8>)>>,
+    count: usize,
+    since: Option<Instant>,
 }
 
 impl Runner {
@@ -389,69 +405,25 @@ impl Runner {
         };
         self.reconcile(&me);
 
-        let request = match self.socket_request() {
-            Ok(request) => request,
-            Err(e) => return Ended::Failed(e),
-        };
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_MESSAGE_BYTES))
-            .max_frame_size(Some(MAX_MESSAGE_BYTES));
-        let connector = self
-            .client
-            .pin()
-            .map(|pin| tokio_tungstenite::Connector::Rustls(crate::tls::pinned_config(pin)));
-        let connecting = tokio_tungstenite::connect_async_tls_with_config(
-            request,
-            Some(config),
-            false,
-            connector,
-        );
-        let socket = match self.race(connecting, false).await {
+        let socket = match self
+            .race(platform::connect(self.client.clone()), false)
+            .await
+        {
             Raced::Stopped => return Ended::Stopped,
             Raced::Woken => unreachable!("only sleeps can be woken"),
-            Raced::Done(Ok((socket, _))) => socket,
-            Raced::Done(Err(tungstenite::Error::Http(res)))
-                if res.status() == StatusCode::UNAUTHORIZED =>
-            {
-                return Ended::SignedOut;
-            }
-            Raced::Done(Err(e)) => return Ended::Failed(describe(&e, self.client.pin().is_some())),
+            Raced::Done(Ok(socket)) => socket,
+            Raced::Done(Err(Refused::SignedOut)) => return Ended::SignedOut,
+            Raced::Done(Err(Refused::Failed(message))) => return Ended::Failed(message),
         };
         self.session(socket).await
     }
 
-    fn socket_request(&self) -> Result<tungstenite::handshake::client::Request, String> {
-        let url = crate::websocket_url(self.client.server()).map_err(|e| e.to_string())?;
-        let mut request = url.into_client_request().map_err(|e| e.to_string())?;
-        if let Some(token) = self.client.token() {
-            let value =
-                HeaderValue::from_str(&format!("Bearer {token}")).map_err(|e| e.to_string())?;
-            request.headers_mut().insert(header::AUTHORIZATION, value);
-        }
-        Ok(request)
-    }
-
-    async fn session<S>(&mut self, socket: tokio_tungstenite::WebSocketStream<S>) -> Ended
-    where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-    {
-        let (mut sink, mut stream) = socket.split();
-        let (out, mut outbox) = mpsc::unbounded_channel::<WsMessage>();
-        let writer = tokio::spawn(async move {
-            while let Some(message) = outbox.recv().await {
-                let mut next = Some(message);
-                while let Some(message) = next {
-                    if sink.feed(message).await.is_err() {
-                        return;
-                    }
-                    next = outbox.try_recv().ok();
-                }
-                if sink.flush().await.is_err() {
-                    return;
-                }
-            }
-            let _ = sink.close().await;
-        });
+    async fn session(&mut self, socket: Socket) -> Ended {
+        let Socket {
+            out,
+            mut incoming,
+            finished,
+        } = socket;
         self.out = Some(out);
         self.set_account(Status::new(State::Synced, None));
         let ids: Vec<String> = self.workspaces.keys().cloned().collect();
@@ -459,25 +431,56 @@ impl Runner {
             self.subscribe_all(id);
         }
         self.show_all();
+        if std::mem::take(&mut self.refresh_due) {
+            self.refresh();
+        }
 
         let started = Instant::now();
         let mut heard = started;
-        let mut refresh = tokio::time::interval_at(started + REFRESH_EVERY, REFRESH_EVERY);
+        let mut refresh = interval_at(started + REFRESH_EVERY, REFRESH_EVERY);
+        let mut keep_alive = interval_at(started + KEEP_ALIVE, KEEP_ALIVE);
+        let mut held_back = None;
         let ended = loop {
+            if let Some(event) = held_back.take() {
+                match event {
+                    Incoming::Closed(why) => break Ended::Dropped(why, started.elapsed()),
+                    Incoming::Frame(_) | Incoming::Alive => {}
+                }
+            }
             tokio::select! {
                 _ = refresh.tick() => self.refresh(),
+                _ = keep_alive.tick(), if !HEARS_PINGS => {
+                    if !self.ask_for_a_sign_of_life() {
+                        heard = Instant::now();
+                    }
+                }
+                () = sleep_until(self.arrived.since.unwrap_or(started) + GATHER_FOR),
+                    if self.arrived.since.is_some() => self.save_pages(),
                 () = sleep_until(heard + IDLE_TIMEOUT) => {
                     break Ended::Dropped("The server stopped answering.".into(), started.elapsed());
                 }
-                next = stream.next() => {
+                next = incoming.recv() => {
                     heard = Instant::now();
                     match next {
-                        None | Some(Ok(WsMessage::Close(_))) => {
+                        None => {
                             break Ended::Dropped("The server closed the connection.".into(), started.elapsed());
                         }
-                        Some(Err(e)) => break Ended::Dropped(describe(&e, self.client.pin().is_some()), started.elapsed()),
-                        Some(Ok(WsMessage::Binary(bytes))) => self.on_frame(&bytes),
-                        Some(Ok(_)) => {}
+                        Some(Incoming::Closed(why)) => break Ended::Dropped(why, started.elapsed()),
+                        Some(Incoming::Frame(bytes)) => {
+                            let mut frames = vec![bytes];
+                            while frames.len() < FRAMES_AT_ONCE {
+                                match incoming.try_recv() {
+                                    Ok(Incoming::Frame(bytes)) => frames.push(bytes),
+                                    Ok(other) => {
+                                        held_back = Some(other);
+                                        break;
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                            self.on_frames(&frames);
+                        }
+                        Some(Incoming::Alive) => {}
                     }
                 }
                 command = self.rx.recv() => match command {
@@ -491,8 +494,9 @@ impl Runner {
             }
         };
 
+        self.save_pages();
         self.out = None;
-        if timeout(Duration::from_secs(2), writer).await.is_err() {
+        if timeout(Duration::from_secs(2), finished).await.is_err() {
             log("the sync connection didn't close in time");
         }
         for ws in self.workspaces.values_mut() {
@@ -527,6 +531,7 @@ impl Runner {
         match command {
             Command::Pending { workspace, uploads } => self.set_uploads(&workspace, uploads),
             Command::Me(Ok(me)) => self.reconcile(&me),
+            Command::Refresh => self.refresh_due = true,
             Command::Local {
                 workspace,
                 doc,
@@ -575,10 +580,19 @@ impl Runner {
         None
     }
 
+    fn ask_for_a_sign_of_life(&self) -> bool {
+        let Some(ws) = self.workspaces.values().next() else {
+            return false;
+        };
+        let sv = ws.meta.transact().state_vector();
+        self.send(&ws.id, &ws.id, Message::Sync(SyncMessage::SyncStep1(sv)));
+        true
+    }
+
     fn refresh(&self) {
         let client = self.client.clone();
         let tx = self.tx.clone();
-        tokio::spawn(async move {
+        platform::spawn(async move {
             let _ = tx.send(Command::Me(client.me().await));
         });
     }
@@ -731,10 +745,98 @@ impl Runner {
         self.show(workspace);
     }
 
-    fn on_frame(&mut self, bytes: &[u8]) {
-        let Ok(frame) = Frame::decode(bytes) else {
-            return;
+    fn on_frames(&mut self, frames: &[Vec<u8>]) {
+        for bytes in frames {
+            let Ok(frame) = Frame::decode(bytes) else {
+                continue;
+            };
+            match self.page_update(frame) {
+                Ok((workspace, doc, update)) => {
+                    let pages = self.arrived.pages.entry(workspace).or_default();
+                    pages.push((doc, update));
+                    self.arrived.count += 1;
+                    self.arrived.since.get_or_insert_with(Instant::now);
+                }
+                Err(frame) => {
+                    let about_pages =
+                        DocKey::parse(&frame.doc).is_some_and(|key| key.doc != key.workspace);
+                    if !about_pages {
+                        self.save_pages();
+                    }
+                    self.on_frame(*frame);
+                }
+            }
+        }
+        let more_to_come = self
+            .workspaces
+            .values()
+            .any(|ws| ws.docs.busy > BIG_DOWNLOAD);
+        if !more_to_come || self.arrived.count >= PAGES_AT_ONCE {
+            self.save_pages();
+        }
+    }
+
+    fn page_update(&mut self, frame: Frame) -> Result<(String, String, Vec<u8>), Box<Frame>> {
+        let Some(key) = DocKey::parse(&frame.doc) else {
+            return Err(Box::new(frame));
         };
+        let Some(ws) = self
+            .workspaces
+            .get_mut(&key.workspace)
+            .filter(|_| key.doc != key.workspace)
+        else {
+            return Err(Box::new(frame));
+        };
+        match frame.message {
+            Message::Sync(SyncMessage::SyncStep2(update)) if !is_empty(&update) => {
+                ws.docs.update(&key.doc, |d| d.awaiting = false);
+                Ok((key.workspace, key.doc, update))
+            }
+            Message::Sync(SyncMessage::Update(update)) if !is_empty(&update) => {
+                Ok((key.workspace, key.doc, update))
+            }
+            message => Err(Box::new(Frame {
+                doc: frame.doc,
+                message,
+            })),
+        }
+    }
+
+    fn save_pages(&mut self) {
+        let arrived = std::mem::take(&mut self.arrived);
+        for (workspace, updates) in arrived.pages {
+            let Some(ws) = self.workspaces.get(&workspace) else {
+                continue;
+            };
+            let hub = ws.hub.clone();
+            let can_upload = ws.role.can_edit();
+            let together: Vec<(&str, &[u8])> = updates
+                .iter()
+                .map(|(doc, update)| (doc.as_str(), update.as_slice()))
+                .collect();
+            if lock(&hub)
+                .apply_updates(&together, Some(SYNC_ORIGIN))
+                .is_err()
+            {
+                for (doc, update) in &together {
+                    if let Err(e) = lock(&hub).apply_update(doc, update, Some(SYNC_ORIGIN)) {
+                        log(&format!("couldn't apply an update to {doc}: {e}"));
+                    }
+                }
+            }
+            for (doc, _) in updates {
+                let _ = self.jobs.send(Job::Check {
+                    workspace: workspace.clone(),
+                    hub: hub.clone(),
+                    doc,
+                    can_upload,
+                });
+            }
+            self.show(&workspace);
+        }
+    }
+
+    fn on_frame(&mut self, frame: Frame) {
         let Some(key) = DocKey::parse(&frame.doc) else {
             return;
         };
@@ -837,7 +939,7 @@ impl Runner {
     fn send(&self, workspace: &str, doc: &str, message: Message) {
         if let Some(out) = &self.out {
             let frame = Frame::new(format!("{workspace}/{doc}"), message);
-            let _ = out.send(WsMessage::Binary(frame.encode().into()));
+            let _ = out.send(frame.encode());
         }
     }
 
@@ -904,32 +1006,9 @@ fn is_empty(update: &[u8]) -> bool {
 }
 
 fn jittered(base: Duration) -> Duration {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let factor = 0.8 + f64::from(nanos % 1000) / 2500.0;
+    let spread = folio_core::time::now_ms().rem_euclid(1000) as f64;
+    let factor = 0.8 + spread / 2500.0;
     base.mul_f64(factor)
-}
-
-fn describe(e: &tungstenite::Error, pinned: bool) -> String {
-    if let Some(problem) = crate::tls::certificate_problem(e, pinned) {
-        return problem.into();
-    }
-    match e {
-        tungstenite::Error::Io(e) => format!("Couldn't reach the server ({e})."),
-        tungstenite::Error::Tls(e) => {
-            format!("The server's security certificate isn't trusted ({e}).")
-        }
-        tungstenite::Error::Http(res) => {
-            format!("The server refused the connection ({}).", res.status())
-        }
-        other => other.to_string(),
-    }
-}
-
-fn log(message: &str) {
-    eprintln!("folio-sync: {message}");
 }
 
 #[cfg(test)]

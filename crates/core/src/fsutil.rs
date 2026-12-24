@@ -16,10 +16,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         crate::ids::new_id()
     ));
     let written = (|| {
-        let mut file = File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
+        {
+            let mut file = File::create(&tmp)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+        }
         fs::rename(&tmp, path)?;
         sync_dir(parent)
     })();

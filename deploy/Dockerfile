@@ -1,12 +1,22 @@
 ARG BINARY=source
 
-FROM rust:1-alpine AS source
-RUN apk add --no-cache musl-dev
+FROM rust:1-alpine AS web
+RUN apk add --no-cache clang musl-dev nodejs npm && rustup target add wasm32-unknown-unknown
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p folio-server \
+    --mount=type=cache,target=/root/.npm \
+    npm ci && npm run build:web --workspace ui
+
+FROM rust:1-alpine AS source
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY . .
+COPY --from=web /src/ui/dist-web ui/dist-web
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    FOLIO_REQUIRE_WEB=1 cargo build --release --locked -p folio-server \
     && mkdir /out && cp target/release/folio-server /out/folio-server
 
 FROM scratch AS prebuilt

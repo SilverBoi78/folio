@@ -22,6 +22,11 @@ every other request, including the WebSocket upgrade. The server only stores a B
 token. A session lasts `session_days` (90 by default) from its last use. Logging out, or an admin
 setting a new password, ends it and closes its open sockets.
 
+**In a browser**, a request to `/login`, `/signup` or `/invites/{code}/accept` with the header
+`Folio-Session: cookie` gets the token as a cookie instead (`HttpOnly`, `SameSite=Strict`, and `Secure` over
+HTTPS), and an empty `token` in the answer. Requests that rely on the cookie and change something, and the
+WebSocket, must come from the server's own pages: their `Origin` has to match the `Host` (`403 other-site`).
+
 ## REST API
 
 Bodies are JSON. Errors are `{"error": "<code>", "message": "<sentence for people>"}` with a matching

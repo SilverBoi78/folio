@@ -32,7 +32,7 @@ numbers) and is shared by both sides.
 Two rules keep the layers honest:
 
 1. `crates/core` and `crates/sync` never depend on Tauri. Everything desktop-only lives in
-   `apps/desktop`. A future web or mobile app reuses the crates.
+   `apps/desktop`. The web app reuses both crates.
 2. The UI talks to the backend only through `ui/src/lib/backend/Backend.ts` (one workspace) and the
    `Folio` interface in the same file (accounts and the list of workspaces). `TauriBackend.ts` calls
    Rust; `MockBackend.ts` keeps everything in memory, and is what `npm run dev -w ui`, vitest and
@@ -146,6 +146,33 @@ nothing more from that client, so a first sync over a slow link only takes longe
 outbox fills up with other people's edits is disconnected and catches up when it reconnects. See
 [protocol.md](protocol.md).
 
+## The web app
+
+```
+ browser tab                                   worker
+ ┌──────────────────────────────┐              ┌──────────────────────────────────┐
+ │ ui/ (the same Svelte UI)     │   messages   │ crates/web (WebAssembly)         │
+ │ WebFolio, WebBackend         │◄────────────►│ core + sync, SQLite in the       │──► the same server
+ │ (ui/src/lib/backend/web)     │              │ browser's private files, or      │    wss + REST
+ └──────────────────────────────┘              │ in memory on shared computers    │
+                                               └──────────────────────────────────┘
+```
+
+`crates/core` and `crates/sync` are the same code as in the desktop app. What differs between platforms
+(sockets, timers, starting tasks) is in `crates/sync/src/platform`. `crates/web` exposes both to the worker
+as `call(method, json, bytes)`.
+
+- **Several tabs.** SQLite in a browser allows one owner. A Web Lock picks the tab that runs the worker, and
+  the others reach it over a `BroadcastChannel` (`shared.ts`). When that tab closes, the next one takes over,
+  opens the same documents again and repeats anything unanswered. Without *Keep my notes on this device*,
+  each tab has its own copy in memory.
+- **Signing in** uses a cookie that scripts can't read. `SignIn.svelte` is shown until there is a session.
+- **Offline**, a service worker (`offline.js`) serves the files of the version that was last loaded. It's only
+  installed when notes are kept.
+- **What a browser can't do** is in `Folio.can`, and the UI hides it.
+- **Building:** `npm run build:web -w ui` compiles `crates/web`, runs `crates/web-build` and writes
+  `ui/dist-web`. The server's `build.rs` packs that folder into the binary if it's there.
+
 ## Moving pages between workspaces
 
 `transfer.rs` in `crates/core` copies pages from one workspace's store to another's. A page is copied as its
@@ -173,5 +200,6 @@ a draft GitHub release. [CONTRIBUTING.md](../CONTRIBUTING.md) explains how to ma
 | `crates/core/fixtures` | Files shared by the Rust and TypeScript tests (the golden page, queries, tree cycles), so both sides agree. |
 | `crates/core/tests/perf.rs` | Timing of a 10,000-page store. Ignored by default. |
 | `ui/src/**/*.test.ts` | vitest unit tests. |
+| `ui/e2e-web` | Playwright against a real server with the web app: offline, several tabs, two people, signing out. Runs in Chromium, Firefox and, in CI, WebKit. |
 | `ui/e2e` | Playwright against a production build with `MockBackend`: flows, an axe accessibility audit of every view, color contrast in every theme, and performance budgets (`perf.spec.ts`). |
 | `apps/desktop/src-tauri/src/lib.rs` | IPC tests through Tauri's mock runtime, including the desktop commands against a live server. |

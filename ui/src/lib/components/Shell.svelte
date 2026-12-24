@@ -4,6 +4,7 @@
   import type { AppInfo, Backend, Folio, WorkspaceInfo } from '../backend';
   import { buildCommands } from '../commands';
   import { printPage } from '../portability';
+  import { browserKey } from '../shortcuts';
   import type { SaveState, SyncedDoc } from '../sync/SyncedDoc';
   import { AppUi, setAppUi } from '../ui.svelte';
   import type { Workspace } from '../workspace/workspace.svelte';
@@ -197,35 +198,38 @@
   }
 
   function onKeydown(e: KeyboardEvent) {
-    const mod = e.ctrlKey || e.metaKey;
-    if (onTabKey(e, mod)) {
+    const taken = browserKey(e);
+    const mod = e.ctrlKey || e.metaKey || taken !== null;
+    const alt = e.altKey && taken === null;
+    const key = taken ?? e.key.toLowerCase();
+    if (onTabKey(e, key, mod, alt)) {
       e.preventDefault();
     } else if (mod && e.key === '\\') {
       e.preventDefault();
       toggleSidebar();
-    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+    } else if (mod && !e.shiftKey && !alt && key === 'n') {
       e.preventDefault();
       ui.newPage();
-    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+    } else if (mod && !e.shiftKey && !alt && key === 'j') {
       e.preventDefault();
       void ui.openDaily();
-    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+    } else if (mod && !e.shiftKey && !alt && key === 'k') {
       e.preventDefault();
       ui.palette = ui.palette === 'pages' ? null : 'pages';
-    } else if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
+    } else if (mod && e.shiftKey && !alt && key === 'p') {
       e.preventDefault();
       ui.palette = 'commands';
-    } else if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    } else if (mod && e.shiftKey && !alt && key === 'f') {
       e.preventDefault();
       ui.openSearch(ui.searchQuery ?? '');
       tick().then(() => document.querySelector<HTMLInputElement>('.search input')?.focus());
-    } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
+    } else if (mod && !e.shiftKey && !alt && key === 'p') {
       e.preventDefault();
       if (ui.currentId && ui.searchQuery === null) void printPage(ui);
-    } else if (mod && !e.altKey && (e.key === '/' || e.code === 'Slash')) {
+    } else if (mod && !alt && (e.key === '/' || e.code === 'Slash')) {
       e.preventDefault();
       shortcutsOpen = !shortcutsOpen;
-    } else if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
+    } else if (mod && !e.shiftKey && !alt && e.key === ',') {
       e.preventDefault();
       openSettings();
     } else if (e.key === 'Escape' && narrow && drawerOpen && !settingsOpen && !trashAnchor && !ui.menu) {
@@ -233,11 +237,10 @@
     }
   }
 
-  function onTabKey(e: KeyboardEvent, mod: boolean): boolean {
-    const key = e.key.toLowerCase();
-    if (e.altKey && !mod && !e.shiftKey && (key === 'arrowleft' || key === 'arrowright')) {
+  function onTabKey(e: KeyboardEvent, key: string, mod: boolean, alt: boolean): boolean {
+    if (alt && !mod && !e.shiftKey && (key === 'arrowleft' || key === 'arrowright')) {
       ui.travel(key === 'arrowleft' ? 'back' : 'forward');
-    } else if (!mod || e.altKey) {
+    } else if (!mod || alt) {
       return false;
     } else if (key === 'tab' || key === 'pagedown' || key === 'pageup') {
       ui.stepTab(key === 'pageup' || (key === 'tab' && e.shiftKey) ? -1 : 1);

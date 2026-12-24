@@ -1,0 +1,33 @@
+[package]
+name = "folio-web"
+description = "Folio's core and sync engine for a browser worker."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+console_error_panic_hook = "0.1"
+folio-core.workspace = true
+folio-protocol.workspace = true
+folio-sync.workspace = true
+js-sys = "0.3"
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlite-wasm-rs = "0.5"
+sqlite-wasm-vfs = "=0.2.0"
+tokio = { version = "1", features = ["sync"] }
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "0.4"
+wasmtimer = "0.4"
+web-time.workspace = true
+
+[lints.clippy]
+arc_with_non_send_sync = "allow"
+dbg_macro = "warn"
+todo = "warn"

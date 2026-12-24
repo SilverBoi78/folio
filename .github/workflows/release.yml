@@ -99,9 +99,32 @@ jobs:
           releaseDraft: true
           includeUpdaterJson: true
 
+  web:
+    name: Web app
+    needs: desktop
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web --workspace ui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-app
+          path: ui/dist-web
+          if-no-files-found: error
+          retention-days: 3
+
   server:
     name: Server binary (${{ matrix.arch }})
-    needs: desktop
+    needs: web
     strategy:
       matrix:
         include:
@@ -117,7 +140,13 @@ jobs:
         with:
           targets: ${{ matrix.arch }}-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-app
+          path: ui/dist-web
       - run: cargo build --release --locked -p folio-server --target ${{ matrix.arch }}-unknown-linux-musl
+        env:
+          FOLIO_REQUIRE_WEB: 1
       - name: Attach it to the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -130,14 +159,19 @@ jobs:
 
   server-windows:
     name: Server binary (Windows)
-    needs: desktop
+    needs: web
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-app
+          path: ui/dist-web
       - run: cargo build --release --locked -p folio-server
         env:
+          FOLIO_REQUIRE_WEB: 1
           RUSTFLAGS: -C target-feature=+crt-static
       - name: Attach it to the draft release
         shell: bash

@@ -368,7 +368,7 @@
     onOutline?.(outlineOf(ed.state.doc));
     const stopReady = backend.onAttachmentReady((id) => {
       for (const img of host.querySelectorAll<HTMLImageElement>(`img[data-attachment="${CSS.escape(id)}"]`)) {
-        img.src = `${backend.attachmentUrl(id)}?r=${Date.now()}`;
+        img.src = backend.attachmentUrl(id, true);
       }
     });
     return stopReady;
@@ -384,7 +384,17 @@
     const ed = editor;
     const awareness = presence?.awareness;
     if (!ed || !awareness) return;
-    untrack(() => ed.registerPlugin(yCursorPlugin(awareness, { cursorBuilder: buildCaret, selectionBuilder: buildSelection })));
+    const me = presence!.user.id;
+    untrack(() =>
+      ed.registerPlugin(
+        yCursorPlugin(awareness, {
+          cursorBuilder: buildCaret,
+          selectionBuilder: buildSelection,
+          awarenessStateFilter: (here: number, there: number, state: { user?: { id?: string } } | null) =>
+            here !== there && state?.user?.id !== me,
+        }),
+      ),
+    );
     return () => {
       if (!ed.isDestroyed) untrack(() => ed.unregisterPlugin(yCursorPluginKey));
     };
