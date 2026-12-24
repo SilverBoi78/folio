@@ -13,7 +13,8 @@ want to do to find any command.
 
 ## Pages
 
-- **New page:** the **+** next to *Pages* in the sidebar, or **Ctrl+N**.
+- **New page:** **New › Page** next to *Pages* in the sidebar, or **Ctrl+N**. The same menu makes
+  databases and pages from your templates.
 - **A page inside another page:** hover a page in the sidebar and click its **+**, or use **Add a page
   inside** in its **⋯** menu.
 - **Rename:** click the title at the top of the page and type. In the sidebar, double-click a page or
@@ -24,6 +25,33 @@ want to do to find any command.
   without a mouse.
 - **Delete:** **Move to trash** in the **⋯** menu, or **Delete** in the sidebar. Open **Trash** at the
   bottom of the sidebar to restore a page or delete it for good.
+
+### Tabs, back and forward
+
+Pages open in the current tab. **Alt+←** and **Alt+→**, the arrows above the page or the side buttons
+of a mouse go back and forward through what you looked at.
+
+- **Open a page in a new tab:** **Ctrl+click** it in the sidebar, press **Ctrl+Enter** in the page
+  finder (**Ctrl+K**), or use **Open in new tab** in its **⋯** menu. A middle click opens it without
+  leaving the page you're on.
+- **Start page:** **Ctrl+T** opens a new tab with tasks that are due, your recent pages and ways to
+  start something new.
+- **Switch:** **Ctrl+Tab** and **Ctrl+Shift+Tab** step through the tabs, **Ctrl+1** to **Ctrl+8** go to
+  a tab by its number, and **Ctrl+9** goes to the last one. Drag tabs to reorder them.
+- **Close:** **Ctrl+W** or a middle click on the tab. **Ctrl+Shift+T** brings back the last one you
+  closed.
+
+Folio remembers your open tabs for the next time you start it.
+
+### Finding your way in a long page
+
+A page with two or more headings shows a short line for each heading at the right edge. Point at the
+lines to see the headings, and click one to go to it.
+
+### The sidebar
+
+Drag the right edge of the sidebar to change its width, or double-click the edge to reset it.
+**Ctrl+\\** hides the sidebar and brings it back.
 
 ### The sidebar from the keyboard
 
@@ -69,8 +97,7 @@ cursor is in and **Ctrl+Shift+D** duplicates it.
 A database is a page that holds a table of other pages. Each row is a page of its own, with
 properties at the top: text, numbers, dates, checkboxes, links and choices from a list.
 
-- **New database:** the database button next to *Pages*, or `/database` inside a page to put one
-  there.
+- **New database:** **New › Database** next to *Pages*, or `/database` inside a page to put one there.
 - **Views:** a database can be shown as a **Table** or as a **Board** of cards grouped by a choice
   property. Each view has its own filter and sort.
 - **Board:** drag cards between columns, or move them with **Alt+Shift+arrow keys**.
@@ -83,9 +110,9 @@ properties at the top: text, numbers, dates, checkboxes, links and choices from 
 - **Today:** **Ctrl+J**, or **Today** in the sidebar, opens today's note inside a *Journal* page. The
   bar at the top of a daily note steps to the day before or after, and its calendar jumps to any day.
 - **Templates:** any page can be a template: **Use as template** in its **⋯** menu. Make new pages from
-  it with the template button next to *Pages*, or insert it into a page by typing `/` and its name.
+  it with **New** next to *Pages*, or insert it into a page by typing `/` and its name.
   `{{date}}`, `{{time}}` and `{{title}}` in a template are filled in when it's used. In
-  **Settings › New days start from**, pick a template for your daily notes.
+  **Settings › Daily notes**, pick a template for your daily notes.
 
 ## Sharing with other people
 
@@ -116,11 +143,11 @@ are kept. The cloud icon under the workspace name says whether everything has re
 
 Your notes are never locked inside Folio.
 
-- **Export:** the **⋯** menu of a page exports it as Markdown or HTML; **Settings › Import and export**
+- **Export:** the **⋯** menu of a page exports it as Markdown or HTML; **Settings › Files**
   exports every page. **Ctrl+P** prints a page or saves it as a PDF.
-- **Import:** **Settings › Import and export › Import a Markdown folder**. Obsidian vaults work,
+- **Import:** **Settings › Files › Import a Markdown folder**. Obsidian vaults work,
   including their links and images.
-- **Markdown mirror:** **Settings › Markdown mirror** keeps a folder of Markdown files up to date as you
+- **Markdown mirror:** **Settings › Files › Markdown mirror** keeps a folder of Markdown files up to date as you
   write. The folder can be opened as an Obsidian vault, backed up, or kept in Git. Folio only ever
   changes files it wrote itself.
 

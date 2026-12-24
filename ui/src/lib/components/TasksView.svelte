@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Database, FileText, LayoutTemplate } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import type { TaskEntry } from '../backend';
   import { dueLabel, dueState, longDate, today } from '../dates';
@@ -7,6 +6,7 @@
   import { groupTasks, type TaskFilter } from '../tasks/tasks';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import PageIcon from './PageIcon.svelte';
   import Segments from './Segments.svelte';
 
   const FILTER_KEY = 'folio.tasksFilter';
@@ -120,11 +120,7 @@
       {@const path = ws.path(group.page.id)}
       <section class="group" aria-label={displayTitle(group.page)}>
         <button type="button" class="page" onclick={() => ui.open(group.page.id)}>
-          <span class="icon" aria-hidden="true"
-            >{#if group.page.icon}{group.page.icon}{:else if group.page.kind === 'database'}<Database
-                size={15}
-              />{:else if group.page.kind === 'template'}<LayoutTemplate size={15} />{:else}<FileText size={15} />{/if}</span
-          >
+          <PageIcon page={group.page} />
           <span class="name">{displayTitle(group.page)}</span>
           {#if path}<small>{path}</small>{/if}
         </button>
@@ -177,6 +173,7 @@
     margin: 0 0 var(--space-2);
     font-family: var(--font-title);
     font-size: calc(var(--title-size) * 0.8);
+    font-stretch: var(--title-stretch);
     font-weight: var(--title-weight);
     letter-spacing: var(--title-track);
   }
@@ -189,10 +186,9 @@
   .tabs {
     display: inline-flex;
     gap: 2px;
-    padding: 2px;
-    border: 1px solid var(--line);
+    padding: 3px;
     border-radius: var(--radius);
-    background: var(--raised);
+    background: var(--hover);
   }
 
   .tabs button {
@@ -209,6 +205,7 @@
 
   .tabs button[aria-selected='true'] {
     background: var(--active-bg);
+    box-shadow: var(--row-shadow);
     color: var(--active-fg);
     font-weight: 600;
   }
@@ -224,8 +221,8 @@
 
   .page {
     display: flex;
-    align-items: baseline;
-    gap: 6px;
+    align-items: center;
+    gap: 7px;
     max-width: 100%;
     min-height: var(--touch-min);
     margin-inline: -8px;
@@ -249,15 +246,6 @@
     font-weight: 400;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-
-  .icon {
-    display: inline-grid;
-    align-self: center;
-    place-items: center;
-    width: 18px;
-    color: var(--muted);
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
   }
 
   .name {

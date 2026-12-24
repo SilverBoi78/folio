@@ -11,9 +11,10 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { NodeSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import type * as Y from 'yjs';
+import { isChromium } from '../engine';
 import { BlockShortcuts } from './blockActions';
 import { Callout } from './callout';
-import { CaretBlock, needsCaretBlock } from './caretBlock';
+import { CaretBlock } from './caretBlock';
 import { CodeBlock } from './codeBlock';
 import { DatabaseView, type RenderDatabase } from './databaseView';
 import { DueDate, DueDateSuggestion, type DueDateOptions, type DueDateSuggestionOptions } from './dueDate';
@@ -116,7 +117,7 @@ export function editorExtensions(setup: EditorSetup): AnyExtension[] {
       shouldShow: ({ editor, from, to }) => editor.isEditable && from === to && editor.isActive('table'),
     }),
     BlockShortcuts,
-    ...(needsCaretBlock(navigator.userAgent) ? [CaretBlock] : []),
+    ...(isChromium(navigator.userAgent) ? [CaretBlock] : []),
     SlashCommand.configure(setup.slash),
     PageLinkSuggestion.configure(setup.linkSuggestion),
     DueDateSuggestion.configure(setup.dueDateSuggestion),

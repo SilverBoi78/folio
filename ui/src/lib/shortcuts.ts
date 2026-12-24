@@ -24,6 +24,18 @@ export const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
+    title: 'Tabs and history',
+    items: [
+      { keys: ['Alt+←', 'Alt+→'], does: 'Back and forward' },
+      { keys: ['Ctrl+T'], does: 'New tab' },
+      { keys: ['Ctrl+W'], does: 'Close the tab' },
+      { keys: ['Ctrl+Shift+T'], does: 'Reopen the last closed tab' },
+      { keys: ['Ctrl+Tab', 'Ctrl+Shift+Tab'], does: 'Next or previous tab' },
+      { keys: ['Ctrl+1'], does: 'Go to a tab by its number' },
+      { keys: ['Ctrl+Click'], does: 'Open a page in a new tab' },
+    ],
+  },
+  {
     title: 'Page list in the sidebar',
     items: [
       { keys: ['↑', '↓'], does: 'Move between pages' },
@@ -49,7 +61,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { keys: ['Ctrl+U'], does: 'Underline' },
       { keys: ['Ctrl+Shift+S'], does: 'Strikethrough' },
       { keys: ['Ctrl+E'], does: 'Inline code' },
-      { keys: ['Ctrl+Click'], does: 'Open a link or a tag' },
+      { keys: ['Ctrl+Click'], does: 'Open a web link or a tag' },
       { keys: ['Ctrl+Z'], does: 'Undo' },
       { keys: ['Ctrl+Y'], does: 'Redo' },
     ],

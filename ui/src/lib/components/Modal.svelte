@@ -1,15 +1,16 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
   import { onMount, tick, type Snippet } from 'svelte';
+  import { trapTab } from '../focusTrap';
 
   interface Props {
     title: string;
     onClose: () => void;
     children: Snippet;
-    wide?: boolean;
+    size?: 'small' | 'medium' | 'large';
   }
 
-  let { title, onClose, children, wide = false }: Props = $props();
+  let { title, onClose, children, size = 'small' }: Props = $props();
   let panel: HTMLElement;
   const titleId = `modal-${Math.random().toString(36).slice(2)}`;
   let returnFocus: HTMLElement | null = null;
@@ -29,24 +30,13 @@
       onClose();
       return;
     }
-    if (e.key !== 'Tab') return;
-    const focusable = [...panel.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select, textarea, a[href]')];
-    if (!focusable.length) return;
-    const [first, last] = [focusable[0], focusable[focusable.length - 1]];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
+    trapTab(panel, e);
   }
 </script>
 
 <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
   <div
-    class="modal"
-    class:wide
+    class="modal {size}"
     role="dialog"
     aria-modal="true"
     aria-labelledby={titleId}
@@ -58,7 +48,8 @@
       <h2 id={titleId}>{title}</h2>
       <button class="icon-btn" aria-label="Close" title="Close" onclick={onClose}><X size={16} /></button>
     </header>
-    <div class="body">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="body" tabindex={size === 'large' ? 0 : undefined} role={size === 'large' ? 'group' : undefined} aria-labelledby={size === 'large' ? titleId : undefined}>
       {@render children()}
     </div>
   </div>
@@ -72,46 +63,57 @@
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding: 10vh 16px 16px;
-    overflow-y: auto;
+    padding: 9vh 16px 16px;
     background: var(--scrim);
+    animation: scrim-in var(--dur-fast) var(--ease-out);
   }
 
   .modal {
     display: flex;
     flex-direction: column;
     width: min(440px, 100%);
+    max-height: 100%;
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--raised);
     box-shadow: var(--shadow);
     font-size: var(--text-md);
     outline: none;
+    animation: dialog-in var(--dur) var(--ease-out);
   }
 
-  .modal.wide {
+  .modal.medium {
     width: min(560px, 100%);
+  }
+
+  .modal.large {
+    width: min(980px, 100%);
   }
 
   header {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 14px 12px 6px 20px;
+    padding: 16px 14px 6px 22px;
   }
 
   h2 {
     flex: 1;
     margin: 0;
-    font-size: var(--text-lg);
-    font-weight: 600;
+    font-family: var(--font-title);
+    font-size: 18px;
+    font-stretch: var(--title-stretch);
+    font-weight: var(--h2-weight);
   }
 
   .body {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 8px 20px 20px;
+    min-height: 0;
+    padding: 8px 22px 22px;
+    overflow-y: auto;
+    outline-offset: -3px;
   }
 
   .body :global(p) {

@@ -1,12 +1,15 @@
 <script lang="ts">
-  import { ChevronRight, FilePlus, FileText, Search, SquareTerminal, TextSearch } from '@lucide/svelte';
+  import { ChevronRight, CornerDownLeft, FilePlus, Search, TextSearch } from '@lucide/svelte';
   import { onMount, tick, untrack } from 'svelte';
   import type { SearchHit, Segment } from '../backend';
-  import type { Command } from '../commands';
+  import { COMMAND_GROUPS, type Command } from '../commands';
   import { fuzzyMatch, highlightIndices } from '../search/fuzzy';
   import { rankPages } from '../search/pageSearch';
   import { getAppUi } from '../ui.svelte';
+  import type { PageMeta } from '../workspace/pages';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import Keys from './Keys.svelte';
+  import PageIcon from './PageIcon.svelte';
   import Segments from './Segments.svelte';
 
   interface Props {
@@ -16,8 +19,8 @@
   }
 
   type Row =
-    | { kind: 'page'; key: string; id: string; title: Segment[]; icon: string; path: string }
-    | { kind: 'text'; key: string; id: string; title: string; icon: string; path: string; snippet: Segment[] }
+    | { kind: 'page'; key: string; page: PageMeta; title: Segment[]; path: string }
+    | { kind: 'text'; key: string; page: PageMeta; title: string; path: string; snippet: Segment[] }
     | { kind: 'create'; key: string; title: string }
     | { kind: 'search'; key: string; query: string }
     | { kind: 'command'; key: string; command: Command; title: Segment[] };
@@ -42,15 +45,14 @@
   let term = $derived(commandMode ? query.slice(1).trim() : query.trim());
 
   let groups = $derived.by((): { label: string; rows: Row[] }[] => {
-    if (commandMode) return [{ label: 'Commands', rows: commandRows(term) }];
+    if (commandMode) return commandGroups(term);
     const live = ws.pages.filter((p) => !ws.isTrashed(p.id) && p.id !== (term ? null : ui.currentId));
     const ranked = rankPages(live, term, ui.recent, PAGE_ROWS, displayTitle);
     const pageRows: Row[] = ranked.map(({ page, indices }) => ({
       kind: 'page',
       key: `page:${page.id}`,
-      id: page.id,
+      page,
       title: toSegments(highlightIndices(displayTitle(page), indices)),
-      icon: page.icon,
       path: ws.path(page.id),
     }));
     if (!term) return [{ label: pageRows.length ? 'Recent' : '', rows: pageRows }];
@@ -64,9 +66,8 @@
         return {
           kind: 'text',
           key: `text:${h.pageId}`,
-          id: h.pageId,
+          page,
           title: displayTitle(page),
-          icon: page.icon,
           path: ws.path(h.pageId),
           snippet: h.snippet,
         };
@@ -83,7 +84,13 @@
 
   let rows = $derived(groups.flatMap((g) => g.rows));
 
-  function commandRows(q: string): Row[] {
+  function commandGroups(q: string): { label: string; rows: Row[] }[] {
+    const rows = commandRows(q);
+    if (q) return rows.length ? [{ label: 'Commands', rows }] : [];
+    return COMMAND_GROUPS.map((label) => ({ label, rows: rows.filter((r) => r.command.group === label) })).filter((g) => g.rows.length);
+  }
+
+  function commandRows(q: string): Extract<Row, { kind: 'command' }>[] {
     const scored = commands
       .map((command) => {
         const match = fuzzyMatch(q, command.title);
@@ -160,17 +167,17 @@
     previousFocus?.focus();
   }
 
-  function run(row: Row | undefined) {
+  function run(row: Row | undefined, newTab = false) {
     if (!row) return;
     switch (row.kind) {
       case 'page':
       case 'text':
         onClose();
-        ui.open(row.id);
+        ui.open(row.page.id, { newTab });
         break;
       case 'create':
         onClose();
-        ui.open(ui.createTitled(row.title));
+        ui.open(ui.createTitled(row.title), { newTab });
         break;
       case 'search':
         ui.openSearch(row.query);
@@ -192,7 +199,7 @@
       if (count) active = (active - 1 + count) % count;
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      run(rows[active]);
+      run(rows[active], e.ctrlKey || e.metaKey);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -245,10 +252,10 @@
             class:muted={row.kind === 'create' || row.kind === 'search'}
             onmousedown={(e) => e.preventDefault()}
             onmousemove={() => (active = i)}
-            onclick={() => run(row)}
+            onclick={(e) => run(row, e.ctrlKey || e.metaKey)}
           >
             {#if row.kind === 'page' || row.kind === 'text'}
-              <span class="pal-icon emo" aria-hidden="true">{#if row.icon}{row.icon}{:else}<FileText size={16} />{/if}</span>
+              <PageIcon page={row.page} size={16} />
               <span class="pal-main">
                 <span class="pal-title">{#if row.kind === 'page'}<Segments segments={row.title} />{:else}{row.title}{/if}</span>
                 {#if row.kind === 'text'}<small><Segments segments={row.snippet} /></small>{/if}
@@ -260,11 +267,12 @@
             {:else if row.kind === 'search'}
               <span class="pal-icon" aria-hidden="true"><TextSearch size={16} /></span>
               <span class="pal-main">Search every page for “{row.query}”</span>
-              <kbd class="pal-hint">Ctrl Shift F</kbd>
+              <span class="pal-hint"><Keys combo="Ctrl+Shift+F" /></span>
             {:else}
-              <span class="pal-icon" aria-hidden="true"><SquareTerminal size={16} /></span>
+              {@const Icon = row.command.icon}
+              <span class="pal-icon" aria-hidden="true"><Icon size={16} /></span>
               <span class="pal-main"><span class="pal-title"><Segments segments={row.title} /></span></span>
-              {#if row.command.shortcut}<kbd class="pal-hint">{row.command.shortcut}</kbd>{/if}
+              {#if row.command.shortcut}<span class="pal-hint"><Keys combo={row.command.shortcut} /></span>{/if}
             {/if}
           </button>
         {/each}
@@ -274,12 +282,12 @@
     </div>
 
     <footer class="pal-foot">
-      <span><kbd>↑</kbd><kbd>↓</kbd> Move</span>
-      <span><kbd>Enter</kbd> {commandMode ? 'Run' : 'Open'}</span>
+      <span><kbd><CornerDownLeft size={11} /><span class="visually-hidden">Enter</span></kbd> {commandMode ? 'Run' : 'Open'}</span>
       {#if commandMode}
         <span>Delete <kbd>&gt;</kbd> to find pages</span>
       {:else}
-        <span>Type <kbd>&gt;</kbd> or <kbd>Ctrl Shift P</kbd> for all commands</span>
+        <span><Keys combo="Ctrl+Enter" /> Open in a new tab</span>
+        <span class="to-commands">Type <kbd>&gt;</kbd> for commands</span>
       {/if}
     </footer>
   </div>
@@ -293,47 +301,50 @@
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding: 12vh 16px 16px;
+    padding: 11vh 16px 16px;
     background: var(--scrim);
+    animation: scrim-in var(--dur-fast) var(--ease-out);
   }
 
   .palette {
     display: flex;
     flex-direction: column;
-    width: min(600px, 100%);
-    max-height: min(560px, 76vh);
+    width: min(640px, 100%);
+    max-height: min(580px, 78vh);
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--raised);
     box-shadow: var(--shadow);
     font-size: var(--text-md);
+    animation: dialog-in var(--dur) var(--ease-out);
   }
 
   .pal-input {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 12px 16px;
+    gap: 12px;
+    padding: 0 18px;
     border-bottom: 1px solid var(--line);
   }
 
   .pal-input :global(svg) {
     flex: none;
-    color: var(--muted);
+    color: var(--accent);
   }
 
   .pal-input input {
     flex: 1;
     min-width: 0;
+    height: 54px;
     border: 0;
     outline: none;
     background: none;
-    font-size: var(--text-lg);
+    font-size: 17px;
   }
 
   .pal-input input::placeholder {
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .pal-list {
@@ -342,27 +353,27 @@
     flex-direction: column;
     gap: 1px;
     min-height: 0;
-    padding: 6px;
+    padding: 6px 8px 8px;
     overflow-y: auto;
+    scroll-padding: 34px 0 8px;
   }
 
   .pal-group {
-    padding: 8px 10px 4px;
+    padding: 12px 10px 4px;
     color: var(--muted);
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 
   .pal-row {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 10px;
-    min-height: 36px;
+    gap: 12px;
+    min-height: 38px;
     padding: 6px 10px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-item);
     background: none;
     text-align: left;
   }
@@ -371,8 +382,8 @@
     background: var(--accent-soft);
   }
 
-  .pal-row.muted {
-    color: var(--muted);
+  .pal-row[aria-selected='true'] :global(:is(.pal-icon, .page-glyph)) {
+    color: var(--accent);
   }
 
   .pal-row.muted .pal-icon {
@@ -383,12 +394,8 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 20px;
+    width: 18px;
     color: var(--muted);
-  }
-
-  .emo {
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
   }
 
   .pal-main {
@@ -430,20 +437,21 @@
   }
 
   .pal-hint {
+    display: inline-flex;
     flex: none;
   }
 
   .pal-empty {
     margin: 0;
-    padding: 14px 10px;
+    padding: 18px 10px;
     color: var(--muted);
   }
 
   .pal-foot {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 16px;
-    padding: 9px 16px;
+    gap: 6px 18px;
+    padding: 10px 18px;
     border-top: 1px solid var(--line);
     color: var(--muted);
     font-size: var(--text-sm);
@@ -452,7 +460,22 @@
   .pal-foot span {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
+  }
+
+  .pal-foot span :global(.keys) {
+    gap: 2px;
+  }
+
+  .pal-foot kbd {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    min-height: 19px;
+  }
+
+  .to-commands {
+    margin-left: auto;
   }
 
   @media (max-width: 760px) {
@@ -463,7 +486,7 @@
     .pal-path,
     .pal-hint,
     .esc,
-    .pal-foot span:nth-child(3) {
+    .pal-foot span:nth-child(2) {
       display: none;
     }
   }

@@ -52,6 +52,7 @@
   import { IMAGE_TYPES, type ImageAttrs } from './image';
   import type { LinkItem, PageDirectory } from './pageLink';
   import { highlightIndices } from '../search/fuzzy';
+  import { outlineOf, type Heading } from './outline';
   import { slashItems, templateItems, type SlashIcon, type SlashItem, type TemplateRef } from './slash';
   import { templateVarsKey } from './templateVars';
   import { placeAt } from '../floating';
@@ -72,6 +73,7 @@
     editable: boolean;
     presence?: Presence | null;
     onExitTop?: () => void;
+    onOutline?: (headings: Heading[]) => void;
   }
 
   let {
@@ -88,6 +90,7 @@
     editable,
     presence = null,
     onExitTop,
+    onOutline,
   }: Props = $props();
   const contexts = getAllContexts();
 
@@ -104,6 +107,8 @@
 
   let tick = $state(0);
   let notice = $state<string | null>(null);
+  const OUTLINE_DELAY_MS = 200;
+  let outlineTimer: ReturnType<typeof setTimeout> | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
   let slash = $state<Menu<SlashItem> | null>(null);
@@ -352,9 +357,15 @@
           return true;
         },
       },
-      onTransaction: () => tick++,
+      onTransaction: ({ transaction }) => {
+        tick++;
+        if (!transaction.docChanged) return;
+        clearTimeout(outlineTimer);
+        outlineTimer = setTimeout(() => onOutline?.(outlineOf(ed.state.doc)), OUTLINE_DELAY_MS);
+      },
     });
     editor = ed;
+    onOutline?.(outlineOf(ed.state.doc));
     const stopReady = backend.onAttachmentReady((id) => {
       for (const img of host.querySelectorAll<HTMLImageElement>(`img[data-attachment="${CSS.escape(id)}"]`)) {
         img.src = `${backend.attachmentUrl(id)}?r=${Date.now()}`;
@@ -365,6 +376,7 @@
 
   onDestroy(() => {
     clearTimeout(noticeTimer);
+    clearTimeout(outlineTimer);
     editor?.destroy();
   });
 
@@ -450,6 +462,18 @@
     if (!editor) return;
     editor.view.focus();
     editor.commands.focus('end');
+  }
+
+  export function elementAt(pos: number): HTMLElement | null {
+    if (!editor || editor.isDestroyed || pos >= editor.state.doc.content.size) return null;
+    const dom = editor.view.nodeDOM(pos);
+    return dom instanceof HTMLElement ? dom : null;
+  }
+
+  export function goTo(pos: number) {
+    elementAt(pos)?.scrollIntoView({ block: 'start' });
+    editor?.commands.setTextSelection(pos + 1);
+    editor?.view.focus();
   }
 
   export function revealTask(position: number) {

@@ -121,7 +121,7 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 **Goal:** agree on the look before writing any app UI.
 - [x] Build **3 static HTML/CSS mockups** in `design/mockups/`. Each has light and dark modes, and they are also published as private shareable pages for easy viewing.
   - **A: "Paper":** warm off-white background, serif page titles (Newsreader), Source Sans 3 body text, wide margins, quiet sidebar.
-  - **B: "Graphite":** cool neutral grays, crisp Geist type, one accent color, dark-first. **The default.**
+  - **B: "Graphite":** cool neutral grays, crisp Geist type, one accent color, dark-first. **The default.** (Mona Sans since 2026-12-24.)
   - **C: "Soft":** lightly tinted sidebar, rounded surfaces, Figtree type, gentle pastel accents for tags and status.
 - [x] Each mockup shows 4 screens:
   1. sidebar + page editor (headings, a checklist, a callout, a code block, a `[[link]]`)
@@ -139,7 +139,7 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 ### Phase 1: Foundations
 **Goal:** an empty but real app that builds on Linux and Windows.
 - [x] Set up the cargo workspace with the crates above, the Tauri 2 app and the Svelte/Vite `ui/`.
-- [x] Bundle fonts locally with Fontsource packages so the app works offline: Geist, Geist Mono, Newsreader, Source Sans 3, Figtree, JetBrains Mono (all OFL). Never load fonts from a CDN.
+- [x] Bundle fonts locally with Fontsource packages so the app works offline: Mona Sans, Geist Mono, Newsreader, Source Sans 3, Figtree, JetBrains Mono (all OFL). Never load fonts from a CDN.
 - [x] Choose a license before the first public push. **Chosen: AGPL-3.0-or-later.**
 - [x] Add `folio-core` storage:
   - SQLite open and migrations
@@ -506,6 +506,12 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-10-02 | Install scripts are release assets, fetched from `releases/latest/download/` | Each script matches the release it installs, and the one-line commands never change |
 | 2026-10-02 | On Windows the server runs as a SYSTEM scheduled task at boot, not a Windows service | A service needs the program to speak the service control protocol; a scheduled task runs the same binary unchanged, restarts it after a crash, and needs no window |
 | 2026-10-02 | The Linux app script installs the .deb on Debian-based systems and the AppImage elsewhere | The .deb pulls in WebKit and needs no FUSE 2, which recent Ubuntu lacks. The AppImage needs no root on everything else |
-| 2026-10-11 | The block holding the caret is forced to render only in Chromium (`needsCaretBlock` in `caretBlock.ts`) | WebKitGTK 2.50, which the AppImage bundles and Ubuntu LTS ships, hangs and then aborts when Enter moves that override from one block to the next. The caret problem the override fixes was only ever seen in Chromium, and WebKit 2.54 handles the override fine |
+| 2026-10-11 | The block holding the caret is forced to render only in Chromium (`isChromium` in `engine.ts`) | WebKitGTK 2.50, which the AppImage bundles and Ubuntu LTS ships, hangs and then aborts when Enter moves that override from one block to the next. The caret problem the override fixes was only ever seen in Chromium, and WebKit 2.54 handles the override fine |
 | 2026-12-24 | Indexing and compaction run in 100ms slices, newest docs first, and one doc that can't be read no longer stops the rest. The mirror and folder import take the `DocHub` lock for a few pages at a time | Rebuilding the index or writing the first mirror of a large workspace held the lock that typing needs, which froze the editor |
 | 2026-12-24 | The server stops reading from a client while half of its outbox is unsent. Only other people's edits can overflow the outbox and disconnect it | A client asks for every doc at once when it connects. On a slow link the answers overflowed the outbox, so it was disconnected before its first sync finished, every time |
+| 2026-12-24 | Visual update: the app is a desk (sidebar and tab strip) with the page as a sheet on it. The three styles keep their names and characters. Graphite moves from near-black with periwinkle to real graphite grays with a drafting-pencil blue, and from Geist to Mona Sans, whose wide cut is used for titles | You asked for a new look. One idea carries all three styles, and the active tab, the active sidebar row and the page share one color, so where you are is always clear |
+| 2026-12-24 | Svelte 5 and Vite stay | You offered a different front end. Both are current, the app starts with 10,000 pages in about half a second, and a rewrite would have risked the editor and sync for no visible gain |
+| 2026-12-24 | Tabs, each with its own back and forward history, and a Start page in new tabs | There was no way back after following a link. Pages still open in place, so tabs can be ignored by anyone who doesn't want them |
+| 2026-12-24 | One labeled **New** menu replaces the three icon buttons next to Pages. Settings is a window with sections instead of a long side panel | The icons needed a tooltip to understand. Settings had grown to seven groups in a 340px column |
+| 2026-12-24 | The Chromium check (`isChromium`) also matches headless Chrome | The end-to-end tests ran without the caret fix that ships, and lost the caret when a key came right after Enter |
+| 2026-12-24 | `content-visibility: auto` is used only in Chromium | WebKitGTK 2.54 left new blocks blank in the Linux app, and a key on a 5,000-paragraph page took about 80 ms with it and 21 ms without |

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { FileText, Plus } from '@lucide/svelte';
+  import { Plus } from '@lucide/svelte';
+  import PageIcon from '../components/PageIcon.svelte';
   import { tick } from 'svelte';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
@@ -206,7 +207,7 @@
               }}
             >
               <span class="card-title" class:untitled={!page?.title.trim()}>
-                {#if page?.icon}<span class="emo">{page.icon}</span>{:else}<FileText size={14} />{/if}
+                <PageIcon {page} size={14} />
                 {displayTitle(page)}
               </span>
               {#each shown as p (p.id)}
@@ -346,17 +347,8 @@
     overflow-wrap: anywhere;
   }
 
-  .card-title :global(svg) {
-    flex: none;
-    color: var(--muted);
-  }
-
   .card-title.untitled {
     color: var(--muted);
-  }
-
-  .emo {
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
   }
 
   .meta {

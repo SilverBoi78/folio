@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { FileText, RotateCcw, Trash, X } from '@lucide/svelte';
+  import { RotateCcw, Trash, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { placeAt } from '../floating';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import PageIcon from './PageIcon.svelte';
 
   interface Props {
     anchor: HTMLElement;
@@ -75,7 +76,7 @@
               onClose();
             }}
           >
-            <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else}<FileText size={15} />{/if}</span>
+            <PageIcon {page} />
             <span class="title">{displayTitle(page)}</span>
             <small>{when(page.trashedAt ?? 0)}</small>
           </button>
@@ -130,6 +131,7 @@
     background: var(--raised);
     box-shadow: var(--shadow);
     font-size: var(--text-ui);
+    animation: menu-in var(--dur-fast) var(--ease-out);
   }
 
   header {
@@ -176,14 +178,6 @@
     border: 0;
     background: none;
     text-align: left;
-  }
-
-  .icon {
-    display: grid;
-    place-items: center;
-    width: 18px;
-    color: var(--muted);
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
   }
 
   .title {

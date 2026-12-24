@@ -4,7 +4,8 @@ const tree = (page: Page) => page.getByRole('tree', { name: 'Pages' });
 const rowNames = (page: Page) => page.locator('[data-row] .title-text');
 
 async function newDatabase(page: Page, title: string) {
-  await page.getByRole('button', { name: 'New database' }).click();
+  await page.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('dialog', { name: 'New' }).getByRole('button', { name: /Database/ }).click();
   const titleBox = page.getByRole('textbox', { name: 'Page title' });
   await expect(titleBox).toBeFocused();
   await titleBox.fill(title);

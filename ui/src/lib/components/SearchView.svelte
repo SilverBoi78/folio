@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { FileText, Search } from '@lucide/svelte';
+  import { Search } from '@lucide/svelte';
   import { onMount, tick } from 'svelte';
   import type { SearchHit } from '../backend';
   import { message } from '../errors';
   import { highlightTerms } from '../search/fuzzy';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import Keys from './Keys.svelte';
+  import PageIcon from './PageIcon.svelte';
   import Segments from './Segments.svelte';
 
   const LIMIT = 100;
@@ -84,7 +86,7 @@
   }
 
   function close() {
-    ui.searchQuery = null;
+    ui.closeSearch();
     tick().then(() => document.querySelector<HTMLElement>('.page [aria-label="Page content"]')?.focus());
   }
 </script>
@@ -97,7 +99,7 @@
       <input
         bind:this={input}
         value={query}
-        oninput={(e) => (ui.searchQuery = e.currentTarget.value)}
+        oninput={(e) => ui.openSearch(e.currentTarget.value)}
         onkeydown={onInputKeydown}
         type="search"
         placeholder="Search the text of every page"
@@ -112,7 +114,7 @@
       <p class="note error" role="alert">Search didn't work: {failed}</p>
     {:else if !query.trim()}
       <p class="note">Finds words anywhere in your pages, including the start of words: <b>gard</b> finds “garden”.</p>
-      <p class="note faint">To jump to a page by its title, press <kbd>Ctrl</kbd> <kbd>K</kbd> from anywhere.</p>
+      <p class="note">To jump to a page by its title, press <Keys combo="Ctrl+K" /> from anywhere.</p>
     {:else if searched !== null}
       <p class="note" role="status">
         {#if shown.length}{shown.length === LIMIT ? `The first ${LIMIT}` : shown.length}
@@ -129,7 +131,7 @@
           <li>
             <button type="button" onclick={() => ui.open(hit.pageId)}>
               <span class="title">
-                <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else}<FileText size={15} />{/if}</span>
+                <PageIcon {page} />
                 {#each highlightTerms(displayTitle(page), searched ?? '') as part, i (i)}{#if part.hit}<mark
                       >{part.text}</mark
                     >{:else}{part.text}{/if}{/each}
@@ -161,6 +163,7 @@
     margin: 0 0 var(--space-4);
     font-family: var(--font-title);
     font-size: calc(var(--title-size) * 0.8);
+    font-stretch: var(--title-stretch);
     font-weight: var(--title-weight);
     letter-spacing: var(--title-track);
   }
@@ -169,9 +172,9 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 0 12px;
+    padding: 0 14px;
     border: 1px solid var(--line);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     background: var(--raised);
   }
 
@@ -187,7 +190,7 @@
   input {
     flex: 1;
     min-width: 0;
-    min-height: 42px;
+    min-height: 46px;
     border: 0;
     outline: none;
     background: none;
@@ -200,10 +203,6 @@
 
   .note {
     margin: var(--space-4) 0 0;
-    color: var(--muted);
-  }
-
-  .faint {
     color: var(--muted);
   }
 
@@ -245,8 +244,8 @@
 
   .title {
     display: flex;
-    align-items: baseline;
-    gap: 6px;
+    align-items: center;
+    gap: 7px;
     min-width: 0;
     font-size: var(--text-md);
     font-weight: 600;
@@ -259,15 +258,6 @@
     font-weight: 400;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-
-  .icon {
-    display: inline-grid;
-    place-items: center;
-    align-self: center;
-    width: 18px;
-    color: var(--muted);
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
   }
 
   .snippet {

@@ -102,17 +102,32 @@ if a damaged copy is found.
 `App.svelte` asks `Folio` for the workspaces and opens one as a `Workspace`
 (`ui/src/lib/workspace/workspace.svelte.ts`). That class holds the meta doc and derives the page
 list, the tree, trash, templates and daily notes from it. `AppUi` (`ui/src/lib/ui.svelte.ts`) holds
-what's on screen: the current page, expanded rows, menus and dialogs. Switching workspaces remounts
+what's on screen: the open tabs, expanded rows, menus and dialogs. Switching workspaces remounts
 `Shell.svelte` with a new `Workspace`, so nothing from one workspace can be written to another.
+
+Where you are is a `Place`: a page, a search or the Tasks view. `Tabs` (`ui/src/lib/tabs.svelte.ts`)
+keeps a list of tabs, each with its current place and its own back and forward history. `AppUi` reads the
+current page, the search query and the Tasks view from the active tab, so every way of moving around
+goes through one path. A tab with no page shows `StartView.svelte`. The pages of the open tabs are kept in
+`localStorage` per workspace.
+
+Every command is an entry in `commands.ts` with a group and an icon. The palette shows them by group until
+you type, then ranks them.
+
+Styles are only values: `tokens.css` sets the same variables for each style and theme. `--side` is the
+desk (sidebar and tab strip), `--bg` is the sheet the page is on, and the active tab and sidebar row take
+the sheet's color. `ui/e2e/contrast.spec.ts` checks the text colors on each surface in every combination.
 
 The sidebar's page list is virtualized (`PageTree.svelte`): it renders only the rows near the
 viewport, so a workspace with 10,000 pages starts as fast as one with ten. It is a single ARIA
 `tree` with one tab stop and arrow-key navigation.
 
-Long pages stay fast because top-level blocks use `content-visibility: auto`, so the browser skips
-layout and painting for blocks that are off screen. In Chromium the block holding the caret is always
-rendered (`caretBlock.ts`), because Chromium can't place the caret in a block it hasn't laid out yet.
-WebKitGTK 2.50 crashes when that override moves between blocks, so WebKit goes without it.
+In Chromium, long pages and tables stay fast because top-level blocks and rows use
+`content-visibility: auto`, so the browser skips layout and painting for what is off screen. The block
+holding the caret is always rendered (`caretBlock.ts`), because Chromium can't place the caret in a
+block it hasn't laid out yet. WebKit goes without both: WebKitGTK 2.54 leaves new blocks blank with
+`content-visibility: auto`, and types faster on long pages without it. `main.ts` marks the root element
+with `skips-offscreen` in Chromium, and the styles depend on that class.
 
 ## Sync
 

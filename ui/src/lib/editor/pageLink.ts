@@ -13,7 +13,7 @@ export interface PageDirectory {
   lookup(id: string): PageRef;
   findByTitle(title: string): string | null;
   subscribe(listener: () => void): () => void;
-  open(id: string): void;
+  open(id: string, newTab?: boolean): void;
 }
 
 export interface PageLinkOptions {
@@ -146,7 +146,7 @@ export const PageLink = Node.create<PageLinkOptions>({
       dom.addEventListener('mousedown', (e) => e.preventDefault());
       dom.addEventListener('click', (e) => {
         e.preventDefault();
-        if (!refOf(pages, pageId).missing) pages?.open(pageId);
+        if (!refOf(pages, pageId).missing) pages?.open(pageId, e.ctrlKey || e.metaKey);
       });
 
       return {

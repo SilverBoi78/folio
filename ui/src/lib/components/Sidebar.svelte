@@ -6,11 +6,8 @@
     Cloud,
     CloudOff,
     Eye,
-    Database,
-    FileText,
     Hash,
     HardDrive,
-    LayoutTemplate,
     ListChecks,
     PanelLeftClose,
     Plus,
@@ -24,7 +21,9 @@
   import { describeSync } from '../sync/status';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
-  import TemplateMenu from './TemplateMenu.svelte';
+  import Keys from './Keys.svelte';
+  import NewMenu from './NewMenu.svelte';
+  import PageIcon from './PageIcon.svelte';
   import PageTree from './PageTree.svelte';
   import WorkspaceMenu from './WorkspaceMenu.svelte';
 
@@ -44,12 +43,12 @@
   let ws = $derived(ui.workspace);
   let rootDrop = $state(false);
   let tagsOpen = $state(readTagsOpen());
-  let templateAnchor = $state<HTMLElement | null>(null);
+  let newAnchor = $state<HTMLElement | null>(null);
   let scrollEl = $state<HTMLElement>();
   let switcherAnchor = $state<HTMLElement | null>(null);
   let sync = $derived(describeSync(ws.syncStatus));
   let here = $derived(ws.collaborators);
-  let journalOpen = $derived(!!ui.currentId && !ui.tasksOpen && ui.searchQuery === null && ui.workspace.dailyNotes.get(today()) === ui.currentId);
+  let journalOpen = $derived(!!ui.shownPage && ui.workspace.dailyNotes.get(today()) === ui.shownPage);
   let tagged = $derived(ui.taggedPages.map((id) => ws.byId.get(id)).filter((p) => p !== undefined));
 
   function toggleTags() {
@@ -98,10 +97,10 @@
   </div>
 
   <button class="item search-item" aria-haspopup="dialog" onclick={() => (ui.palette = 'pages')}>
-    <Search size={16} />Search<kbd>Ctrl K</kbd>
+    <Search size={16} />Search<Keys combo="Ctrl+K" />
   </button>
   <button class="item" class:active={journalOpen} title="Open today’s daily note" onclick={() => ui.openDaily()}>
-    <CalendarDays size={16} />Today<kbd>Ctrl J</kbd>
+    <CalendarDays size={16} />Today<Keys combo="Ctrl+J" />
   </button>
   <button class="item" class:active={ui.tasksOpen} aria-current={ui.tasksOpen ? 'page' : undefined} onclick={() => ui.openTasks()}>
     <ListChecks size={16} />Tasks
@@ -122,17 +121,11 @@
               <li>
                 <button
                   class="item"
-                  class:active={ui.currentId === page.id}
-                  aria-current={ui.currentId === page.id ? 'page' : undefined}
-                  onclick={() => ui.open(page.id)}
+                  class:active={ui.shownPage === page.id}
+                  aria-current={ui.shownPage === page.id ? 'page' : undefined}
+                  onclick={(e) => ui.open(page.id, { newTab: e.ctrlKey || e.metaKey })}
                 >
-                  <span class="icon" aria-hidden="true"
-                    >{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else if page.kind === 'template'}<LayoutTemplate
-                        size={15}
-                      />{:else}<FileText
-                        size={15}
-                      />{/if}</span
-                  >
+                  <PageIcon {page} />
                   <span class="title">{displayTitle(page)}</span>
                 </button>
               </li>
@@ -145,22 +138,15 @@
     {:else}
       <div class="section">
         <span>Pages</span>
-        {#if ws.canEdit}<span class="section-actions">
+        {#if ws.canEdit}
           <button
-            class="section-btn"
-            aria-label="New from template"
-            title="New page from a template"
+            class="new"
             aria-haspopup="dialog"
-            aria-expanded={!!templateAnchor}
-            onclick={(e) => (templateAnchor = e.currentTarget)}><LayoutTemplate size={14} /></button
+            aria-expanded={!!newAnchor}
+            title="New page, database or copy of a template"
+            onclick={(e) => (newAnchor = e.currentTarget)}><Plus size={14} />New<ChevronDown size={13} /></button
           >
-          <button class="section-btn" aria-label="New database" title="New database (a table or board)" onclick={() => ui.newDatabase()}
-            ><Database size={14} /></button
-          >
-          <button class="section-btn" aria-label="New page" title="New page (Ctrl+N)" onclick={() => ui.newPage()}
-            ><Plus size={15} /></button
-          >
-        </span>{/if}
+        {/if}
       </div>
 
       <nav class="pages" aria-label="Pages">
@@ -253,8 +239,8 @@
   </div>
 </aside>
 
-{#if templateAnchor}
-  <TemplateMenu anchor={templateAnchor} onClose={() => (templateAnchor = null)} />
+{#if newAnchor}
+  <NewMenu anchor={newAnchor} onClose={() => (newAnchor = null)} />
 {/if}
 {#if switcherAnchor}
   <WorkspaceMenu anchor={switcherAnchor} onClose={() => (switcherAnchor = null)} />
@@ -267,10 +253,12 @@
     gap: 1px;
     min-width: 0;
     min-height: 0;
-    padding: 10px 8px;
+    padding: 8px;
     background: var(--side);
-    border-right: 1px solid var(--line);
     font-size: var(--side-size);
+    --hover: var(--side-hover);
+    --active-bg: var(--bg);
+    --active-fg: var(--fg);
   }
 
   .sidebar.drawer {
@@ -278,6 +266,7 @@
     inset: 0 auto 0 0;
     z-index: 20;
     width: min(300px, 85vw);
+    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
     box-shadow: var(--shadow);
     animation: slide-in var(--dur) var(--ease);
   }
@@ -291,8 +280,8 @@
   .workspace-row {
     display: flex;
     align-items: center;
-    gap: 4px;
-    margin-bottom: 6px;
+    gap: 2px;
+    margin-bottom: 8px;
   }
 
   .workspace {
@@ -354,10 +343,10 @@
     flex: none;
     width: 28px;
     height: 28px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     background: var(--accent);
     color: var(--accent-fg);
-    font-weight: 700;
+    font-weight: 750;
     font-size: 14px;
   }
 
@@ -388,16 +377,32 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 4px 4px 8px;
+    min-height: 38px;
+    padding: 8px 2px 4px 8px;
     color: var(--muted);
     font-size: var(--text-sm);
     font-weight: 600;
     letter-spacing: 0.02em;
   }
 
-  .section-actions {
-    display: flex;
-    gap: 2px;
+  .new {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 26px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+
+  .new:hover,
+  .new[aria-expanded='true'] {
+    background: var(--side-hover);
+    color: var(--fg);
   }
 
   .section-btn {
@@ -423,19 +428,33 @@
     overflow-y: auto;
   }
 
-  .search-item {
+  .item.search-item {
+    min-height: 34px;
+    margin-bottom: 6px;
+    border: 1px solid color-mix(in srgb, var(--muted) 26%, transparent);
+    background: color-mix(in srgb, var(--bg) 55%, var(--side));
     color: var(--muted);
+  }
+
+  .item.search-item:hover {
+    border-color: color-mix(in srgb, var(--muted) 55%, transparent);
+    color: var(--fg);
   }
 
   .item.active {
     background: var(--active-bg);
     color: var(--active-fg);
+    font-weight: 600;
+    box-shadow: var(--row-shadow);
   }
 
-  .item kbd {
+  .item.active > :global(svg) {
+    color: var(--accent);
+  }
+
+  .item > :global(.keys) {
     margin-left: auto;
   }
-
 
   .filter {
     display: flex;
@@ -464,15 +483,6 @@
   .flat .item[aria-pressed='true'] {
     background: var(--active-bg);
     color: var(--active-fg);
-  }
-
-  .icon {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 18px;
-    color: var(--muted);
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
   }
 
   .title {
@@ -524,10 +534,10 @@
   }
 
   .footer {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    padding-top: 10px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding-top: 8px;
   }
 
   .item {

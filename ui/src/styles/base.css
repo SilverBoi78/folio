@@ -49,13 +49,15 @@ button {
 }
 
 kbd {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  padding: 1px 5px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--raised);
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--muted) 28%, transparent);
+  border-radius: 4px;
   color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 17px;
 }
 
 .icon-btn {
@@ -93,14 +95,35 @@ kbd {
   flex-direction: column;
   gap: 1px;
   min-width: 220px;
-  max-height: min(340px, 60vh);
-  padding: 4px;
+  max-height: min(380px, 60vh);
+  padding: 5px;
   overflow-y: auto;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--raised);
   box-shadow: var(--shadow);
   font-size: var(--text-ui);
+  animation: menu-in var(--dur-fast) var(--ease-out);
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
 }
 
 .menu button {
@@ -134,7 +157,7 @@ kbd {
   flex: none;
 }
 
-.menu kbd {
+.menu .keys {
   margin-left: auto;
 }
 
@@ -192,6 +215,8 @@ kbd {
 
   .sidebar,
   .topbar,
+  .strip,
+  .resizer,
   .drawer-scrim,
   .backlinks,
   .banner,
@@ -212,9 +237,14 @@ kbd {
   }
 
   .main,
+  .sheet,
   .scroll {
     display: block;
+    margin: 0 !important;
     overflow: visible !important;
+    border-radius: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
   }
 
   .page {

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { FileText } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import type { Backlink } from '../backend';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import PageIcon from './PageIcon.svelte';
   import Segments from './Segments.svelte';
 
   interface Props {
@@ -42,7 +42,7 @@
       {@const trail = ws.ancestors(link.pageId)}
       <button type="button" class="bl" onclick={() => ui.open(link.pageId)}>
         <span class="bl-title">
-          <span class="icon" aria-hidden="true">{#if page.icon}{page.icon}{:else}<FileText size={15} />{/if}</span>
+          <PageIcon {page} />
           {#each trail as a (a.id)}<span class="crumb">{displayTitle(a)} ›</span>{/each}
           {displayTitle(page)}
         </span>
@@ -100,14 +100,6 @@
   .crumb {
     color: var(--muted);
     font-weight: 400;
-  }
-
-  .icon {
-    display: inline-grid;
-    place-items: center;
-    width: 18px;
-    color: var(--muted);
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
   }
 
   .bl-snip {

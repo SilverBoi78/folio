@@ -41,9 +41,9 @@ test('first launch opens a welcome page, with starter templates', async ({ page 
   await expect(page.getByRole('tab', { name: /To do/ })).toContainText('3');
   await expect(page.getByRole('region', { name: 'Welcome to Folio' }).getByRole('listitem')).toHaveCount(3);
 
-  await page.getByRole('button', { name: 'New from template' }).click();
-  const menu = page.getByRole('dialog', { name: 'New from template' });
-  await expect(menu.getByRole('button')).toHaveText([/Meeting \{\{date\}\}$/, /Project brief$/, /Weekly review \{\{date\}\}$/]);
+  await sidebar(page).getByRole('button', { name: 'New', exact: true }).click();
+  const menu = page.getByRole('dialog', { name: 'New' });
+  await expect(menu.getByRole('button')).toHaveText([/Page/, /Database/, /Meeting \{\{date\}\}$/, /Project brief$/, /Weekly review \{\{date\}\}$/]);
   await menu.getByRole('button', { name: /Meeting/ }).click();
   await expect(title(page)).toHaveValue('Meeting 2026-10-01');
   await expect(editor(page)).toContainText('When: 2026-10-01 at 09:30');
@@ -149,8 +149,8 @@ test('a page becomes a template, used from the sidebar and from /', async ({ pag
   await expect(page.getByRole('note')).toContainText('This page is a template');
   await expect(editor(page).locator('.template-var')).toHaveText('{{title}}');
 
-  await page.getByRole('button', { name: 'New from template' }).click();
-  await page.getByRole('dialog', { name: 'New from template' }).getByRole('button', { name: /Standup \{\{date\}\}/ }).click();
+  await sidebar(page).getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('dialog', { name: 'New' }).getByRole('button', { name: /Standup \{\{date\}\}/ }).click();
   await expect(title(page)).toHaveValue('Standup 2026-10-01');
   await expect(editor(page)).toHaveText('Notes for Standup 2026-10-01');
   await expect(page.getByRole('note')).toBeHidden();
@@ -167,6 +167,6 @@ test('a page becomes a template, used from the sidebar and from /', async ({ pag
   await tree(page).getByRole('treeitem', { name: /^Standup \{\{date\}\}/ }).click();
   await page.getByRole('note').getByRole('button', { name: 'Stop using as template' }).click();
   await expect(page.getByRole('note')).toBeHidden();
-  await page.getByRole('button', { name: 'New from template' }).click();
-  await expect(page.getByRole('dialog', { name: 'New from template' })).toContainText('No templates yet');
+  await sidebar(page).getByRole('button', { name: 'New', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'New' })).toContainText('No templates yet');
 });

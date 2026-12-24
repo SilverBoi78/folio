@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 const STYLES = ['graphite', 'paper', 'soft'];
 const THEMES = ['dark', 'light'];
 const ACCENTS = ['default', 'blue', 'violet', 'green', 'teal', 'orange', 'rose'];
-const SURFACES = ['bg', 'side', 'raised', 'hover', 'callout'];
+const SURFACES = ['bg', 'side', 'raised', 'hover', 'side-hover', 'callout'];
 const TAGS = ['green', 'amber', 'blue', 'rose'];
 
 type Pair = [fg: string, bg: string, min: number];
@@ -17,6 +17,9 @@ const PAIRS: Pair[] = [
   ['accent', 'bg', 3],
   ['accent', 'side', 3],
   ['accent', 'raised', 3],
+  ['accent', 'accent-soft', 3],
+  ['fg', 'accent-soft', 4.5],
+  ['muted', 'accent-soft', 4.5],
   ['code-fg', 'code-bg', 4.5],
   ['code-dim', 'code-bg', 4.5],
   ['code-hi', 'code-bg', 4.5],

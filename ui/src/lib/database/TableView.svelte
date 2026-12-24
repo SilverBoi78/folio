@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { ArrowDownWideNarrow, ArrowUpNarrowWide, FileText, Maximize2, Plus } from '@lucide/svelte';
+  import { ArrowDownWideNarrow, ArrowUpNarrowWide, Maximize2, Plus } from '@lucide/svelte';
   import { tick } from 'svelte';
+  import PageIcon from '../components/PageIcon.svelte';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import type { DatabaseModel } from './model.svelte';
@@ -200,7 +201,7 @@
             onblur={commitTitle}
           />
         {:else}
-          <span class="row-icon" aria-hidden="true">{#if page?.icon}{page.icon}{:else}<FileText size={14} />{/if}</span>
+          <PageIcon {page} size={14} />
           <button
             class="title-text"
             class:untitled={!page?.title.trim()}
@@ -265,6 +266,9 @@
     grid-template-columns: var(--cols);
     min-height: 33px;
     border-bottom: 1px solid var(--line);
+  }
+
+  :global(.skips-offscreen) .tr:not(.head) {
     content-visibility: auto;
     contain-intrinsic-size: auto 33px;
   }
@@ -275,7 +279,6 @@
     z-index: 2;
     background: var(--bg);
     color: var(--muted);
-    content-visibility: visible;
   }
 
   .th,
@@ -366,15 +369,6 @@
   .title-cell {
     gap: 4px;
     padding-left: 8px;
-  }
-
-  .row-icon {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 18px;
-    color: var(--muted);
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
   }
 
   .title-text {

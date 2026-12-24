@@ -105,7 +105,7 @@
   }
 </script>
 
-<Modal title={ws.shared ? `Share “${ws.info.name}”` : 'Share'} {onClose} wide>
+<Modal title={ws.shared ? `Share “${ws.info.name}”` : 'Share'} {onClose} size="medium">
   {#if !ws.shared || !folio}
     <p>The notes in <b>{ws.info.name}</b> stay on this device and never sync. To work with other people, make a shared workspace on a Folio server.</p>
     <div class="actions">
@@ -196,8 +196,6 @@
     color: var(--muted);
     font-size: var(--text-xs);
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 
   .row {

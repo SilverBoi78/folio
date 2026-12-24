@@ -2,6 +2,7 @@
   import {
     ArrowDown,
     ArrowUp,
+    AppWindow,
     Database,
     FileCode,
     FileDown,
@@ -20,6 +21,7 @@
   import { placeAt } from '../floating';
   import { getAppUi, READ_ONLY_ACTIONS, type PageAction } from '../ui.svelte';
   import { databaseOf } from '../workspace/pages';
+  import Keys from './Keys.svelte';
   import { stepTarget } from './tree';
 
   interface Props {
@@ -50,7 +52,9 @@
     const tree = ui.workspace.tree;
     const can = (step: 'up' | 'down' | 'indent' | 'outdent') => stepTarget(tree, pageId, step) !== null;
     const isDatabase = ui.workspace.byId.get(pageId)?.kind === 'database';
-    const list: Item[] = [{ action: 'add-subpage', label: isDatabase ? 'Add a row' : 'Add a page inside', icon: FilePlus }];
+    const list: Item[] = [];
+    if (pageId !== ui.shownPage) list.push({ action: 'open-in-new-tab', label: 'Open in new tab', icon: AppWindow, hint: 'Ctrl+Click' });
+    list.push({ action: 'add-subpage', label: isDatabase ? 'Add a row' : 'Add a page inside', icon: FilePlus });
     if (!isDatabase) list.push({ action: 'add-database', label: 'Add a database inside', icon: Database });
     if (inTree) list.push({ action: 'rename', label: 'Rename', icon: SquarePen, hint: 'F2' });
     list.push({ action: 'icon', label: 'Change icon', icon: SmilePlus });
@@ -109,7 +113,7 @@
   {#each items as item (item.action)}
     <button type="button" role="menuitem" class:danger={item.danger} onclick={() => ui.run(item.action, pageId, anchor)}>
       <item.icon size={15} />{item.label}
-      {#if item.hint}<kbd>{item.hint}</kbd>{/if}
+      {#if item.hint}<Keys combo={item.hint} />{/if}
     </button>
   {/each}
 </div>

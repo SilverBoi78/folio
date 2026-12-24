@@ -5,6 +5,7 @@
   import DatabaseView from '../database/DatabaseView.svelte';
   import RowProperties from '../database/RowProperties.svelte';
   import Editor from '../editor/Editor.svelte';
+  import type { Heading } from '../editor/outline';
   import type { LinkItem, PageDirectory } from '../editor/pageLink';
   import { message } from '../errors';
   import { rankPages } from '../search/pageSearch';
@@ -16,6 +17,7 @@
   import { displayTitle } from '../workspace/workspace.svelte';
   import Backlinks from './Backlinks.svelte';
   import DayBar from './DayBar.svelte';
+  import Outline from './Outline.svelte';
 
   interface Props {
     pageId: string;
@@ -36,6 +38,11 @@
   let editor = $state<ReturnType<typeof Editor>>();
   let editorFocusPending = $state(false);
   let typedAhead = '';
+  let headings = $state.raw<Heading[]>([]);
+  let scrollEl = $state<HTMLElement>();
+  let headEl = $state<HTMLElement>();
+  // svelte-ignore state_referenced_locally
+  const returnTo = ui.returning ? ui.scrollTops.get(pageId) : undefined;
 
   const LINK_ROWS = 8;
   const ws = ui.workspace;
@@ -49,7 +56,7 @@
     },
     findByTitle: (title) => ws.findByTitle(title),
     subscribe: (listener) => ws.onChange(listener),
-    open: (id) => ui.open(id),
+    open: (id, newTab) => ui.open(id, { newTab }),
   };
 
   function linkItems(query: string): LinkItem[] {
@@ -104,6 +111,7 @@
       .catch((e) => (loadError = message(e)));
     return () => {
       cancelled = true;
+      ui.titleHidden = false;
       unsubscribe();
       onDoc(null);
       onSaveState('saved');
@@ -114,6 +122,18 @@
 
   $effect(() => {
     presence?.onStatus(ws.syncStatus);
+  });
+
+  $effect(() => {
+    if (!headEl || !scrollEl) return;
+    const seen = new IntersectionObserver(([entry]) => (ui.titleHidden = !entry.isIntersecting), { root: scrollEl });
+    seen.observe(headEl);
+    return () => seen.disconnect();
+  });
+
+  $effect(() => {
+    if (!editor || !returnTo) return;
+    tick().then(() => scrollEl?.scrollTo({ top: returnTo }));
   });
 
   $effect(() => {
@@ -196,7 +216,12 @@
   }
 </script>
 
-<div class="scroll" class:fill={isDatabase}>
+<div
+  class="scroll"
+  class:fill={isDatabase}
+  bind:this={scrollEl}
+  onscroll={(e) => ui.scrollTops.set(pageId, e.currentTarget.scrollTop)}
+>
   {#if trashed}
     <div class="banner" role="status">
       {#if trashedHere}
@@ -230,7 +255,7 @@
     {#if (dailyDate || isJournal) && !trashed}
       <DayBar date={dailyDate} />
     {/if}
-    <div class="head">
+    <div class="head" bind:this={headEl}>
       {#if page?.icon}
         <button
           class="page-icon"
@@ -289,11 +314,17 @@
         editable={!locked}
         {presence}
         onExitTop={() => titleEl?.focus()}
+        onOutline={(found) => (headings = found)}
       />
       <Backlinks {pageId} />
     {/if}
   </article>
 </div>
+
+{#if headings.length > 1 && scrollEl && editor}
+  {@const ed = editor}
+  <Outline {headings} scroller={scrollEl} elementAt={(pos) => ed.elementAt(pos)} onPick={(pos) => ed.goTo(pos)} />
+{/if}
 
 <style>
   .scroll {
@@ -305,7 +336,7 @@
   .page {
     max-width: var(--page-width);
     margin-inline: auto;
-    padding: var(--space-10) var(--space-16) var(--space-16);
+    padding: var(--space-6) var(--space-16) var(--space-16);
   }
 
   .scroll.fill {
@@ -398,9 +429,10 @@
     overflow-wrap: anywhere;
     font-family: var(--font-title);
     font-size: var(--title-size);
+    font-stretch: var(--title-stretch);
     font-weight: var(--title-weight);
     letter-spacing: var(--title-track);
-    line-height: 1.15;
+    line-height: 1.14;
   }
 
   .title {
@@ -421,7 +453,9 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2) var(--space-3);
-    padding: 8px 16px;
+    margin: 0 var(--space-3);
+    padding: 6px 14px;
+    border-radius: var(--radius);
     background: var(--tag-rose-bg);
     color: var(--tag-rose-fg);
     font-size: var(--text-ui);

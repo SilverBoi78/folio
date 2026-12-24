@@ -8,8 +8,6 @@
     Eye,
     HardDrive,
     LoaderCircle,
-    PanelLeftOpen,
-    Settings,
     Users,
   } from '@lucide/svelte';
   import { distinctUsers, initials, inkOn } from '../sync/presence.svelte';
@@ -19,17 +17,13 @@
   import { displayTitle } from '../workspace/workspace.svelte';
 
   interface Props {
-    sidebarVisible: boolean;
-    settingsOpen: boolean;
     saveState: SaveState;
-    onShowSidebar: () => void;
-    onOpenSettings: () => void;
     onRetrySave: () => void;
   }
 
-  let { sidebarVisible, settingsOpen, saveState, onShowSidebar, onOpenSettings, onRetrySave }: Props = $props();
+  let { saveState, onRetrySave }: Props = $props();
   const ui = getAppUi();
-  let page = $derived(ui.searchQuery === null && !ui.tasksOpen && ui.currentId ? ui.workspace.byId.get(ui.currentId) : undefined);
+  let page = $derived(ui.shownPage ? ui.workspace.byId.get(ui.shownPage) : undefined);
   let trail = $derived(page ? ui.workspace.ancestors(page.id) : []);
   let ws = $derived(ui.workspace);
   let sync = $derived(describeSync(ws.syncStatus));
@@ -47,11 +41,6 @@
 </script>
 
 <header class="topbar">
-  {#if !sidebarVisible}
-    <button class="icon-btn" aria-label="Show sidebar" title="Show sidebar (Ctrl+\)" onclick={onShowSidebar}>
-      <PanelLeftOpen size={16} />
-    </button>
-  {/if}
   <nav class="crumbs" aria-label="Location">
     {#if page}
       {#each trail as a (a.id)}
@@ -60,13 +49,13 @@
         </button>
         <ChevronRight size={13} />
       {/each}
-      <b aria-current="page">{#if page.icon}<span class="emo">{page.icon}</span>{/if}{displayTitle(page)}</b>
+      <b aria-current="page" class:shown={ui.titleHidden}>{#if page.icon}<span class="emo">{page.icon}</span>{/if}{displayTitle(page)}</b>
     {:else if ui.searchQuery !== null}
       <b aria-current="page">Search</b>
     {:else if ui.tasksOpen}
       <b aria-current="page">Tasks</b>
     {:else}
-      <b>{ui.workspace.info.name}</b>
+      <b>Start</b>
     {/if}
   </nav>
 
@@ -128,16 +117,6 @@
         <Ellipsis size={16} />
       </button>
     {/if}
-    <button
-      class="icon-btn"
-      aria-label="Settings"
-      aria-haspopup="dialog"
-      aria-expanded={settingsOpen}
-      title="Settings"
-      onclick={onOpenSettings}
-    >
-      <Settings size={16} />
-    </button>
   </div>
 </header>
 
@@ -148,8 +127,7 @@
     align-items: center;
     gap: 10px;
     height: var(--topbar-height);
-    padding: 0 8px 0 12px;
-    border-bottom: 1px solid var(--topbar-line);
+    padding: 0 8px 0 14px;
     font-size: var(--text-ui);
   }
 
@@ -189,8 +167,18 @@
     overflow: hidden;
     padding-left: 4px;
     color: var(--fg);
-    font-weight: 500;
+    font-weight: 560;
     text-overflow: ellipsis;
+    opacity: 0;
+    transform: translateY(4px);
+    transition:
+      opacity var(--dur) var(--ease),
+      transform var(--dur) var(--ease-out);
+  }
+
+  .crumbs b.shown {
+    opacity: 1;
+    transform: none;
   }
 
   .emo {
@@ -215,8 +203,24 @@
     font-size: var(--text-sm);
   }
 
-  .status :global(svg) {
-    color: var(--accent);
+  .status.sync.ok :global(svg) {
+    color: var(--tag-green-fg);
+  }
+
+  .status :global(.lucide-loader-circle) {
+    animation: turn 0.9s linear infinite;
+  }
+
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .status :global(.lucide-loader-circle) {
+      animation: none;
+    }
   }
 
   .faces {
@@ -276,10 +280,15 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 0 10px;
+    padding: 0 12px;
+    background: var(--accent-soft);
     color: var(--fg);
     font-size: var(--text-sm);
-    font-weight: 500;
+    font-weight: 600;
+  }
+
+  .share :global(svg) {
+    color: var(--accent);
   }
 
   .status.error {

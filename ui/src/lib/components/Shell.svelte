@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { FilePlus } from '@lucide/svelte';
   import { onMount, tick, untrack } from 'svelte';
   import type { AppearanceStore } from '../appearance.svelte';
   import type { AppInfo, Backend, Folio, WorkspaceInfo } from '../backend';
@@ -18,6 +17,8 @@
   import SearchView from './SearchView.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
   import Sidebar from './Sidebar.svelte';
+  import StartView from './StartView.svelte';
+  import TabStrip from './TabStrip.svelte';
   import TasksView from './TasksView.svelte';
   import TopBar from './TopBar.svelte';
   import TrashPanel from './TrashPanel.svelte';
@@ -53,13 +54,20 @@
 
   const NARROW_QUERY = '(max-width: 760px)';
   const SIDEBAR_KEY = 'folio.sidebar';
+  const SIDEBAR_WIDTH_KEY = 'folio.sidebarWidth';
+  const SIDEBAR_WIDTH = 256;
+  const SIDEBAR_MIN = 210;
+  const SIDEBAR_MAX = 420;
+  const RESIZE_STEP = 16;
 
   let narrow = $state(window.matchMedia?.(NARROW_QUERY).matches ?? false);
   let sidebarPinned = $state(readSidebarPreference());
+  let sidebarWidth = $state(readSidebarWidth());
+  let resizing = $state(false);
   let drawerOpen = $state(false);
   let sidebarVisible = $derived(narrow ? drawerOpen : sidebarPinned);
   let settingsOpen = $state(false);
-  let fetching = $derived(workspace.shared && !workspace.tree.length && (workspace.syncStatus?.state === 'connecting' || workspace.syncStatus?.state === 'syncing'));
+  let settingsSection = $state<'appearance' | 'files'>('appearance');
   let shortcutsOpen = $state(false);
   let trashAnchor = $state<HTMLElement | null>(null);
   let info = $state<AppInfo | null>(null);
@@ -137,6 +145,25 @@
     buildCommands({ ui, appearance, toggleSidebar, openSettings, openTrash, openShortcuts }),
   );
 
+  $effect(() => {
+    void workspace.byId;
+    untrack(() => ui.pruneTabs());
+  });
+
+  function resizeSidebar(width: number) {
+    sidebarWidth = Math.round(Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, width)));
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    } catch {}
+  }
+
+  function onResizeKeydown(e: KeyboardEvent) {
+    const step = { ArrowLeft: -RESIZE_STEP, ArrowRight: RESIZE_STEP }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    resizeSidebar(sidebarWidth + step);
+  }
+
   function openTrash() {
     if (!sidebarVisible) toggleSidebar();
     tick().then(() => {
@@ -157,7 +184,9 @@
 
   function onKeydown(e: KeyboardEvent) {
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key === '\\') {
+    if (onTabKey(e, mod)) {
+      e.preventDefault();
+    } else if (mod && e.key === '\\') {
       e.preventDefault();
       toggleSidebar();
     } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
@@ -190,19 +219,56 @@
     }
   }
 
+  function onTabKey(e: KeyboardEvent, mod: boolean): boolean {
+    const key = e.key.toLowerCase();
+    if (e.altKey && !mod && !e.shiftKey && (key === 'arrowleft' || key === 'arrowright')) {
+      ui.travel(key === 'arrowleft' ? 'back' : 'forward');
+    } else if (!mod || e.altKey) {
+      return false;
+    } else if (key === 'tab' || key === 'pagedown' || key === 'pageup') {
+      ui.stepTab(key === 'pageup' || (key === 'tab' && e.shiftKey) ? -1 : 1);
+    } else if (key === 't') {
+      if (e.shiftKey) ui.reopenTab();
+      else ui.newTab();
+    } else if (key === 'w' && !e.shiftKey) {
+      ui.closeTab();
+    } else if (/^[1-9]$/.test(key) && !e.shiftKey) {
+      ui.selectTabAt(key === '9' ? -1 : Number(key) - 1);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  function onMouseup(e: MouseEvent) {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    ui.travel(e.button === 3 ? 'back' : 'forward');
+  }
+
   function openShortcuts() {
     ui.palette = null;
     shortcutsOpen = true;
   }
 
-  function openSettings() {
+  function openSettings(section: typeof settingsSection = 'appearance') {
     if (narrow) drawerOpen = false;
+    settingsSection = section;
     settingsOpen = true;
   }
 
   function retrySave() {
     workspace.meta.retry();
     pageDoc?.retry();
+  }
+
+  function readSidebarWidth(): number {
+    try {
+      const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+      return saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX ? saved : SIDEBAR_WIDTH;
+    } catch {
+      return SIDEBAR_WIDTH;
+    }
   }
 
   function readSidebarPreference(): boolean {
@@ -214,9 +280,9 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onmouseup={onMouseup} />
 
-<div class="shell" class:with-sidebar={sidebarVisible && !narrow}>
+<div class="shell" class:with-sidebar={sidebarVisible && !narrow} class:resizing style:--sidebar-width="{sidebarWidth}px">
   {#if sidebarVisible}
     {#if narrow}
       <button class="drawer-scrim" aria-label="Close sidebar" onclick={() => (drawerOpen = false)}></button>
@@ -227,49 +293,54 @@
       {settingsOpen}
       onHide={toggleSidebar}
       onOpenTrash={(anchor) => (trashAnchor = anchor)}
-      onOpenSettings={openSettings}
+      onOpenSettings={() => openSettings()}
     />
+    {#if !narrow}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="resizer"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        aria-label="Sidebar width"
+        aria-valuenow={sidebarWidth}
+        aria-valuemin={SIDEBAR_MIN}
+        aria-valuemax={SIDEBAR_MAX}
+        title="Drag to resize. Double-click to reset."
+        onkeydown={onResizeKeydown}
+        ondblclick={() => resizeSidebar(SIDEBAR_WIDTH)}
+        onpointerdown={(e) => {
+          resizing = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onpointermove={(e) => resizing && resizeSidebar(e.clientX)}
+        onpointerup={() => (resizing = false)}
+        onpointercancel={() => (resizing = false)}
+      ></div>
+    {/if}
   {/if}
 
   <main class="main" bind:this={main}>
-    <TopBar
-      {sidebarVisible}
-      {settingsOpen}
-      {saveState}
-      onShowSidebar={toggleSidebar}
-      onOpenSettings={openSettings}
-      onRetrySave={retrySave}
-    />
-    {#if ui.searchQuery !== null}
-      <SearchView />
-    {:else if ui.tasksOpen}
-      <TasksView />
-    {:else if ui.currentId && workspace.byId.has(ui.currentId)}
-      {#key ui.currentId}
-        <PageView
-          pageId={ui.currentId}
-          {backend}
-          onSaveState={(s) => (pageState = s)}
-          onDoc={(d) => (pageDoc = d)}
-        />
-      {/key}
-    {:else}
-      <div class="empty">
-        {#if workspace.tree.length}
-          <p>Pick a page in the sidebar{workspace.canEdit ? ', or start a new one' : ''}.</p>
-        {:else if fetching}
-          <p>Getting this workspace’s pages from the server…</p>
-        {:else if workspace.canEdit}
-          <p>This workspace is empty. Start with a page.</p>
-        {:else}
-          <p>Nothing here yet. Pages show up as soon as someone adds them.</p>
-        {/if}
-        {#if workspace.canEdit && !fetching}
-          <button class="primary" onclick={() => ui.newPage()}><FilePlus size={16} />New page</button>
-          <p class="hint"><kbd>Ctrl</kbd> <kbd>N</kbd> creates a page from anywhere.</p>
-        {/if}
-      </div>
-    {/if}
+    <TabStrip {sidebarVisible} onShowSidebar={toggleSidebar} />
+    <div class="sheet">
+      <TopBar {saveState} onRetrySave={retrySave} />
+      {#if ui.searchQuery !== null}
+        <SearchView />
+      {:else if ui.tasksOpen}
+        <TasksView />
+      {:else if ui.currentId && workspace.byId.has(ui.currentId)}
+        {#key ui.tabs.activeId + ui.currentId}
+          <PageView
+            pageId={ui.currentId}
+            {backend}
+            onSaveState={(s) => (pageState = s)}
+            onDoc={(d) => (pageDoc = d)}
+          />
+        {/key}
+      {:else}
+        <StartView />
+      {/if}
+    </div>
   </main>
 
   {#if ui.palette}
@@ -282,6 +353,7 @@
     <SettingsPanel
       {appearance}
       {info}
+      section={settingsSection}
       onClose={() => (settingsOpen = false)}
       onShowShortcuts={() => {
         settingsOpen = false;
@@ -318,13 +390,20 @@
 
 <style>
   .shell {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     height: 100%;
+    background: var(--side);
   }
 
   .shell.with-sidebar {
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  }
+
+  .shell.resizing {
+    cursor: col-resize;
+    user-select: none;
   }
 
   .main {
@@ -332,6 +411,57 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+  }
+
+  .sheet {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    margin: 0 var(--desk-gap) var(--desk-gap);
+    overflow: hidden;
+    border-radius: var(--radius-sheet);
+    background: var(--bg);
+    box-shadow: var(--sheet-shadow);
+    container: sheet / inline-size;
+  }
+
+  .with-sidebar .sheet {
+    margin-left: 0;
+  }
+
+  .resizer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--sidebar-width) - 5px);
+    z-index: 6;
+    width: 8px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .resizer::after {
+    content: '';
+    position: absolute;
+    inset: 40% 3px;
+    border-radius: 1px;
+    background: transparent;
+    transition:
+      background var(--dur-fast) var(--ease),
+      inset var(--dur) var(--ease-out);
+  }
+
+  .resizer:hover::after,
+  .resizer:focus-visible::after,
+  .resizing .resizer::after {
+    inset-block: 12px;
+    background: var(--accent);
+  }
+
+  .resizer:focus-visible {
+    outline: none;
   }
 
   .drawer-scrim {
@@ -343,41 +473,10 @@
     background: var(--scrim);
   }
 
-  .empty {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3);
-    padding: var(--space-8);
-    color: var(--muted);
-    text-align: center;
-  }
-
-  .empty p {
-    margin: 0;
-  }
-
-  .primary {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: var(--touch-min);
-    padding: 0 14px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: var(--accent-fg);
-    font-weight: 600;
-  }
-
-  .primary:hover {
-    filter: brightness(1.08);
-  }
-
-  .hint {
-    color: var(--muted);
-    font-size: var(--text-sm);
+  @media (max-width: 760px) {
+    .sheet {
+      margin: 0;
+      border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+    }
   }
 </style>

@@ -48,7 +48,7 @@ export function welcomeContent(templatesId: string, date: string): JSONContent {
       t('Pages in '),
       link(templatesId),
       t(' start new pages for you: use '),
-      b('New from template'),
+      b('New'),
       t(' next to Pages, or type / and a template’s name.'),
     ),
     h2('Find'),
@@ -64,7 +64,7 @@ export function templatesContent(): JSONContent {
   return doc(
     p(t('The pages in here are templates. Each one starts new pages with the same headings and checklists.')),
     bullets(
-      [t('Use one with '), b('New from template'), t(' next to Pages in the sidebar, or type '), b('/'), t(' and its name on any page.')],
+      [t('Use one from the '), b('New'), t(' menu next to Pages in the sidebar, or type '), b('/'), t(' and its name on any page.')],
       [t('Make your own: choose '), b('Use as template'), t(' in any page’s ⋯ menu.')],
       [t('{{date}}', 'code'), t(', '), t('{{time}}', 'code'), t(' and '), t('{{title}}', 'code'), t(' in a template are filled in when it’s used.')],
     ),

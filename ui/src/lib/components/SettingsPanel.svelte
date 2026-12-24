@@ -1,25 +1,48 @@
 <script lang="ts">
-  import { Check, Download, FolderInput, FolderOpen, FolderSync, Keyboard, Link2, RefreshCw, Server, X } from '@lucide/svelte';
+  import {
+    CalendarDays,
+    CircleHelp,
+    Download,
+    FileDown,
+    Files,
+    FolderInput,
+    FolderOpen,
+    FolderSync,
+    Keyboard,
+    Link2,
+    Palette,
+    RefreshCw,
+    Server,
+    X,
+    type LucideIcon,
+  } from '@lucide/svelte';
   import { getUpdates } from '../updates.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { AppearanceStore } from '../appearance.svelte';
   import type { Accent, EditorWidth, Style, TextSize, ThemePreference } from '../appearance';
   import type { AccountInfo, AppInfo, MirrorStatus } from '../backend';
   import { describeSync } from '../sync/status';
   import { message } from '../errors';
+  import { trapTab } from '../focusTrap';
   import { exportWorkspace, importFolder, plural } from '../portability';
   import { shownServer } from '../sync/address';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import Keys from './Keys.svelte';
+
+  type SettingsSection = 'appearance' | 'daily' | 'servers' | 'files' | 'updates' | 'help';
 
   interface Props {
     appearance: AppearanceStore;
     info: AppInfo | null;
+    section?: SettingsSection;
     onClose: () => void;
     onShowShortcuts: () => void;
   }
 
-  let { appearance, info, onClose, onShowShortcuts }: Props = $props();
+  type Preview = { sheet: string; desk: string; ink: string; accent: string };
+
+  let { appearance, info, section = 'appearance', onClose, onShowShortcuts }: Props = $props();
 
   const styles: { id: Style; name: string; blurb: string }[] = [
     { id: 'graphite', name: 'Graphite', blurb: 'Sharp and focused' },
@@ -50,16 +73,45 @@
     { id: 'large', name: 'Large' },
   ];
 
-  const previews: Record<Style, Record<'dark' | 'light', [string, string, string]>> = {
-    graphite: { dark: ['#121418', '#0d0f12', '#7b98ff'], light: ['#ffffff', '#f5f6f8', '#3157d5'] },
-    paper: { dark: ['#1e1c19', '#191714', '#8cc0ae'], light: ['#fbf9f4', '#f3f0e8', '#2f5d50'] },
-    soft: { dark: ['#1b1a22', '#211f2b', '#b3a1ff'], light: ['#ffffff', '#f6f3fb', '#6d4fd8'] },
+  const previews: Record<Style, { font: string; radius: string; dark: Preview; light: Preview }> = {
+    graphite: {
+      font: "'Mona Sans Variable', sans-serif",
+      radius: '6px',
+      dark: { sheet: '#212526', desk: '#161819', ink: '#e9eceb', accent: '#8fcdea' },
+      light: { sheet: '#fdfefe', desk: '#e2e6e6', ink: '#181c1d', accent: '#146189' },
+    },
+    paper: {
+      font: "'Newsreader Variable', serif",
+      radius: '2px',
+      dark: { sheet: '#24211d', desk: '#171512', ink: '#ece6da', accent: '#8cc0ae' },
+      light: { sheet: '#fefcf7', desk: '#e9e2d3', ink: '#2a2722', accent: '#2f5d50' },
+    },
+    soft: {
+      font: "'Figtree Variable', sans-serif",
+      radius: '12px',
+      dark: { sheet: '#242130', desk: '#17151f', ink: '#eceaf4', accent: '#b3a1ff' },
+      light: { sheet: '#ffffff', desk: '#ebe5f8', ink: '#2b2838', accent: '#6d4fd8' },
+    },
   };
 
   const ui = getAppUi();
   const ws = ui.workspace;
   const backend = ws.backend;
   let panel: HTMLElement;
+  let body: HTMLElement;
+  let current = $state<SettingsSection>('appearance');
+  let sections = $derived(
+    (
+      [
+        ['appearance', 'Appearance', Palette],
+        ['daily', 'Daily notes', CalendarDays],
+        ['servers', 'Servers and accounts', Server],
+        ['files', 'Files', Files],
+        ['updates', 'Updates', Download],
+        ['help', 'Help', CircleHelp],
+      ] as [SettingsSection, string, LucideIcon][]
+    ).filter(([id]) => (id !== 'servers' || ui.folio) && (id !== 'updates' || updates?.enabled)),
+  );
   let mirror = $state<MirrorStatus | null>(null);
   let mirrorBusy = $state(false);
   let now = $state(Date.now());
@@ -95,7 +147,11 @@
   });
 
   onMount(() => {
-    panel.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    void tick().then(() => {
+      if (section !== 'appearance') jump(section);
+      panel.querySelector<HTMLElement>('[aria-current="true"]')?.focus();
+    });
     backend
       .mirrorStatus()
       .then((s) => (mirror = s))
@@ -113,6 +169,7 @@
       stop();
       stopAccounts();
       clearInterval(timer);
+      returnFocus?.focus?.();
     };
   });
 
@@ -186,6 +243,25 @@
     return `saved at ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
   }
 
+  const sectionEl = (id: SettingsSection) => body.querySelector<HTMLElement>(`[data-section="${id}"]`);
+
+  function jump(id: SettingsSection) {
+    current = id;
+    const el = sectionEl(id);
+    if (el) body.scrollTo?.({ top: el.offsetTop - body.offsetTop });
+  }
+
+  function followScroll() {
+    const line = body.scrollTop + body.clientHeight / 3;
+    const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
+    const wanted = sectionEl(current);
+    if (wanted && atEnd && wanted.offsetTop - body.offsetTop >= body.scrollTop) return;
+    for (const [id] of sections) {
+      const el = sectionEl(id);
+      if (el && el.offsetTop - body.offsetTop <= line) current = id;
+    }
+  }
+
   function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.stopPropagation();
@@ -196,246 +272,682 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<button class="backdrop" aria-label="Close settings" tabindex="-1" onclick={onClose}></button>
+<div class="scrim" role="presentation" onmousedown={(e) => e.target === e.currentTarget && onClose()}>
+  <div
+    class="settings"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="settings-title"
+    tabindex="-1"
+    bind:this={panel}
+    onkeydown={(e) => trapTab(panel, e)}
+  >
+    <nav aria-label="Settings sections">
+      <h2 id="settings-title">Settings</h2>
+      {#each sections as [id, name, Icon] (id)}
+        <button type="button" aria-current={current === id} onclick={() => jump(id)}><Icon size={16} /><span>{name}</span></button>
+      {/each}
+      {#if info}<p class="version">Folio {info.version}</p>{/if}
+    </nav>
+    <button class="icon-btn close" aria-label="Close" title="Close" onclick={onClose}><X size={16} /></button>
 
-<div class="panel" role="dialog" aria-labelledby="settings-title" bind:this={panel}>
-  <header>
-    <h2 id="settings-title">Settings</h2>
-    <button class="icon-btn" aria-label="Close" onclick={onClose}><X size={16} /></button>
-  </header>
-  {#if ui.folio}
-    <p class="group">Servers and accounts</p>
-    <section aria-label="Servers and accounts">
-      {#each accounts as account (account.id)}
-        {@const line = describeSync(account.status)}
-        <div class="account">
-          <span class="account-text">
-            <b>{account.serverName}</b>
-            <small>{shownServer(account.server).replace(/^https?:\/\//, '')} · {account.user.name || account.user.username}</small>
-            <small class="state {line.tone}" title={line.detail}>{account.status.state === 'synced' ? 'Connected' : line.label}</small>
-          </span>
-          {#if account.status.state === 'signed-out'}
-            <button type="button" onclick={() => openDialog('sign-in')}>Sign in again</button>
-          {/if}
-          <button
-            type="button"
-            class:confirm={signingOut === account.id}
-            title="Sign out and remove this server's workspaces from this device"
-            onclick={() => signOut(account)}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="content" bind:this={body} onscroll={followScroll} tabindex="0" role="group" aria-label="All settings">
+      <section data-section="appearance" aria-labelledby="appearance-title">
+        <h3 id="appearance-title">Appearance</h3>
+        <p class="lead">Saved on this device only, so everyone you share notes with can pick their own look.</p>
+
+        <div class="styles" role="radiogroup" aria-label="Style">
+          {#each styles as s (s.id)}
+            {@const look = previews[s.id]}
+            {@const colors = look[appearance.resolved]}
+            <button class="style" role="radio" aria-checked={appearance.style === s.id} onclick={() => appearance.setStyle(s.id)}>
+              <span
+                class="preview"
+                aria-hidden="true"
+                style:--desk={colors.desk}
+                style:--sheet={colors.sheet}
+                style:--ink={colors.ink}
+                style:--tint={colors.accent}
+                style:--corner={look.radius}
+              >
+                <span class="p-side"><i></i><i class="on"></i><i></i><i></i></span>
+                <span class="p-tab"></span>
+                <span class="p-sheet">
+                  <span class="p-title" style:font-family={look.font}>Notes</span>
+                  <i></i><i class="short"></i>
+                </span>
+              </span>
+              <b>{s.name}</b>
+              <small>{s.blurb}</small>
+            </button>
+          {/each}
+        </div>
+
+        <div class="row">
+          <h4 id="theme-label">Theme</h4>
+          <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
+            {#each themes as t (t.id)}
+              <button role="radio" aria-checked={appearance.theme === t.id} onclick={() => appearance.setTheme(t.id)}>{t.name}</button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="row">
+          <h4 id="accent-label">Accent color</h4>
+          <div class="swatches" role="radiogroup" aria-labelledby="accent-label">
+            <button
+              class="swatch default"
+              role="radio"
+              aria-checked={appearance.accent === 'default'}
+              aria-label="Style default"
+              title="Style default"
+              style:--swatch={previews[appearance.style][appearance.resolved].accent}
+              onclick={() => appearance.setAccent('default')}
+            ></button>
+            {#each accents as a (a.id)}
+              <button
+                class="swatch"
+                role="radio"
+                aria-checked={appearance.accent === a.id}
+                aria-label={a.name}
+                title={a.name}
+                style:--swatch={a[appearance.resolved]}
+                onclick={() => appearance.setAccent(a.id)}
+              ></button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="row">
+          <h4 id="width-label">Page width</h4>
+          <div class="segmented" role="radiogroup" aria-labelledby="width-label">
+            {#each widths as w (w.id)}
+              <button role="radio" aria-checked={appearance.width === w.id} onclick={() => appearance.setWidth(w.id)}>{w.name}</button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="row">
+          <h4 id="size-label">Text size</h4>
+          <div class="segmented" role="radiogroup" aria-labelledby="size-label">
+            {#each sizes as z (z.id)}
+              <button role="radio" aria-checked={appearance.textSize === z.id} onclick={() => appearance.setTextSize(z.id)}>{z.name}</button>
+            {/each}
+          </div>
+        </div>
+      </section>
+
+      <section data-section="daily" aria-labelledby="daily-title">
+        <h3 id="daily-title">Daily notes</h3>
+        <p class="lead">
+          <b>Today</b> in the sidebar opens a page for the date inside <b>Journal</b>. Pick a template to start each day with the
+          same headings or checklist.
+        </p>
+        <div class="row">
+          <h4 id="daily-label">New days start from</h4>
+          <select
+            class="select"
+            aria-labelledby="daily-label"
+            disabled={!ws.canEdit}
+            value={ws.templates.some((t) => t.id === ws.settings.dailyTemplateId) ? ws.settings.dailyTemplateId : ''}
+            onchange={(e) => ws.setSetting('dailyTemplateId', e.currentTarget.value || null)}
           >
-            {signingOut === account.id ? 'Sign out?' : 'Sign out'}
+            <option value="">A blank page</option>
+            {#each ws.templates as t (t.id)}
+              <option value={t.id}>{displayTitle(t)}</option>
+            {/each}
+          </select>
+        </div>
+      </section>
+
+      {#if ui.folio}
+        <section data-section="servers" aria-labelledby="servers-title">
+          <h3 id="servers-title">Servers and accounts</h3>
+          <p class="lead">
+            Share workspaces with friends through a Folio server you or someone you know runs. Your own notes stay on this device.
+          </p>
+          {#each accounts as account (account.id)}
+            {@const line = describeSync(account.status)}
+            <div class="account">
+              <span class="account-text">
+                <b>{account.serverName}</b>
+                <small>{shownServer(account.server).replace(/^https?:\/\//, '')} · {account.user.name || account.user.username}</small>
+                <small class="state {line.tone}" title={line.detail}>{account.status.state === 'synced' ? 'Connected' : line.label}</small>
+              </span>
+              {#if account.status.state === 'signed-out'}
+                <button type="button" class="btn" onclick={() => openDialog('sign-in')}>Sign in again</button>
+              {/if}
+              <button
+                type="button"
+                class="btn"
+                class:confirm={signingOut === account.id}
+                title="Sign out and remove this server's workspaces from this device"
+                onclick={() => signOut(account)}
+              >
+                {signingOut === account.id ? 'Sign out?' : 'Sign out'}
+              </button>
+            </div>
+            {#if signingOut === account.id && sharedCount(account)}
+              <p class="hint">
+                The copies of {plural(sharedCount(account), 'shared workspace')} leave this device. They stay on the server, so signing
+                in again brings them back.
+              </p>
+            {/if}
+          {/each}
+          <div class="actions">
+            <button type="button" class="btn" onclick={() => openDialog('sign-in')}><Server size={14} />Add a server…</button>
+            <button type="button" class="btn" onclick={() => openDialog('invite')}><Link2 size={14} />Join with an invite link…</button>
+          </div>
+        </section>
+      {/if}
+
+      <section data-section="files" aria-labelledby="files-title">
+        <h3 id="files-title">{ws.shared ? `Files for ${ws.info.name}` : 'Files'}</h3>
+        <p class="lead">Your notes are yours. Keep a live copy as plain files, bring pages in, or take everything out.</p>
+
+        <div class="block">
+          <h4>Markdown mirror</h4>
+          <p class="hint">Keep a plain Markdown copy of every page in a folder, updated as you write. Any notes app can open it.</p>
+          {#if mirror?.folder}
+            <p class="mirror-state" class:problem={!!mirror.error} role="status">{mirrorLine}</p>
+            <p class="path">{mirror.folder}</p>
+            {#if mirror.error}
+              <p class="warning">{mirror.error}</p>
+            {/if}
+            {#if mirror.conflicts.length}
+              <p class="warning">
+                Not written, because a file you made has the same name: {mirror.conflicts.join(', ')}
+              </p>
+            {/if}
+            <div class="actions">
+              <button type="button" class="btn" onclick={openMirror}><FolderOpen size={14} />Open folder</button>
+              <button type="button" class="btn" disabled={mirrorBusy} onclick={chooseMirror}>Change…</button>
+              <button type="button" class="btn" onclick={stopMirror}>Stop</button>
+            </div>
+          {:else}
+            <div class="actions">
+              <button type="button" class="btn" disabled={mirrorBusy} onclick={chooseMirror}><FolderSync size={14} />Choose a folder…</button>
+            </div>
+          {/if}
+        </div>
+
+        <div class="block">
+          <h4>Import</h4>
+          <p class="hint">Bring in a folder of Markdown files. Obsidian vaults work too.</p>
+          <div class="actions">
+            <button type="button" class="btn" disabled={!ws.canEdit} onclick={() => importFolder(ui)}>
+              <FolderInput size={14} />Import a Markdown folder…
+            </button>
+          </div>
+        </div>
+
+        <div class="block">
+          <h4>Export all pages</h4>
+          <p class="hint">To export or print one page, use its ⋯ menu.</p>
+          <div class="actions">
+            <button type="button" class="btn" onclick={() => exportWorkspace(ui, 'markdown')}><FileDown size={14} />Markdown</button>
+            <button type="button" class="btn" onclick={() => exportWorkspace(ui, 'html')}><FileDown size={14} />HTML</button>
+          </div>
+        </div>
+      </section>
+
+      {#if updates?.enabled}
+        <section data-section="updates" aria-labelledby="updates-title">
+          <h3 id="updates-title">Updates</h3>
+          <label class="check">
+            <input type="checkbox" checked={updates.auto} onchange={(e) => updates.setAuto(e.currentTarget.checked)} />
+            Check for updates once a day
+          </label>
+          <div class="actions">
+            {#if updates.phase === 'available'}
+              <button type="button" class="btn primary" onclick={() => updates.install()}><Download size={14} />Restart and update</button>
+            {:else}
+              <button
+                type="button"
+                class="btn"
+                disabled={updates.phase === 'checking' || updates.phase === 'downloading' || updates.phase === 'installing'}
+                onclick={() => updates.check()}
+              >
+                <RefreshCw size={14} />Check for updates
+              </button>
+            {/if}
+            <span class="hint" role="status">{updateLine}</span>
+          </div>
+        </section>
+      {/if}
+
+      <section data-section="help" aria-labelledby="help-title">
+        <h3 id="help-title">Help</h3>
+        <div class="row">
+          <div>
+            <h4>Keyboard shortcuts</h4>
+            <p class="hint">Everything Folio does from the keyboard.</p>
+          </div>
+          <button type="button" class="btn" onclick={onShowShortcuts}><Keyboard size={14} />Show shortcuts<Keys combo="Ctrl+/" /></button>
+        </div>
+        <div class="row">
+          <div>
+            <h4>Search index</h4>
+            <p class="hint">
+              If search, backlinks, tags or tasks look out of date, rebuilding the index fixes it. Your pages aren’t touched.
+            </p>
+          </div>
+          <button type="button" class="btn" disabled={rebuilding} onclick={rebuildIndex}>
+            <RefreshCw size={14} />{rebuilding ? 'Rebuilding…' : 'Rebuild'}
           </button>
         </div>
-        {#if signingOut === account.id && sharedCount(account)}
-          <p class="hint">
-            The copies of {plural(sharedCount(account), 'shared workspace')} leave this device. They stay on the server, so signing
-            in again brings them back.
-          </p>
+        {#if info}
+          <dl class="about">
+            <dt>Version</dt>
+            <dd>{info.version}</dd>
+            <dt>Data folder</dt>
+            <dd class="path">{info.dataDir ?? 'In memory (browser preview, nothing is saved)'}</dd>
+          </dl>
         {/if}
-      {:else}
-        <p class="hint">
-          Share workspaces with friends through a Folio server you or someone you know runs. Your own notes stay on this device.
-        </p>
-      {/each}
-      <div class="actions">
-        <button type="button" onclick={() => openDialog('sign-in')}><Server size={14} />Add a server…</button>
-        <button type="button" onclick={() => openDialog('invite')}><Link2 size={14} />Join with an invite link…</button>
-      </div>
-    </section>
-  {/if}
-
-  <p class="group" class:files={!!ui.folio}>Appearance</p>
-
-  <h3 id="style-label">Style</h3>
-  <div class="styles" role="radiogroup" aria-labelledby="style-label">
-    {#each styles as s (s.id)}
-      {@const [bg, side, accent] = previews[s.id][appearance.resolved]}
-      <button
-        class="style"
-        role="radio"
-        aria-checked={appearance.style === s.id}
-        onclick={() => appearance.setStyle(s.id)}
-      >
-        <span class="preview" style:background={bg} aria-hidden="true">
-          <span class="preview-side" style:background={side}></span>
-          <span class="preview-line" style:background={accent}></span>
-        </span>
-        <span class="style-text">
-          <b>{s.name}</b>
-          <small>{s.blurb}</small>
-        </span>
-        {#if appearance.style === s.id}<Check size={16} />{/if}
-      </button>
-    {/each}
-  </div>
-
-  <h3 id="theme-label">Theme</h3>
-  <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
-    {#each themes as t (t.id)}
-      <button role="radio" aria-checked={appearance.theme === t.id} onclick={() => appearance.setTheme(t.id)}>
-        {t.name}
-      </button>
-    {/each}
-  </div>
-
-  <h3 id="accent-label">Accent color</h3>
-  <div class="swatches" role="radiogroup" aria-labelledby="accent-label">
-    <button
-      class="swatch default"
-      role="radio"
-      aria-checked={appearance.accent === 'default'}
-      aria-label="Style default"
-      title="Style default"
-      style:--swatch={previews[appearance.style][appearance.resolved][2]}
-      onclick={() => appearance.setAccent('default')}
-    ></button>
-    {#each accents as a (a.id)}
-      <button
-        class="swatch"
-        role="radio"
-        aria-checked={appearance.accent === a.id}
-        aria-label={a.name}
-        title={a.name}
-        style:--swatch={a[appearance.resolved]}
-        onclick={() => appearance.setAccent(a.id)}
-      ></button>
-    {/each}
-  </div>
-
-  <h3 id="width-label">Page width</h3>
-  <div class="segmented" role="radiogroup" aria-labelledby="width-label">
-    {#each widths as w (w.id)}
-      <button role="radio" aria-checked={appearance.width === w.id} onclick={() => appearance.setWidth(w.id)}>
-        {w.name}
-      </button>
-    {/each}
-  </div>
-
-  <h3 id="size-label">Text size</h3>
-  <div class="segmented" role="radiogroup" aria-labelledby="size-label">
-    {#each sizes as z (z.id)}
-      <button role="radio" aria-checked={appearance.textSize === z.id} onclick={() => appearance.setTextSize(z.id)}>
-        {z.name}
-      </button>
-    {/each}
-  </div>
-
-  <p class="note">Saved on this computer only, so everyone you share notes with can pick their own look.</p>
-
-  <p class="group files">Daily notes</p>
-
-  <h3 id="daily-label">New days start from</h3>
-  <section aria-labelledby="daily-label">
-    <select
-      class="select"
-      aria-labelledby="daily-label"
-      disabled={!ws.canEdit}
-      value={ws.templates.some((t) => t.id === ws.settings.dailyTemplateId) ? ws.settings.dailyTemplateId : ''}
-      onchange={(e) => ws.setSetting('dailyTemplateId', e.currentTarget.value || null)}
-    >
-      <option value="">A blank page</option>
-      {#each ws.templates as t (t.id)}
-        <option value={t.id}>{displayTitle(t)}</option>
-      {/each}
-    </select>
-    <p class="hint">
-      <b>Today</b> in the sidebar (<kbd>Ctrl</kbd> <kbd>J</kbd>) opens a page for the date inside <b>Journal</b>. Pick a
-      template to start each day with the same headings or checklist.
-    </p>
-  </section>
-
-  <p class="group files">{ws.shared ? `Files for ${ws.info.name}` : 'Your files'}</p>
-
-  <h3 id="mirror-label">Markdown mirror</h3>
-  <section aria-labelledby="mirror-label">
-    <p class="hint">Keep a plain Markdown copy of every page in a folder, updated as you write. Any notes app can open it.</p>
-    {#if mirror?.folder}
-      <p class="mirror-state" class:problem={!!mirror.error} role="status">{mirrorLine}</p>
-      <p class="path">{mirror.folder}</p>
-      {#if mirror.error}
-        <p class="warning">{mirror.error}</p>
-      {/if}
-      {#if mirror.conflicts.length}
-        <p class="warning">
-          Not written, because a file you made has the same name: {mirror.conflicts.join(', ')}
-        </p>
-      {/if}
-      <div class="actions">
-        <button type="button" onclick={openMirror}><FolderOpen size={14} />Open folder</button>
-        <button type="button" disabled={mirrorBusy} onclick={chooseMirror}>Change…</button>
-        <button type="button" onclick={stopMirror}>Stop</button>
-      </div>
-    {:else}
-      <div class="actions">
-        <button type="button" class="wide" disabled={mirrorBusy} onclick={chooseMirror}>
-          <FolderSync size={14} />Choose a folder…
-        </button>
-      </div>
-    {/if}
-  </section>
-
-  <h3 id="transfer-label">Import and export</h3>
-  <section aria-labelledby="transfer-label">
-    <div class="actions">
-      <button type="button" class="wide" disabled={!ws.canEdit} onclick={() => importFolder(ui)}>
-        <FolderInput size={14} />Import a Markdown folder…
-      </button>
+      </section>
     </div>
-    <div class="actions export">
-      <span>Export all pages as</span>
-      <button type="button" onclick={() => exportWorkspace(ui, 'markdown')}>Markdown</button>
-      <button type="button" onclick={() => exportWorkspace(ui, 'html')}>HTML</button>
-    </div>
-    <p class="hint">Obsidian vaults import too. To export or print one page, use its ⋯ menu.</p>
-  </section>
-
-  {#if updates?.enabled}
-    <h3 id="updates-label">Updates</h3>
-    <section aria-labelledby="updates-label">
-      <label class="check">
-        <input type="checkbox" checked={updates.auto} onchange={(e) => updates.setAuto(e.currentTarget.checked)} />
-        Check for updates once a day
-      </label>
-      <div class="actions">
-        {#if updates.phase === 'available'}
-          <button type="button" class="wide" onclick={() => updates.install()}><Download size={14} />Restart and update</button>
-        {:else}
-          <button type="button" class="wide" disabled={updates.phase === 'checking' || updates.phase === 'downloading' || updates.phase === 'installing'} onclick={() => updates.check()}>
-            <RefreshCw size={14} />Check for updates
-          </button>
-        {/if}
-      </div>
-      <p class="hint" role="status">{updateLine}</p>
-    </section>
-  {/if}
-
-  <h3 id="help-label">Help</h3>
-  <section aria-labelledby="help-label">
-    <div class="actions">
-      <button type="button" class="wide" onclick={onShowShortcuts}><Keyboard size={14} />Keyboard shortcuts<kbd>Ctrl /</kbd></button>
-      <button type="button" class="wide" disabled={rebuilding} onclick={rebuildIndex}>
-        <RefreshCw size={14} />{rebuilding ? 'Rebuilding the search index…' : 'Rebuild the search index'}
-      </button>
-    </div>
-    <p class="hint">If search, backlinks, tags or tasks look out of date, rebuilding the index fixes it. Your pages aren’t touched.</p>
-  </section>
-
-  {#if info}
-    <dl class="about">
-      <dt>Version</dt>
-      <dd>{info.version}</dd>
-      <dt>Data folder</dt>
-      <dd class="path">{info.dataDir ?? 'In memory (browser preview, nothing is saved)'}</dd>
-    </dl>
-  {/if}
+  </div>
 </div>
 
 <style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: var(--scrim);
+    animation: scrim-in var(--dur-fast) var(--ease-out);
+  }
+
+  .settings {
+    position: relative;
+    display: grid;
+    grid-template-columns: 212px minmax(0, 1fr);
+    width: min(860px, 100%);
+    height: min(660px, 100%);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+    box-shadow: var(--shadow);
+    font-size: var(--text-md);
+    outline: none;
+    animation: dialog-in var(--dur) var(--ease-out);
+  }
+
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    padding: 20px 10px 14px;
+    overflow-y: auto;
+    background: var(--side);
+  }
+
+  h2 {
+    margin: 0 10px 14px;
+    font-family: var(--font-title);
+    font-size: 19px;
+    font-stretch: var(--title-stretch);
+    font-weight: var(--h2-weight);
+  }
+
+  nav button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-item);
+    background: none;
+    color: var(--fg);
+    font-size: var(--text-ui);
+    text-align: left;
+  }
+
+  nav button :global(svg) {
+    flex: none;
+    color: var(--muted);
+  }
+
+  nav button:hover {
+    background: var(--side-hover);
+  }
+
+  nav button[aria-current='true'] {
+    background: var(--bg);
+    box-shadow: var(--row-shadow);
+    font-weight: 600;
+  }
+
+  nav button[aria-current='true'] :global(svg) {
+    color: var(--accent);
+  }
+
+  .version {
+    margin: auto 10px 0;
+    padding-top: 12px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1;
+    background: var(--bg);
+  }
+
+  .content {
+    min-height: 0;
+    padding: 0 32px;
+    overflow-y: auto;
+    outline-offset: -3px;
+  }
+
+  .content > section {
+    padding: 24px 0 30px;
+  }
+
+  .content > section + section {
+    border-top: 1px solid var(--line);
+  }
+
+  h3 {
+    margin: 0 44px 0 0;
+    font-family: var(--font-title);
+    font-size: 21px;
+    font-stretch: var(--title-stretch);
+    font-weight: var(--h2-weight);
+    letter-spacing: var(--title-track);
+  }
+
+  h4 {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: 600;
+  }
+
+  .lead {
+    max-width: 62ch;
+    margin: 4px 0 18px;
+    color: var(--muted);
+  }
+
+  .lead b {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .styles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+
+  .style {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    text-align: left;
+  }
+
+  .style b {
+    margin-top: 9px;
+    font-weight: 600;
+  }
+
+  .style small {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .style:focus-visible {
+    outline-offset: 5px;
+  }
+
+  .preview {
+    position: relative;
+    display: block;
+    height: 118px;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background: var(--desk);
+    box-shadow: 0 0 0 1px var(--line);
+    transition: box-shadow var(--dur-fast) var(--ease-out);
+  }
+
+  .style:hover .preview {
+    box-shadow: 0 0 0 1px var(--faint);
+  }
+
+  .style[aria-checked='true'] .preview {
+    box-shadow:
+      0 0 0 2px var(--bg),
+      0 0 0 4px var(--accent);
+  }
+
+  .preview i {
+    display: block;
+    height: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--ink) 26%, transparent);
+  }
+
+  .p-side {
+    position: absolute;
+    top: 26px;
+    left: 9px;
+    display: grid;
+    gap: 8px;
+    width: 23%;
+  }
+
+  .p-side i.on {
+    background: var(--tint);
+  }
+
+  .p-tab {
+    position: absolute;
+    top: 9px;
+    left: calc(23% + 24px);
+    width: 44px;
+    height: 16px;
+    border-radius: var(--corner) var(--corner) 0 0;
+    background: var(--sheet);
+  }
+
+  .p-sheet {
+    position: absolute;
+    inset: 22px 7px 7px calc(23% + 18px);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 13px 14px;
+    border-radius: var(--corner);
+    background: var(--sheet);
+  }
+
+  .p-title {
+    color: var(--ink);
+    font-size: 20px;
+    font-weight: 650;
+    line-height: 1.1;
+  }
+
+  .p-sheet .short {
+    width: 62%;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    min-height: 54px;
+    padding: 8px 0;
+  }
+
+  .row > div:first-child .hint {
+    max-width: 46ch;
+  }
+
+  .row > .btn {
+    flex: none;
+  }
+
+  .segmented {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius);
+    background: var(--hover);
+  }
+
+  .segmented button {
+    min-width: 74px;
+    min-height: 30px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+
+  .segmented button:hover {
+    color: var(--fg);
+  }
+
+  .segmented button[aria-checked='true'] {
+    background: var(--active-bg);
+    box-shadow: var(--row-shadow);
+    color: var(--active-fg);
+    font-weight: 600;
+  }
+
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .swatch {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--swatch);
+    box-shadow: 0 0 0 0 var(--swatch);
+    transition: box-shadow var(--dur-fast) var(--ease-out);
+  }
+
+  .swatch.default {
+    background: conic-gradient(var(--swatch) 0 50%, var(--faint) 0);
+  }
+
+  .swatch:hover {
+    box-shadow:
+      0 0 0 3px var(--bg),
+      0 0 0 4px var(--faint);
+  }
+
+  .swatch[aria-checked='true'] {
+    box-shadow:
+      0 0 0 3px var(--bg),
+      0 0 0 5px var(--swatch);
+  }
+
+  .swatch:focus-visible {
+    outline-offset: 7px;
+  }
+
+  .select {
+    min-width: 220px;
+    max-width: 60%;
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--raised);
+  }
+
+  .block {
+    padding: 14px 0;
+  }
+
+  .block + .block {
+    border-top: 1px solid var(--line);
+  }
+
+  .hint {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 34px;
+    padding: 0 13px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--raised);
+    font-size: var(--text-ui);
+    font-weight: 500;
+  }
+
+  .btn:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .btn:disabled {
+    opacity: 0.6;
+  }
+
+  .btn.primary {
+    border-color: transparent;
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+
+  .btn.confirm {
+    border-color: var(--tag-rose-fg);
+    color: var(--tag-rose-fg);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
   .account {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 0;
+    margin-bottom: 8px;
+    padding: 10px 12px 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
   }
 
   .account-text {
@@ -443,7 +955,7 @@
     flex: 1;
     flex-direction: column;
     min-width: 0;
-    line-height: 1.35;
+    line-height: 1.4;
   }
 
   .account-text small {
@@ -462,262 +974,12 @@
     color: var(--tag-rose-fg);
   }
 
-  .account > button {
-    flex: none;
-    min-height: var(--touch-min);
-    padding: 0 10px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--fg);
-  }
-
-  .account > button:hover {
-    background: var(--hover);
-  }
-
-  .account > button.confirm {
-    border-color: var(--tag-rose-fg);
-    color: var(--tag-rose-fg);
-  }
-
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 30;
-    border: 0;
-    padding: 0;
-    background: transparent;
-  }
-
-  .panel {
-    max-height: calc(100vh - var(--topbar-height) - 16px);
-    overflow-y: auto;
-    position: fixed;
-    top: calc(var(--topbar-height) + 4px);
-    right: 12px;
-    z-index: 31;
-    width: min(340px, calc(100vw - 24px));
-    padding: var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--raised);
-    box-shadow: var(--shadow);
-    font-size: var(--text-ui);
-    animation: pop var(--dur-fast) var(--ease);
-  }
-
-  @keyframes pop {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-  }
-
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: -4px -4px var(--space-2) 0;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: var(--text-lg);
-    font-weight: 600;
-  }
-
-  .group {
-    margin: 0;
-    color: var(--fg);
-    font-weight: 600;
-  }
-
-  .swatches {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .swatch {
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    border: 2px solid transparent;
-    border-radius: 50%;
-    background: var(--swatch);
-    box-shadow: inset 0 0 0 3px var(--raised);
-  }
-
-  .swatch.default {
-    background: conic-gradient(var(--swatch) 0 50%, var(--line) 0);
-  }
-
-  .swatch[aria-checked='true'] {
-    border-color: var(--swatch);
-  }
-
-  .about {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: 2px var(--space-3);
-    margin: var(--space-3) 0 0;
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--line);
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-
-  .about dd {
-    margin: 0;
-  }
-
-  .path {
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    overflow-wrap: anywhere;
-  }
-
-  h3 {
-    margin: var(--space-4) 0 var(--space-2);
-    color: var(--muted);
-    font-size: var(--text-sm);
-    font-weight: 600;
-  }
-
-  .styles {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-  }
-
-  .style {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-2);
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    text-align: left;
-  }
-
-  .style:hover {
-    background: var(--hover);
-  }
-
-  .style[aria-checked='true'] {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-
-  .style :global(svg) {
-    margin-left: auto;
-    color: var(--accent);
-  }
-
-  .preview {
-    position: relative;
-    flex: none;
-    width: 52px;
-    height: 36px;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-  }
-
-  .preview-side {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 16px;
-  }
-
-  .preview-line {
-    position: absolute;
-    top: 12px;
-    left: 22px;
-    width: 22px;
-    height: 4px;
-    border-radius: 2px;
-  }
-
-  .style-text {
-    display: flex;
-    flex-direction: column;
-    line-height: 1.3;
-  }
-
-  .style-text b {
-    font-weight: 600;
-  }
-
-  .style-text small {
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-
-  .segmented {
-    display: flex;
-    gap: 2px;
-    padding: 3px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--bg);
-  }
-
-  .segmented button {
-    flex: 1;
-    min-height: 30px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--muted);
-  }
-
-  .segmented button:hover {
-    color: var(--fg);
-  }
-
-  .segmented button[aria-checked='true'] {
-    background: var(--active-bg);
-    color: var(--active-fg);
-    font-weight: 600;
-  }
-
-  .note {
-    margin: var(--space-4) 0 0;
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-
-  .group.files {
-    margin-top: var(--space-5);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--line);
-  }
-
-  .select {
-    width: 100%;
-    min-height: var(--touch-min);
-    margin-bottom: var(--space-2);
-    padding: 0 8px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-  }
-
-  .hint {
-    margin: 0 0 var(--space-2);
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-
   .mirror-state {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin: 0;
-    font-size: var(--text-sm);
+    gap: 7px;
+    margin: 10px 0 0;
+    font-size: var(--text-ui);
   }
 
   .mirror-state::before {
@@ -732,10 +994,17 @@
     background: var(--tag-rose-fg);
   }
 
-  .warning {
-    margin: var(--space-1) 0 0;
-    color: var(--tag-rose-fg);
+  .path {
+    margin: 2px 0 0;
+    font-family: var(--font-mono);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .warning {
+    margin: 6px 0 0;
+    color: var(--tag-rose-fg);
+    font-size: var(--text-ui);
     overflow-wrap: anywhere;
   }
 
@@ -744,55 +1013,88 @@
     align-items: center;
     gap: 10px;
     min-height: var(--touch-min);
-    margin-top: var(--space-1);
+    margin-top: 8px;
   }
 
   .check input {
     width: 24px;
     height: 24px;
-    margin: 0 -4px;
+    margin: 0 -2px 0 -4px;
     accent-color: var(--accent);
   }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    margin-top: var(--space-2);
-  }
-
-  .actions button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: var(--touch-min);
-    padding: 0 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-  }
-
-  .actions button:hover:not(:disabled) {
-    background: var(--hover);
-  }
-
-  .actions button:disabled {
-    opacity: 0.6;
-  }
-
-  .actions .wide {
-    flex: 1;
-  }
-
-  .actions.export span {
-    flex: 1 0 100%;
+  .about {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 20px;
+    margin: 10px 0 0;
     color: var(--muted);
-    font-size: var(--text-sm);
+    font-size: var(--text-ui);
   }
 
-  .actions.export button {
-    flex: 1;
+  .about dd {
+    margin: 0;
+  }
+
+  @media (max-width: 760px) {
+    .scrim {
+      padding: 8px;
+    }
+
+    .settings {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    nav {
+      flex-direction: row;
+      flex-wrap: wrap;
+      padding: 14px 10px 10px;
+    }
+
+    nav h2 {
+      flex: 1 0 80%;
+      margin-bottom: 8px;
+    }
+
+    nav button :global(svg),
+    .version {
+      display: none;
+    }
+
+    .close {
+      background: none;
+    }
+
+    .content {
+      padding: 0 18px;
+    }
+
+    .styles {
+      gap: 10px;
+    }
+
+    .style small,
+    .p-side {
+      display: none;
+    }
+
+    .preview {
+      height: 88px;
+    }
+
+    .p-tab {
+      left: 14px;
+    }
+
+    .p-sheet {
+      left: 7px;
+      padding: 11px;
+    }
+
+    .row {
+      flex-wrap: wrap;
+      gap: 8px 24px;
+    }
   }
 </style>

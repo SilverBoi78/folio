@@ -29,7 +29,7 @@ for (const style of ['graphite', 'paper', 'soft']) {
   }
 }
 
-test('every main view and dialog passes an accessibility audit', async ({ page }) => {
+test('every main view passes an accessibility audit', async ({ page }) => {
   await page.clock.setFixedTime(new Date(2026, 9, 1, 9, 30));
   await page.goto('/');
   await expect(title(page)).toHaveValue('Welcome to Folio');
@@ -52,6 +52,15 @@ test('every main view and dialog passes an accessibility audit', async ({ page }
   await expect(page.getByRole('tab', { name: /To do/ })).toBeVisible();
   await expectNoViolations(page, 'tasks');
 
+  await page.keyboard.press('Control+t');
+  await expect(page.getByRole('heading', { name: 'Recent pages' })).toBeVisible();
+  await expectNoViolations(page, 'start');
+
+  await page.keyboard.press('Control+Shift+P');
+  await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+  await expectNoViolations(page, 'command palette');
+  await page.keyboard.press('Escape');
+
   await sidebar(page).getByRole('button', { name: 'Trash' }).click();
   await expectNoViolations(page, 'trash');
   await page.keyboard.press('Escape');
@@ -67,12 +76,18 @@ test('every main view and dialog passes an accessibility audit', async ({ page }
   await expectNoViolations(page, 'page menu');
   await page.keyboard.press('Escape');
 
-  await page.getByRole('button', { name: 'New database' }).click();
+  await sidebar(page).getByRole('button', { name: 'New', exact: true }).click();
+  await expectNoViolations(page, 'new menu');
+  await page.getByRole('dialog', { name: 'New' }).getByRole('button', { name: /Database/ }).click();
   await page.getByRole('button', { name: 'New row' }).click();
   await page.keyboard.type('First row');
   await page.keyboard.press('Escape');
   await expectNoViolations(page, 'database');
+});
 
+test('the server, sign-in and share dialogs pass an accessibility audit', async ({ page }) => {
+  await page.goto('/');
+  await expect(title(page)).toHaveValue('Welcome to Folio');
   await sidebar(page).getByRole('button', { name: /Switch workspace/ }).click();
   await page.getByRole('dialog', { name: 'Workspaces' }).getByRole('button', { name: 'Add a server' }).click();
   const add = page.getByRole('dialog', { name: 'Add a server' });

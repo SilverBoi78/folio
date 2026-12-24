@@ -3,14 +3,16 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { Folio, TagCount, TaskEntry, WorkspaceInfo } from './backend';
 import { dropTarget, stepTarget, type DropZone } from './components/tree';
 import { today } from './dates';
+import { message } from './errors';
 import { normalizeTag } from './index/tags';
 import { exportPage, printPage } from './portability';
 import { SyncedDoc } from './sync/SyncedDoc';
+import { pagePlace, Tabs, type Place } from './tabs.svelte';
 import { setTaskChecked } from './tasks/tasks';
 import type { Workspace } from './workspace/workspace.svelte';
-import { message } from './errors';
 
 const LAST_PAGE_KEY = 'folio.lastPage';
+const TABS_KEY = 'folio.tabs';
 const EXPANDED_KEY = 'folio.expanded';
 const RECENT_KEY = 'folio.recent';
 const RECENT_LIMIT = 30;
@@ -31,6 +33,7 @@ export interface AppUiOptions {
 }
 
 export type PageAction =
+  | 'open-in-new-tab'
   | 'add-subpage'
   | 'add-database'
   | 'rename'
@@ -50,7 +53,7 @@ export type PageAction =
   | 'use-template';
 
 export class AppUi {
-  currentId = $state<string | null>(null);
+  tabs: Tabs;
   expanded: SvelteSet<string>;
   renamingId = $state<string | null>(null);
   menu = $state<{ pageId: string; anchor: HTMLElement; inTree: boolean } | null>(null);
@@ -59,10 +62,11 @@ export class AppUi {
   focusTitleFor = $state<string | null>(null);
   focusBodyFor = $state<string | null>(null);
   revealTask = $state<{ pageId: string; position: number } | null>(null);
-  tasksOpen = $state(false);
   recent = $state<string[]>([]);
   palette = $state<'pages' | 'commands' | null>(null);
-  searchQuery = $state<string | null>(null);
+  scrollTops = new Map<string, number>();
+  returning = false;
+  titleHidden = $state(false);
   tags = $state.raw<TagCount[]>([]);
   tagFilter = $state<string | null>(null);
   taggedPages = $state.raw<string[]>([]);
@@ -87,8 +91,28 @@ export class AppUi {
     this.recent = readJson<string[]>(workspace.storageKey(RECENT_KEY)) ?? [];
     const last = readJson<string>(workspace.storageKey(LAST_PAGE_KEY));
     const usable = (id: string | null) => !!id && workspace.byId.has(id);
-    this.currentId = usable(last) ? last : (workspace.tree[0]?.page.id ?? null);
+    const current = usable(last) ? last : (workspace.tree[0]?.page.id ?? null);
+    const open = (readJson<string[]>(workspace.storageKey(TABS_KEY)) ?? []).filter(usable);
+    if (current && !open.includes(current)) open.push(current);
+    this.tabs = new Tabs(open.map(pagePlace), open.indexOf(current ?? ''));
+    if (current) this.recent = [current, ...this.recent.filter((id) => id !== current)];
     workspace.presence?.set('page', this.currentId);
+  }
+
+  get currentId(): string | null {
+    return this.tabs.place.page;
+  }
+
+  get tasksOpen(): boolean {
+    return this.tabs.place.tasks;
+  }
+
+  get searchQuery(): string | null {
+    return this.tabs.place.search;
+  }
+
+  get shownPage(): string | null {
+    return this.tasksOpen || this.searchQuery !== null ? null : this.currentId;
   }
 
   get workspaces(): WorkspaceInfo[] {
@@ -108,18 +132,85 @@ export class AppUi {
     return this.workspace.canEdit;
   }
 
-  open(id: string | null) {
-    this.currentId = id;
-    this.searchQuery = null;
-    this.tasksOpen = false;
-    this.workspace.presence?.set('page', id);
+  open(id: string | null, { newTab = false }: { newTab?: boolean } = {}) {
+    if (newTab) this.tabs.add(pagePlace(id));
+    else this.tabs.go(pagePlace(id));
     if (id) {
       for (const a of this.workspace.ancestors(id)) this.expanded.add(a.id);
       this.#saveExpanded();
+    }
+    this.#arrive();
+  }
+
+  openBehind(id: string) {
+    this.tabs.add(pagePlace(id), false);
+    this.#saveTabs();
+  }
+
+  usable = (place: Place): boolean => place.page === null || this.workspace.byId.has(place.page);
+
+  travel(direction: 'back' | 'forward') {
+    if (this.tabs.travel(direction, this.usable)) this.#arrive(true);
+  }
+
+  newTab() {
+    this.open(null, { newTab: true });
+  }
+
+  selectTab(id: number) {
+    this.tabs.select(id);
+    this.#arrive(true);
+  }
+
+  selectTabAt(index: number) {
+    this.tabs.selectAt(index);
+    this.#arrive(true);
+  }
+
+  stepTab(by: 1 | -1) {
+    this.tabs.step(by);
+    this.#arrive(true);
+  }
+
+  closeTab(id = this.tabs.activeId) {
+    this.tabs.close(id);
+    this.#arrive(true);
+  }
+
+  closeOtherTabs(id = this.tabs.activeId) {
+    this.tabs.closeOthers(id);
+    this.selectTab(id);
+  }
+
+  reopenTab() {
+    if (this.tabs.reopen(this.usable)) this.#arrive(true);
+  }
+
+  moveTab(id: number, to: number) {
+    this.tabs.move(id, to);
+    this.#saveTabs();
+  }
+
+  pruneTabs() {
+    this.tabs.prune(this.usable);
+    this.#saveTabs();
+  }
+
+  #arrive(returning = false) {
+    const id = this.currentId;
+    this.returning = returning;
+    this.workspace.presence?.set('page', id);
+    if (id && id !== this.recent[0]) {
       this.recent = [id, ...this.recent.filter((r) => r !== id)].slice(0, RECENT_LIMIT);
       writeJson(this.workspace.storageKey(RECENT_KEY), this.recent);
     }
     writeJson(this.workspace.storageKey(LAST_PAGE_KEY), id);
+    this.#saveTabs();
+  }
+
+  #saveTabs() {
+    const pages = this.tabs.list.map((t) => t.place.page).filter((page) => page !== null);
+    writeJson(this.workspace.storageKey(TABS_KEY), [...new Set(pages)]);
   }
 
   createTitled(title: string, parentId: string | null = null): string {
@@ -134,14 +225,19 @@ export class AppUi {
 
   openSearch(query = '') {
     this.palette = null;
-    this.tasksOpen = false;
-    this.searchQuery = query;
+    const place = { page: this.currentId, search: query, tasks: false };
+    if (this.searchQuery === null) this.tabs.go(place);
+    else this.tabs.amend(place);
+  }
+
+  closeSearch() {
+    if (this.tabs.canGo('back', this.usable)) this.travel('back');
+    else this.open(this.currentId);
   }
 
   openTasks() {
     this.palette = null;
-    this.searchQuery = null;
-    this.tasksOpen = true;
+    this.tabs.go({ page: this.currentId, search: null, tasks: true });
   }
 
   openTask(task: Pick<TaskEntry, 'pageId' | 'position'>) {
@@ -296,6 +392,9 @@ export class AppUi {
     this.menu = null;
     if (!READ_ONLY_ACTIONS.includes(action) && !this.guard()) return;
     switch (action) {
+      case 'open-in-new-tab':
+        this.open(pageId, { newTab: true });
+        break;
       case 'add-subpage':
         this.newPage(pageId);
         break;
@@ -339,7 +438,7 @@ export class AppUi {
         break;
       case 'make-template':
         ws.setKind(pageId, 'template');
-        this.notify('This page is now a template. Use it from “New from template” or by typing / on any page.');
+        this.notify('This page is now a template. Use it from the New menu next to Pages, or by typing / on any page.');
         break;
       case 'unmake-template':
         ws.setKind(pageId, 'page');
@@ -362,7 +461,7 @@ export class AppUi {
   }
 }
 
-export const READ_ONLY_ACTIONS: PageAction[] = ['export-markdown', 'export-html', 'print'];
+export const READ_ONLY_ACTIONS: PageAction[] = ['open-in-new-tab', 'export-markdown', 'export-html', 'print'];
 
 export function setAppUi(ui: AppUi) {
   setContext(KEY, ui);

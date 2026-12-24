@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { keyParts, SHORTCUTS } from '../shortcuts';
+  import { SHORTCUTS } from '../shortcuts';
+  import Keys from './Keys.svelte';
   import Modal from './Modal.svelte';
 
   interface Props {
@@ -9,7 +10,7 @@
   let { onClose }: Props = $props();
 </script>
 
-<Modal title="Keyboard shortcuts" {onClose} wide>
+<Modal title="Keyboard shortcuts" {onClose} size="large">
   <div class="groups">
     {#each SHORTCUTS as group (group.title)}
       <section aria-label={group.title}>
@@ -21,11 +22,7 @@
               <dd>
                 {#each item.keys as combo, i (combo)}
                   {#if i > 0}<span class="or">or</span>{/if}
-                  <span class="combo">
-                    {#each keyParts(combo) as part, j (j)}{#if j > 0}<span class="plus" aria-hidden="true">+</span>{/if}<kbd
-                        >{part.trim() || part}</kbd
-                      >{/each}
-                  </span>
+                  <Keys {combo} />
                 {/each}
               </dd>
             </div>
@@ -34,22 +31,24 @@
       </section>
     {/each}
   </div>
-  <p class="hint">Every command is also in the command list: press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> and type what you want to do.</p>
+  <p class="hint">Every command is also in the command list: press <Keys combo="Ctrl+Shift+P" /> and type what you want to do.</p>
 </Modal>
 
 <style>
   .groups {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
-    gap: var(--space-4) var(--space-6);
+    columns: 2 330px;
+    column-gap: 44px;
+  }
+
+  section {
+    margin-bottom: 26px;
+    break-inside: avoid;
   }
 
   h3 {
-    margin: 0 0 var(--space-2);
-    color: var(--muted);
-    font-size: var(--text-sm);
+    margin: 0 0 6px;
+    font-size: var(--text-md);
     font-weight: 600;
-    letter-spacing: 0.02em;
   }
 
   dl {
@@ -58,39 +57,31 @@
 
   .row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    padding: 5px 0;
-    border-bottom: 1px solid var(--line);
+    min-height: 31px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-ui);
   }
 
   dt {
     min-width: 0;
+    color: var(--fg);
   }
 
   dd {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
-    gap: 4px;
+    gap: 5px;
     margin: 0;
     white-space: nowrap;
   }
 
-  .combo {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 2px;
-  }
-
-  .plus,
   .or {
-    color: var(--muted);
     font-size: var(--text-xs);
-  }
-
-  kbd {
-    white-space: pre;
   }
 </style>

@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { ChevronRight, Database, Ellipsis, FileText, LayoutTemplate, Plus } from '@lucide/svelte';
+  import { ChevronRight, Ellipsis, LayoutTemplate, Plus } from '@lucide/svelte';
   import { tick } from 'svelte';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import PageIcon from './PageIcon.svelte';
   import type { DropZone, TreeRow } from './tree';
 
   interface Props {
@@ -18,7 +19,7 @@
   let page = $derived(row.node.page);
   let hasChildren = $derived(row.node.children.length > 0);
   let expanded = $derived(ui.expanded.has(page.id));
-  let active = $derived(ui.currentId === page.id);
+  let active = $derived(ui.shownPage === page.id);
   let renaming = $derived(ui.renamingId === page.id);
   let dropZone = $derived(ui.drag && ui.drag.overId === page.id && ui.drag.id !== page.id ? ui.drag.zone : null);
   let label = $derived(page.kind === 'template' ? `${displayTitle(page)} (template)` : displayTitle(page));
@@ -96,7 +97,8 @@
   data-page-id={page.id}
   bind:this={rowEl}
   draggable={!renaming && ui.canEdit}
-  onclick={() => !renaming && ui.open(page.id)}
+  onclick={(e) => !renaming && ui.open(page.id, { newTab: e.ctrlKey || e.metaKey })}
+  onauxclick={(e) => e.button === 1 && ui.openBehind(page.id)}
   ondblclick={() => ui.canEdit && !renaming && (ui.renamingId = page.id)}
   onfocus={onFocusRow}
   ondragstart={onDragStart}
@@ -109,6 +111,7 @@
     openMenu(menuButton);
   }}
 >
+  {#if row.depth}<span class="guides" aria-hidden="true" style:width="{row.depth * 14}px"></span>{/if}
   <button
     class="twisty"
     class:hidden={!hasChildren}
@@ -123,11 +126,7 @@
     <span class="chev" class:open={expanded}><ChevronRight size={14} /></span>
   </button>
 
-  <span class="icon" aria-hidden="true"
-    >{#if page.icon}{page.icon}{:else if page.kind === 'database'}<Database size={15} />{:else if page.kind === 'template'}<LayoutTemplate
-        size={15}
-      />{:else}<FileText size={15} />{/if}</span
-  >
+  <span class="icon"><PageIcon {page} /></span>
   {#if renaming}
     <input
       class="rename"
@@ -203,6 +202,11 @@
   .row.active {
     background: var(--active-bg);
     color: var(--active-fg);
+    box-shadow: var(--row-shadow);
+  }
+
+  .row.active .icon :global(svg) {
+    color: var(--accent);
   }
 
   .row.active .title {
@@ -268,13 +272,22 @@
 
   .icon {
     display: grid;
-    place-items: center;
     flex: none;
-    width: 18px;
     margin-left: 4px;
-    color: var(--muted);
-    font-family: 'Noto Color Emoji', 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;
-    font-size: 15px;
+  }
+
+  .guides {
+    position: absolute;
+    inset: 0 auto 0 14px;
+    background: repeating-linear-gradient(to right, color-mix(in srgb, var(--muted) 28%, transparent) 0 1px, transparent 1px 14px);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--dur) var(--ease);
+  }
+
+  :global(.tree:hover) .guides,
+  :global(.tree:focus-within) .guides {
+    opacity: 1;
   }
 
   .title {
@@ -308,15 +321,20 @@
     opacity: 0;
   }
 
+  .row:not(:hover, :focus, :focus-within) .actions {
+    width: 0;
+    overflow: hidden;
+  }
+
   .row:hover .actions,
   .row:focus-within .actions,
-  .row:focus .actions,
-  .row.active .actions {
+  .row:focus .actions {
     opacity: 1;
   }
 
   @media (hover: none) {
-    .actions {
+    .row .actions {
+      width: auto;
       opacity: 1;
     }
   }
