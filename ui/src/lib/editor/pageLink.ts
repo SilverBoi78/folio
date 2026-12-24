@@ -126,8 +126,12 @@ export const PageLink = Node.create<PageLinkOptions>({
       label.className = 'page-link-title';
       dom.append(icon, label);
 
+      let shown = '';
       const render = () => {
         const ref = refOf(pages, pageId);
+        const state = JSON.stringify([pageId, ref.icon, ref.title, ref.missing, ref.trashed]);
+        if (state === shown) return;
+        shown = state;
         dom.dataset.pageId = pageId;
         icon.textContent = ref.icon;
         icon.hidden = !ref.icon;

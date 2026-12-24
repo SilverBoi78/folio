@@ -155,8 +155,12 @@ impl TestServer {
         req.send().await.unwrap()
     }
 
+    pub fn sync_url(&self) -> String {
+        format!("ws://{}/api/v1/sync", self.addr)
+    }
+
     pub async fn connect(&self, token: &str) -> SyncClient {
-        SyncClient::connect(&format!("ws://{}/api/v1/sync", self.addr), Some(token))
+        SyncClient::connect(&self.sync_url(), Some(token))
             .await
             .expect("the socket opens")
     }

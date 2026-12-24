@@ -10,11 +10,9 @@ import {
   buildTree,
   compareSiblings,
   createPage,
-  deletePageForever,
+  deletePagesForever,
   isTrashed,
   movePage,
-  pagesMap,
-  readPages,
   readSettings,
   restorePage,
   setIcon,
@@ -24,6 +22,7 @@ import {
   subtreeIds,
   trashedPages,
   trashPage,
+  watchPages,
   type PageKind,
   type PageMeta,
   type SettingKey,
@@ -79,8 +78,10 @@ export class Workspace {
     this.shared = info.kind === 'shared';
     this.me = this.shared ? presenceUser(info.user) : null;
     this.syncStatus = info.status;
-    this.#refresh();
-    pagesMap(meta.doc).observeDeep(() => this.#refresh());
+    watchPages(meta.doc, (pages) => {
+      this.pages = pages;
+      for (const listener of this.#listeners) listener();
+    });
     this.settings = readSettings(meta.doc);
     settingsMap(meta.doc).observe(() => (this.settings = readSettings(meta.doc)));
   }
@@ -266,14 +267,13 @@ export class Workspace {
     restorePage(this.doc, id);
   }
 
-  async deleteForever(id: string) {
-    const ids = deletePageForever(this.doc, id);
-    await Promise.all(ids.map((pid) => this.backend.deleteDoc(pid)));
+  async deleteForever(...ids: string[]) {
+    const deleted = deletePagesForever(this.doc, ...ids);
+    await Promise.all(deleted.map((id) => this.backend.deleteDoc(id)));
   }
 
   async emptyTrash() {
-    const ids = this.trash.map((p) => p.id);
-    for (const id of ids) await this.deleteForever(id);
+    await this.deleteForever(...this.trash.map((p) => p.id));
   }
 
   isTrashed(id: string): boolean {
@@ -313,11 +313,6 @@ export class Workspace {
   onChange(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
-  }
-
-  #refresh() {
-    this.pages = readPages(this.doc);
-    for (const listener of this.#listeners) listener();
   }
 }
 

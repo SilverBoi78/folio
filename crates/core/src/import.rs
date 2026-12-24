@@ -1,12 +1,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use yrs::{Any, Doc, Map, MapPrelim, ReadTxn, StateVector, Transact};
 
 use crate::attachments::AttachmentStore;
 use crate::blocks::{self, PageBody};
 use crate::export::{FRONTMATTER_KEYS, TEMPLATE_KEY};
+use crate::hub::lock;
 use crate::markdown::frontmatter;
 use crate::markdown::parse::{self, Resolver};
 use crate::{DocHub, Result, order_key, time};
@@ -14,6 +16,7 @@ use crate::{DocHub, Result, order_key, time};
 const MAX_NOTE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_NOTES: usize = 20_000;
 const MAX_SKIPPED: usize = 50;
+const DOCS_PER_LOCK: usize = 25;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ImportReport {
@@ -45,7 +48,7 @@ struct NewPage {
 }
 
 pub fn import_folder(
-    hub: &mut DocHub,
+    hub: &Mutex<DocHub>,
     attachments: &AttachmentStore,
     workspace_id: &str,
     dir: &Path,
@@ -56,9 +59,8 @@ pub fn import_folder(
     walk(dir, "", &mut files, &mut report);
     files.sort();
 
-    let meta = hub.store().load(workspace_id)?;
-    let existing = existing_pages(&meta);
-    let mut used_ids: HashSet<String> = existing.keys().cloned().collect();
+    let known = lock(hub).store().load(workspace_id)?;
+    let mut used_ids: HashSet<String> = existing_pages(&known).into_keys().collect();
 
     let mut notes = Vec::new();
     for rel in files.iter().filter(|f| is_note(f)) {
@@ -128,6 +130,7 @@ pub fn import_folder(
     }
 
     let mut resolver = VaultResolver::new(dir, &files, &notes, attachments);
+    let mut docs: Vec<(&str, Vec<u8>)> = Vec::with_capacity(notes.len());
     for note in &notes {
         resolver.current_dir = split_dir(&note.rel).0.to_owned();
         let blocks = parse::parse(&note.body, &mut resolver);
@@ -142,7 +145,13 @@ pub fn import_folder(
         let update = doc
             .transact()
             .encode_state_as_update_v1(&StateVector::default());
-        hub.apply_update(&note.id, &update, None)?;
+        docs.push((&note.id, update));
+    }
+    for batch in docs.chunks(DOCS_PER_LOCK) {
+        let mut hub = lock(hub);
+        for (id, update) in batch {
+            hub.apply_update(id, update, None)?;
+        }
     }
     report.images = resolver.imported.len();
     for message in resolver.skipped {
@@ -163,7 +172,9 @@ pub fn import_folder(
     report.pages = pages.len();
     report.root = root_id;
     if !pages.is_empty() {
-        let update = add_pages(&meta, &existing, pages);
+        let mut hub = lock(hub);
+        let meta = hub.store().load(workspace_id)?;
+        let update = add_pages(&meta, &existing_pages(&meta), pages);
         hub.apply_update(workspace_id, &update, None)?;
     }
     Ok(report)
@@ -258,7 +269,7 @@ fn folder_parent(
 fn read_note(
     path: &Path,
     rel: &str,
-    hub: &DocHub,
+    hub: &Mutex<DocHub>,
     used: &mut HashSet<String>,
 ) -> std::result::Result<Note, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
@@ -289,7 +300,9 @@ fn read_note(
     }
     let id = match fm_id {
         Some(id)
-            if is_uuid(&id) && !used.contains(&id) && !hub.store().exists(&id).unwrap_or(true) =>
+            if is_uuid(&id)
+                && !used.contains(&id)
+                && !lock(hub).store().exists(&id).unwrap_or(true) =>
         {
             id
         }

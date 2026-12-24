@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { autoUpdate, computePosition, flip, offset, shift, type Placement, type VirtualElement } from '@floating-ui/dom';
+  import { autoUpdate, type Placement, type VirtualElement } from '@floating-ui/dom';
   import { onMount, type Snippet } from 'svelte';
+  import { placeAt } from '../floating';
 
   interface Props {
     anchor: HTMLElement | VirtualElement;
@@ -16,11 +17,7 @@
 
   onMount(() => {
     const place = () =>
-      computePosition(anchor, el, {
-        strategy: 'fixed',
-        placement,
-        middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 })],
-      }).then(({ x, y }) => Object.assign(el.style, { left: `${x}px`, top: `${y}px` }));
+      placeAt(anchor, el, placement);
     const stop = autoUpdate(anchor, el, place);
     const first = el.querySelector<HTMLElement>('[data-autofocus]') ?? el.querySelector<HTMLElement>('input, select, button');
     first?.focus();

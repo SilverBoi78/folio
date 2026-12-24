@@ -67,7 +67,8 @@ fn build(path: &std::path::Path) {
         hub.apply_update(&page_id(i), &page_update(i), None)
             .unwrap();
     }
-    hub.compact_all().unwrap();
+    let run = hub.compact_all();
+    assert!(run.errors.is_empty());
     let run = hub.index_pending();
     assert!(run.errors.is_empty());
 }
@@ -104,7 +105,9 @@ fn a_10k_page_workspace_opens_quickly() {
         "file: {} MB",
         std::fs::metadata(&path).unwrap().len() / 1_000_000
     );
-    timed("reindex meta", || store.index_doc(META).unwrap());
+    timed("reindex meta", || {
+        store.index_docs(&[META.to_owned()], None).unwrap()
+    });
     timed("state vectors of every doc", || {
         for i in 0..PAGES {
             store.state_vector(&page_id(i)).unwrap();

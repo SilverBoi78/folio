@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params, params_from_iter};
 use rusqlite_migration::{M, Migrations};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
@@ -11,6 +11,7 @@ use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use crate::database::{self, DbRow, Query};
 use crate::index::{self, Backlink, SearchHit, TagCount, TaskEntry};
+use crate::time::now_ms;
 use crate::{Error, Result};
 
 const MIGRATION_LIST: &[M<'static>] = &[
@@ -25,6 +26,7 @@ const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_LIST);
 
 pub const DEFAULT_COMPACT_THRESHOLD: usize = 200;
 
+const STATEMENT_CACHE: usize = 64;
 const LOCAL_WORKSPACE_KEY: &str = "local_workspace_id";
 pub(crate) const INDEX_VERSION_KEY: &str = "index_version";
 const INDEX_VERSION: &str = "3";
@@ -38,6 +40,12 @@ pub struct Repair {
     pub damaged_copy: PathBuf,
     pub recovered: usize,
     pub lost: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct Batch {
+    pub visited: usize,
+    pub errors: Vec<(String, Error)>,
 }
 
 impl DocStore {
@@ -64,6 +72,7 @@ impl DocStore {
     fn init(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         MIGRATIONS.to_latest(&mut conn)?;
         let mut store = Self { conn };
         if store.setting(INDEX_VERSION_KEY)?.as_deref() != Some(INDEX_VERSION) {
@@ -75,7 +84,8 @@ impl DocStore {
 
     pub fn exists(&self, doc_id: &str) -> Result<bool> {
         check_id(doc_id)?;
-        let found = self.conn.query_row(
+        let found = query_one(
+            &self.conn,
             "SELECT EXISTS(SELECT 1 FROM docs WHERE id = ?1)
                      OR EXISTS(SELECT 1 FROM doc_updates WHERE doc_id = ?1)",
             [doc_id],
@@ -113,7 +123,8 @@ impl DocStore {
         check_id(doc_id)?;
         Update::decode_v1(update).map_err(|e| Error::InvalidUpdate(e.to_string()))?;
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
+        execute(
+            &tx,
             "INSERT INTO doc_updates (doc_id, data, created_at) VALUES (?1, ?2, ?3)",
             params![doc_id, update, now_ms()],
         )?;
@@ -124,7 +135,8 @@ impl DocStore {
 
     pub fn pending_updates(&self, doc_id: &str) -> Result<usize> {
         check_id(doc_id)?;
-        let n: i64 = self.conn.query_row(
+        let n: i64 = query_one(
+            &self.conn,
             "SELECT COUNT(*) FROM doc_updates WHERE doc_id = ?1",
             [doc_id],
             |row| row.get(0),
@@ -140,6 +152,43 @@ impl DocStore {
         Ok(())
     }
 
+    pub fn compact_docs(&mut self, ids: &[String], deadline: Option<Instant>) -> Result<Batch> {
+        self.each_doc(ids, deadline, compact_in)
+    }
+
+    pub fn index_docs(&mut self, ids: &[String], deadline: Option<Instant>) -> Result<Batch> {
+        self.each_doc(ids, deadline, |conn, doc_id| {
+            let (doc, _) = load_doc(conn, doc_id)?;
+            index::index_doc(conn, doc_id, &doc)
+        })
+    }
+
+    fn each_doc(
+        &mut self,
+        ids: &[String],
+        deadline: Option<Instant>,
+        work: impl Fn(&Connection, &str) -> Result<()>,
+    ) -> Result<Batch> {
+        let mut batch = Batch::default();
+        let mut tx = self.conn.transaction()?;
+        for doc_id in ids {
+            let point = tx.savepoint()?;
+            match check_id(doc_id).and_then(|()| work(&point, doc_id)) {
+                Ok(()) => point.commit()?,
+                Err(e) => {
+                    point.finish()?;
+                    batch.errors.push((doc_id.clone(), e));
+                }
+            }
+            batch.visited += 1;
+            if deadline.is_some_and(|at| Instant::now() >= at) {
+                break;
+            }
+        }
+        tx.commit()?;
+        Ok(batch)
+    }
+
     pub fn compact_if_needed(&mut self, doc_id: &str, threshold: usize) -> Result<bool> {
         if self.pending_updates(doc_id)? < threshold {
             return Ok(false);
@@ -151,18 +200,9 @@ impl DocStore {
     pub fn delete(&mut self, doc_id: &str) -> Result<()> {
         check_id(doc_id)?;
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM docs WHERE id = ?1", [doc_id])?;
-        tx.execute("DELETE FROM doc_updates WHERE doc_id = ?1", [doc_id])?;
+        execute(&tx, "DELETE FROM docs WHERE id = ?1", [doc_id])?;
+        execute(&tx, "DELETE FROM doc_updates WHERE doc_id = ?1", [doc_id])?;
         index::remove_doc(&tx, doc_id)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub fn index_doc(&mut self, doc_id: &str) -> Result<()> {
-        check_id(doc_id)?;
-        let doc = self.load(doc_id)?;
-        let tx = self.conn.transaction()?;
-        index::index_doc(&tx, doc_id, &doc)?;
         tx.commit()?;
         Ok(())
     }
@@ -200,7 +240,8 @@ impl DocStore {
 
     pub fn edited_at(&self, doc_id: &str) -> Result<Option<i64>> {
         check_id(doc_id)?;
-        let edited = self.conn.query_row(
+        let edited = query_one(
+            &self.conn,
             "SELECT MAX(t) FROM (
                  SELECT MAX(created_at) AS t FROM doc_updates WHERE doc_id = ?1
                  UNION ALL SELECT updated_at FROM docs WHERE id = ?1)",
@@ -216,12 +257,13 @@ impl DocStore {
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        let value = self
-            .conn
-            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
-                row.get(0)
-            })
-            .optional()?;
+        let value = query_one(
+            &self.conn,
+            "SELECT value FROM settings WHERE key = ?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()?;
         Ok(value)
     }
 
@@ -245,7 +287,8 @@ impl DocStore {
     }
 
     pub fn attachment_synced(&self, id: &str) -> Result<bool> {
-        let found = self.conn.query_row(
+        let found = query_one(
+            &self.conn,
             "SELECT EXISTS(SELECT 1 FROM synced_attachments WHERE id = ?1)",
             [id],
             |row| row.get(0),
@@ -254,7 +297,8 @@ impl DocStore {
     }
 
     pub fn mark_attachment_synced(&self, id: &str) -> Result<()> {
-        self.conn.execute(
+        execute(
+            &self.conn,
             "INSERT OR IGNORE INTO synced_attachments (id) VALUES (?1)",
             [id],
         )?;
@@ -441,6 +485,23 @@ fn remove_db_files(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn execute(
+    conn: &Connection,
+    sql: &str,
+    params: impl Params,
+) -> rusqlite::Result<usize> {
+    conn.prepare_cached(sql)?.execute(params)
+}
+
+pub(crate) fn query_one<T>(
+    conn: &Connection,
+    sql: &str,
+    params: impl Params,
+    read: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    conn.prepare_cached(sql)?.query_row(params, read)
+}
+
 fn check_id(doc_id: &str) -> Result<()> {
     if doc_id.trim().is_empty() {
         return Err(Error::EmptyDocId);
@@ -449,11 +510,13 @@ fn check_id(doc_id: &str) -> Result<()> {
 }
 
 fn load_doc(conn: &Connection, doc_id: &str) -> Result<(Doc, Option<i64>)> {
-    let snapshot: Option<Vec<u8>> = conn
-        .query_row("SELECT snapshot FROM docs WHERE id = ?1", [doc_id], |row| {
-            row.get(0)
-        })
-        .optional()?;
+    let snapshot: Option<Vec<u8>> = query_one(
+        conn,
+        "SELECT snapshot FROM docs WHERE id = ?1",
+        [doc_id],
+        |row| row.get(0),
+    )
+    .optional()?;
 
     let mut stmt =
         conn.prepare_cached("SELECT seq, data FROM doc_updates WHERE doc_id = ?1 ORDER BY seq")?;
@@ -483,7 +546,7 @@ fn apply(txn: &mut yrs::TransactionMut<'_>, bytes: &[u8]) -> Result<()> {
         .map_err(|e| Error::InvalidUpdate(e.to_string()))
 }
 
-fn compact_in(tx: &Transaction<'_>, doc_id: &str) -> Result<()> {
+fn compact_in(tx: &Connection, doc_id: &str) -> Result<()> {
     let (doc, last_seq) = load_doc(tx, doc_id)?;
     let Some(last_seq) = last_seq else {
         return Ok(());
@@ -491,29 +554,25 @@ fn compact_in(tx: &Transaction<'_>, doc_id: &str) -> Result<()> {
     let snapshot = doc
         .transact()
         .encode_state_as_update_v1(&StateVector::default());
-    let edited: i64 = tx.query_row(
+    let edited: i64 = query_one(
+        tx,
         "SELECT MAX(created_at) FROM doc_updates WHERE doc_id = ?1 AND seq <= ?2",
         params![doc_id, last_seq],
         |row| row.get(0),
     )?;
-    tx.execute(
+    execute(
+        tx,
         "INSERT INTO docs (id, snapshot, updated_at) VALUES (?1, ?2, ?3)
          ON CONFLICT (id) DO UPDATE SET snapshot = excluded.snapshot,
              updated_at = MAX(docs.updated_at, excluded.updated_at)",
         params![doc_id, snapshot, edited],
     )?;
-    tx.execute(
+    execute(
+        tx,
         "DELETE FROM doc_updates WHERE doc_id = ?1 AND seq <= ?2",
         params![doc_id, last_seq],
     )?;
     Ok(())
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

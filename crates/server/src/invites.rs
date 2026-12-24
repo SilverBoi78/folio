@@ -3,6 +3,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State as Extract};
 use axum::http::StatusCode;
 use axum::response::Html;
+use folio_core::html::escape;
 use folio_core::{ids, time};
 use folio_protocol::api::{
     AcceptInvite, AcceptedInvite, CreatedInvite, InviteInfo, InviteSummary, NewInvite, Role, User,
@@ -364,21 +365,6 @@ pub async fn invite_page(
     )))
 }
 
-fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,10 +395,5 @@ mod tests {
             Ok::<_, rusqlite::Error>(())
         })
         .unwrap();
-    }
-
-    #[test]
-    fn page_text_is_escaped() {
-        assert_eq!(escape("<b>&\"'"), "&lt;b&gt;&amp;&quot;&#39;");
     }
 }

@@ -6,11 +6,12 @@ mod workspaces;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use folio_core::hub::{DEFAULT_IDLE_COMPACTION, DEFAULT_INDEX_DELAY};
-use folio_core::{AttachmentStore, DocStore, IndexRun};
+use folio_core::hub::{DEFAULT_IDLE_COMPACTION, DEFAULT_INDEX_DELAY, WORK_BUDGET, lock};
+use folio_core::{AttachmentStore, DocStore, Run};
 use folio_protocol::api::Role;
 use mirror::MirrorStatus;
 use serde::Serialize;
@@ -27,6 +28,7 @@ const MIRROR_STATUS_EVENT: &str = "mirror-status";
 pub(crate) const MIRROR_FOLDER_KEY: &str = "mirror_folder";
 const DATA_DIR_VAR: &str = "FOLIO_DATA_DIR";
 const TICK: Duration = Duration::from_millis(250);
+pub(crate) const BUSY_TICK: Duration = Duration::from_millis(10);
 
 pub struct AppState {
     pub data_dir: PathBuf,
@@ -176,11 +178,10 @@ pub(crate) fn flush_all<R: Runtime>(app: &AppHandle<R>) {
     };
     accounts::stop_all(&state);
     for ws in state.workspaces.all() {
-        if let Ok(mut hub) = ws.hub.lock() {
-            log_index_errors(&hub.index_pending());
-            if let Err(e) = hub.compact_all() {
-                eprintln!("folio: compaction on exit failed: {e}");
-            }
+        {
+            let mut hub = lock(&ws.hub);
+            log_errors("indexing", &hub.index_recent(WORK_BUDGET));
+            log_errors("compacting", &hub.compact_all());
         }
         sync_mirror(app, &state, &ws, Instant::now(), true);
     }
@@ -193,10 +194,7 @@ pub(crate) fn sync_mirror<R: Runtime>(
     now: Instant,
     force: bool,
 ) {
-    let Ok(mut hub) = ws.hub.lock() else {
-        return;
-    };
-    let changed = hub.take_changed();
+    let changed = lock(&ws.hub).take_changed();
     let Ok(mut guard) = ws.mirror.lock() else {
         return;
     };
@@ -204,15 +202,20 @@ pub(crate) fn sync_mirror<R: Runtime>(
         return;
     };
     mirror.note_changes(changed, now);
-    if !force && !mirror.is_due(now) {
+    let wanted = if force {
+        mirror.has_work()
+    } else {
+        mirror.is_due(now)
+    };
+    if !wanted {
         return;
     }
-    let planned = mirror.plan(hub.store(), &state.attachments, &ws.id);
-    drop(hub);
-    let result = planned.and_then(|plan| mirror.apply(plan, &state.attachments));
+    let result = mirror
+        .plan(&ws.hub, &state.attachments, &ws.id)
+        .and_then(|plan| mirror.apply(plan, &state.attachments));
     if let Err(e) = &result {
         eprintln!("folio: updating the Markdown mirror failed: {e}");
-        mirror.fail(e);
+        mirror.fail(e, now);
     }
     let status = mirror.status().clone();
     drop(guard);
@@ -240,18 +243,22 @@ pub(crate) fn announce_mirror<R: Runtime>(
     }
 }
 
-pub(crate) fn report_index_run<R: Runtime>(app: &AppHandle<R>, workspace: &str, run: &IndexRun) {
-    log_index_errors(run);
-    if run.indexed > 0
-        && let Err(e) = app.emit(INDEX_CHANGED_EVENT, workspace)
+pub(crate) fn report_index_run<R: Runtime>(app: &AppHandle<R>, ws: &WorkspaceState, run: &Run) {
+    log_errors("indexing", run);
+    if run.done > 0 {
+        ws.index_changed.store(true, Ordering::Relaxed);
+    }
+    if run.remaining == 0
+        && ws.index_changed.swap(false, Ordering::Relaxed)
+        && let Err(e) = app.emit(INDEX_CHANGED_EVENT, &ws.id)
     {
         eprintln!("folio: couldn't announce index changes: {e}");
     }
 }
 
-fn log_index_errors(run: &IndexRun) {
+fn log_errors(work: &str, run: &Run) {
     for (doc_id, e) in &run.errors {
-        eprintln!("folio: indexing {doc_id} failed: {e}");
+        eprintln!("folio: {work} {doc_id} failed: {e}");
     }
 }
 
@@ -322,21 +329,19 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
 
 fn spawn_background<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
+        let mut busy = false;
         loop {
-            std::thread::sleep(TICK);
+            std::thread::sleep(if busy { BUSY_TICK } else { TICK });
+            busy = false;
             let state = app.state::<AppState>();
             let now = Instant::now();
             for ws in state.workspaces.all() {
-                let run = {
-                    let Ok(mut hub) = ws.hub.lock() else {
-                        continue;
-                    };
-                    if let Err(e) = hub.compact_idle(now, DEFAULT_IDLE_COMPACTION) {
-                        eprintln!("folio: compaction failed: {e}");
-                    }
-                    hub.index_idle(now, DEFAULT_INDEX_DELAY)
-                };
-                report_index_run(&app, &ws.id, &run);
+                let compacted =
+                    lock(&ws.hub).compact_idle(now, DEFAULT_IDLE_COMPACTION, WORK_BUDGET);
+                log_errors("compacting", &compacted);
+                let indexed = lock(&ws.hub).index_idle(now, DEFAULT_INDEX_DELAY, WORK_BUDGET);
+                report_index_run(&app, &ws, &indexed);
+                busy |= compacted.remaining > 0 || indexed.remaining > 0;
                 sync_mirror(&app, &state, &ws, now, false);
             }
         }

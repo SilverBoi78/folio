@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { computePosition, flip, offset, shift } from '@floating-ui/dom';
   import {
     ArrowDown,
     ArrowUp,
@@ -18,6 +17,7 @@
     Undo2,
   } from '@lucide/svelte';
   import { onMount, type Component } from 'svelte';
+  import { placeAt } from '../floating';
   import { getAppUi, READ_ONLY_ACTIONS, type PageAction } from '../ui.svelte';
   import { databaseOf } from '../workspace/pages';
   import { stepTarget } from './tree';
@@ -79,11 +79,7 @@
   }
 
   onMount(() => {
-    computePosition(anchor, menu, {
-      strategy: 'fixed',
-      placement: 'bottom-start',
-      middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 })],
-    }).then(({ x, y }) => Object.assign(menu.style, { left: `${x}px`, top: `${y}px` }));
+    placeAt(anchor, menu);
     menu.querySelector('button')?.focus();
   });
 

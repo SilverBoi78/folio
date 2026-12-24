@@ -2,6 +2,11 @@ import { mergeAttributes, Node } from '@tiptap/core';
 
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'];
 
+export interface ImageAttrs {
+  attachment: string;
+  alt?: string;
+}
+
 export interface ImageOptions {
   resolveUrl: (attachment: string) => string;
 }
@@ -9,7 +14,7 @@ export interface ImageOptions {
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     image: {
-      insertImage: (attrs: { attachment: string; alt?: string }, pos?: number) => ReturnType;
+      insertImages: (images: ImageAttrs[], pos?: number) => ReturnType;
     };
   }
 }
@@ -50,10 +55,13 @@ export const Image = Node.create<ImageOptions>({
 
   addCommands() {
     return {
-      insertImage:
-        (attrs, pos) =>
+      insertImages:
+        (images, pos) =>
         ({ commands, state }) =>
-          commands.insertContentAt(pos ?? state.selection.to, { type: this.name, attrs }),
+          commands.insertContentAt(
+            pos ?? state.selection.to,
+            images.map((attrs) => ({ type: this.name, attrs })),
+          ),
     };
   },
 });

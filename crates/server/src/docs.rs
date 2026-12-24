@@ -9,29 +9,24 @@ use crate::Result;
 pub const COMPACT_THRESHOLD: usize = 200;
 
 pub fn append(conn: &Connection, key: &DocKey, update: &[u8]) -> Result<usize> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO doc_updates (workspace_id, doc_id, data, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![key.workspace, key.doc, update, time::now_ms()],
-    )?;
+    )?
+    .execute(params![key.workspace, key.doc, update, time::now_ms()])?;
     pending(conn, key)
 }
 
 pub fn pending(conn: &Connection, key: &DocKey) -> Result<usize> {
-    let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM doc_updates WHERE workspace_id = ?1 AND doc_id = ?2",
-        [&key.workspace, &key.doc],
-        |row| row.get(0),
-    )?;
+    let n: i64 = conn
+        .prepare_cached("SELECT COUNT(*) FROM doc_updates WHERE workspace_id = ?1 AND doc_id = ?2")?
+        .query_row([&key.workspace, &key.doc], |row| row.get(0))?;
     Ok(n as usize)
 }
 
 pub fn load(conn: &Connection, key: &DocKey) -> Result<(Doc, Option<i64>)> {
     let snapshot: Option<Vec<u8>> = conn
-        .query_row(
-            "SELECT snapshot FROM docs WHERE workspace_id = ?1 AND doc_id = ?2",
-            [&key.workspace, &key.doc],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT snapshot FROM docs WHERE workspace_id = ?1 AND doc_id = ?2")?
+        .query_row([&key.workspace, &key.doc], |row| row.get(0))
         .optional()?;
     let mut stmt = conn.prepare_cached(
         "SELECT seq, data FROM doc_updates WHERE workspace_id = ?1 AND doc_id = ?2 ORDER BY seq",

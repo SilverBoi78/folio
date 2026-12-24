@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use folio_core::{DocHub, DocStore, Repair};
@@ -30,6 +31,7 @@ pub struct WorkspaceState {
     pub hub: SharedHub,
     pub mirror: Mutex<Option<Mirror>>,
     pub meta: Mutex<SharedMeta>,
+    pub index_changed: AtomicBool,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +78,7 @@ impl WorkspaceState {
             hub: Arc::new(Mutex::new(DocHub::new(store))),
             mirror: Mutex::new(mirror),
             meta: Mutex::new(meta),
+            index_changed: AtomicBool::new(false),
         }
     }
 

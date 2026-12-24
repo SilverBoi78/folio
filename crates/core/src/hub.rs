@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::store::DEFAULT_COMPACT_THRESHOLD;
+use crate::store::{Batch, DEFAULT_COMPACT_THRESHOLD};
 use crate::{DocStore, Error, Result};
 
 pub type Listener = Box<dyn Fn(&[u8]) -> bool + Send>;
@@ -12,10 +13,22 @@ pub const DEFAULT_IDLE_COMPACTION: Duration = Duration::from_secs(3);
 
 pub const DEFAULT_INDEX_DELAY: Duration = Duration::from_millis(400);
 
+pub const WORK_BUDGET: Duration = Duration::from_millis(100);
+
 #[derive(Debug, Default)]
-pub struct IndexRun {
-    pub indexed: usize,
+pub struct Run {
+    pub done: usize,
+    pub remaining: usize,
     pub errors: Vec<(String, Error)>,
+}
+
+impl Run {
+    fn failed(doc_id: &str, error: Error) -> Self {
+        Self {
+            errors: vec![(doc_id.to_owned(), error)],
+            ..Self::default()
+        }
+    }
 }
 
 pub struct DocHub {
@@ -26,6 +39,10 @@ pub struct DocHub {
     changed: HashSet<String>,
     queue_loaded: bool,
     observer: Option<Observer>,
+}
+
+pub fn lock(hub: &Mutex<DocHub>) -> MutexGuard<'_, DocHub> {
+    hub.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl DocHub {
@@ -87,14 +104,13 @@ impl DocHub {
         now: Instant,
     ) -> Result<()> {
         self.store.apply_update(doc_id, update)?;
-        if self
+        match self
             .store
-            .compact_if_needed(doc_id, DEFAULT_COMPACT_THRESHOLD)?
+            .compact_if_needed(doc_id, DEFAULT_COMPACT_THRESHOLD)
         {
-            self.dirty.remove(doc_id);
-        } else {
-            self.dirty.insert(doc_id.to_owned(), now);
-        }
+            Ok(true) => self.dirty.remove(doc_id),
+            Ok(false) | Err(_) => self.dirty.insert(doc_id.to_owned(), now),
+        };
         self.unindexed.insert(doc_id.to_owned(), now);
         self.changed.insert(doc_id.to_owned());
 
@@ -123,37 +139,26 @@ impl DocHub {
         std::mem::take(&mut self.changed)
     }
 
-    pub fn index_idle(&mut self, now: Instant, delay: Duration) -> IndexRun {
+    pub fn index_idle(&mut self, now: Instant, delay: Duration, budget: Duration) -> Run {
         if let Err(e) = self.load_index_queue(now.checked_sub(delay).unwrap_or(now)) {
-            return IndexRun {
-                indexed: 0,
-                errors: vec![(String::new(), e)],
-            };
+            return Run::failed("", e);
         }
-        let due: Vec<String> = self
-            .unindexed
-            .iter()
-            .filter(|(_, last)| now.saturating_duration_since(**last) >= delay)
-            .map(|(id, _)| id.clone())
-            .collect();
-        self.index_ids(due)
+        let due = due_ids(&self.unindexed, now, delay);
+        self.index_ids(due, Some(budget))
     }
 
-    pub fn index_pending(&mut self) -> IndexRun {
-        if let Err(e) = self.load_index_queue(Instant::now()) {
-            return IndexRun {
-                indexed: 0,
-                errors: vec![(String::new(), e)],
-            };
-        }
-        let all: Vec<String> = self.unindexed.keys().cloned().collect();
-        self.index_ids(all)
+    pub fn index_recent(&mut self, budget: Duration) -> Run {
+        self.index_all(Some(budget))
     }
 
-    pub fn rebuild_index(&mut self) -> Result<IndexRun> {
+    pub fn index_pending(&mut self) -> Run {
+        self.index_all(None)
+    }
+
+    pub fn reset_index(&mut self) -> Result<()> {
         self.store.reset_index()?;
         self.queue_loaded = false;
-        Ok(self.index_pending())
+        Ok(())
     }
 
     fn load_index_queue(&mut self, at: Instant) -> Result<()> {
@@ -167,45 +172,74 @@ impl DocHub {
         Ok(())
     }
 
-    fn index_ids(&mut self, ids: Vec<String>) -> IndexRun {
-        let mut run = IndexRun::default();
-        for id in ids {
-            self.unindexed.remove(&id);
-            match self.store.index_doc(&id) {
-                Ok(()) => run.indexed += 1,
-                Err(e) => run.errors.push((id, e)),
-            }
+    fn index_all(&mut self, budget: Option<Duration>) -> Run {
+        let now = Instant::now();
+        if let Err(e) = self.load_index_queue(now.checked_sub(DEFAULT_INDEX_DELAY).unwrap_or(now)) {
+            return Run::failed("", e);
         }
-        run
+        let all = due_ids(&self.unindexed, now, Duration::ZERO);
+        self.index_ids(all, budget)
     }
 
-    pub fn compact_idle(&mut self, now: Instant, idle: Duration) -> Result<usize> {
-        let due: Vec<String> = self
-            .dirty
-            .iter()
-            .filter(|(_, last)| now.saturating_duration_since(**last) >= idle)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for doc_id in &due {
-            self.store.compact(doc_id)?;
-            self.dirty.remove(doc_id);
+    fn index_ids(&mut self, ids: Vec<String>, budget: Option<Duration>) -> Run {
+        if ids.is_empty() {
+            return Run::default();
         }
-        Ok(due.len())
+        let batch = self.store.index_docs(&ids, deadline(budget));
+        settle(&mut self.unindexed, &ids, batch)
     }
 
-    pub fn compact_all(&mut self) -> Result<usize> {
-        let ids: Vec<String> = self.dirty.drain().map(|(id, _)| id).collect();
-        for doc_id in &ids {
-            self.store.compact(doc_id)?;
+    pub fn compact_idle(&mut self, now: Instant, idle: Duration, budget: Duration) -> Run {
+        let due = due_ids(&self.dirty, now, idle);
+        self.compact_ids(due, Some(budget))
+    }
+
+    pub fn compact_all(&mut self) -> Run {
+        let all = self.dirty.keys().cloned().collect();
+        self.compact_ids(all, None)
+    }
+
+    fn compact_ids(&mut self, ids: Vec<String>, budget: Option<Duration>) -> Run {
+        if ids.is_empty() {
+            return Run::default();
         }
-        Ok(ids.len())
+        let batch = self.store.compact_docs(&ids, deadline(budget));
+        settle(&mut self.dirty, &ids, batch)
+    }
+}
+
+fn deadline(budget: Option<Duration>) -> Option<Instant> {
+    budget.map(|b| Instant::now() + b)
+}
+
+fn due_ids(waiting: &HashMap<String, Instant>, now: Instant, delay: Duration) -> Vec<String> {
+    let mut due: Vec<(&String, &Instant)> = waiting
+        .iter()
+        .filter(|(_, last)| now.saturating_duration_since(**last) >= delay)
+        .collect();
+    due.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    due.into_iter().map(|(id, _)| id.clone()).collect()
+}
+
+fn settle(waiting: &mut HashMap<String, Instant>, ids: &[String], batch: Result<Batch>) -> Run {
+    let batch = match batch {
+        Ok(batch) => batch,
+        Err(e) => return Run::failed(&ids[0], e),
+    };
+    for id in &ids[..batch.visited] {
+        waiting.remove(id);
+    }
+    Run {
+        done: batch.visited - batch.errors.len(),
+        remaining: ids.len() - batch.visited,
+        errors: batch.errors,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use yrs::updates::decoder::Decode;
     use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact, Update};
 
@@ -321,19 +355,21 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            hub.compact_idle(t0 + Duration::from_secs(4), idle).unwrap(),
+            hub.compact_idle(t0 + Duration::from_secs(4), idle, WORK_BUDGET)
+                .done,
             0
         );
         assert_eq!(hub.store().pending_updates(ID).unwrap(), 2);
 
         assert_eq!(
-            hub.compact_idle(t0 + Duration::from_secs(5), idle).unwrap(),
+            hub.compact_idle(t0 + Duration::from_secs(5), idle, WORK_BUDGET)
+                .done,
             1
         );
         assert_eq!(hub.store().pending_updates(ID).unwrap(), 0);
         assert_eq!(
-            hub.compact_idle(t0 + Duration::from_secs(60), idle)
-                .unwrap(),
+            hub.compact_idle(t0 + Duration::from_secs(60), idle, WORK_BUDGET)
+                .done,
             0
         );
 
@@ -352,10 +388,63 @@ mod tests {
         hub.apply_update(ID, &update_with_text("a"), None).unwrap();
         hub.apply_update(other, &update_with_text("b"), None)
             .unwrap();
-        assert_eq!(hub.compact_all().unwrap(), 2);
+        assert_eq!(hub.compact_all().done, 2);
         assert_eq!(hub.store().pending_updates(ID).unwrap(), 0);
         assert_eq!(hub.store().pending_updates(other).unwrap(), 0);
-        assert_eq!(hub.compact_all().unwrap(), 0);
+        assert_eq!(hub.compact_all().done, 0);
+    }
+
+    #[test]
+    fn work_stops_at_its_budget_and_picks_up_the_newest_docs_first() {
+        let mut hub = hub();
+        let t0 = Instant::now();
+        let ids: Vec<String> = (0..5).map(|i| format!("doc-{i}")).collect();
+        for (i, id) in ids.iter().enumerate() {
+            let at = t0 + Duration::from_millis(i as u64);
+            hub.apply_update_at(id, &update_with_text("x"), None, at)
+                .unwrap();
+        }
+        let later = t0 + Duration::from_secs(10);
+        let run = hub.compact_idle(later, Duration::ZERO, Duration::ZERO);
+        assert_eq!((run.done, run.remaining), (1, 4));
+        assert_eq!(hub.store().pending_updates(&ids[4]).unwrap(), 0);
+        assert_eq!(hub.store().pending_updates(&ids[3]).unwrap(), 1);
+
+        let run = hub.index_idle(later, Duration::ZERO, Duration::ZERO);
+        assert_eq!((run.done, run.remaining), (1, 4));
+        assert_eq!(hub.store().index_queue().unwrap(), ids[..4]);
+
+        assert_eq!(hub.index_pending().done, 4);
+        assert_eq!(hub.compact_all().done, 4);
+        assert_eq!(hub.index_pending().done, 0);
+    }
+
+    #[test]
+    fn one_unreadable_doc_does_not_hold_up_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("folio.db");
+        let mut hub = DocHub::new(DocStore::open(&path).unwrap());
+        let ids = ["doc-a", "doc-b", "doc-c"];
+        for id in ids {
+            hub.apply_update(id, &update_with_text("x"), None).unwrap();
+        }
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE doc_updates SET data = x'ffff' WHERE doc_id = 'doc-b'",
+                [],
+            )
+            .unwrap();
+
+        let run = hub.compact_all();
+        assert_eq!((run.done, run.errors.len()), (2, 1));
+        assert_eq!(run.errors[0].0, "doc-b");
+        assert_eq!(hub.store().pending_updates("doc-a").unwrap(), 0);
+        assert_eq!(hub.store().pending_updates("doc-c").unwrap(), 0);
+
+        let run = hub.index_pending();
+        assert_eq!((run.done, run.errors.len()), (2, 1));
+        assert_eq!(hub.compact_all().errors.len(), 0);
     }
 
     #[test]
@@ -380,7 +469,7 @@ mod tests {
         hub.delete(ID).unwrap();
         assert!(!hub.store().exists(ID).unwrap());
         assert_eq!(hub.subscriber_count(ID), 0);
-        assert_eq!(hub.compact_all().unwrap(), 0);
+        assert_eq!(hub.compact_all().done, 0);
     }
 
     #[test]
@@ -399,7 +488,7 @@ mod tests {
             let mut hub = DocHub::new(DocStore::open(&path).unwrap());
             hub.apply_update(ID, &type_text(0, "folded"), Some("editor"))
                 .unwrap();
-            hub.compact_all().unwrap();
+            hub.compact_all();
             hub.apply_update(ID, &type_text(6, " and logged"), Some("editor"))
                 .unwrap();
         }

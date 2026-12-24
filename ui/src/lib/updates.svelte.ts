@@ -1,5 +1,6 @@
 import { getContext, setContext } from 'svelte';
 import type { Folio, UpdateInfo } from './backend';
+import { message } from './errors';
 
 const AUTO_KEY = 'folio.updates.auto';
 const LAST_CHECK_KEY = 'folio.updates.lastCheck';
@@ -78,10 +79,6 @@ export function setUpdates(updates: Updates) {
 
 export function getUpdates(): Updates | undefined {
   return getContext<Updates | undefined>(KEY);
-}
-
-function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 function readAuto(): boolean {

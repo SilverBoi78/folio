@@ -6,10 +6,14 @@ use common::{SyncClient, TestServer, text_of};
 use folio_protocol::api::Role;
 use folio_protocol::{
     DENIED_BAD_DOC, DENIED_NOT_A_MEMBER, DENIED_READ_ONLY, DocKey, Frame, MSG_UNSUBSCRIBE, Message,
+    SyncMessage,
 };
 use folio_server::{Config, docs};
+use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
 use serde_json::json;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 fn word(client: &str, i: usize) -> String {
     format!("{client}{i} ")
@@ -281,6 +285,54 @@ async fn many_docs_share_one_socket() {
     .await;
     assert_eq!(server.state.hub.connections(), 2);
     assert_eq!(server.state.hub.open_docs(), names.len());
+}
+
+#[tokio::test]
+async fn a_slow_reader_still_gets_every_doc_it_asked_for() {
+    const ASKED: usize = 1500;
+    let server = TestServer::start().await;
+    let (ann, token) = server.user("ann");
+    let ws = server.workspace(&ann, &[]);
+    let doc = format!("{ws}/page");
+    let mut writer = server.connect(&token).await;
+    writer.subscribe(&doc);
+    writer.insert(&doc, 0, &"long text ".repeat(4_000));
+    writer.until("saved", |c| c.saved == 1).await;
+
+    let mut request = server.sync_url().into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let (mut sink, mut stream) = socket.split();
+    let ask = Frame::new(
+        &*doc,
+        Message::Sync(SyncMessage::SyncStep1(Default::default())),
+    )
+    .encode();
+    let asking = tokio::spawn(async move {
+        for _ in 0..ASKED {
+            sink.send(WsMessage::Binary(ask.clone().into()))
+                .await
+                .unwrap();
+        }
+        sink
+    });
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    let mut answers = 0;
+    while answers < ASKED {
+        let next = tokio::time::timeout(Duration::from_secs(10), stream.next()).await;
+        let Ok(Some(Ok(message))) = next else {
+            panic!("the server hung up after {answers} answers");
+        };
+        if let WsMessage::Binary(bytes) = message
+            && let Message::Sync(SyncMessage::SyncStep2(_)) = Frame::decode(&bytes).unwrap().message
+        {
+            answers += 1;
+        }
+    }
+    drop(asking.await.unwrap());
 }
 
 #[tokio::test]

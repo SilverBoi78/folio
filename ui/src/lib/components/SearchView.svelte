@@ -2,6 +2,7 @@
   import { FileText, Search } from '@lucide/svelte';
   import { onMount, tick } from 'svelte';
   import type { SearchHit } from '../backend';
+  import { message } from '../errors';
   import { highlightTerms } from '../search/fuzzy';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
@@ -49,7 +50,7 @@
       searched = q;
       failed = null;
     } catch (e) {
-      if (mine === seq) failed = e instanceof Error ? e.message : String(e);
+      if (mine === seq) failed = message(e);
     }
   }
 

@@ -1,4 +1,5 @@
 import type { ExportFormat, ExportResult } from './backend';
+import { message } from './errors';
 import type { AppUi } from './ui.svelte';
 
 export const FORMAT_NAMES: Record<ExportFormat, string> = { markdown: 'Markdown', html: 'HTML' };
@@ -50,10 +51,6 @@ export async function printPage(ui: AppUi) {
 
 export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
-export function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 function withImages(result: ExportResult): string {

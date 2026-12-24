@@ -8,6 +8,7 @@ import { exportPage, printPage } from './portability';
 import { SyncedDoc } from './sync/SyncedDoc';
 import { setTaskChecked } from './tasks/tasks';
 import type { Workspace } from './workspace/workspace.svelte';
+import { message } from './errors';
 
 const LAST_PAGE_KEY = 'folio.lastPage';
 const EXPANDED_KEY = 'folio.expanded';
@@ -159,7 +160,7 @@ export class AppUi {
       }
       this.notify('That task changed on its page. Open the page to check it off.');
     } catch (e) {
-      this.notify(`Couldn't update the task: ${e instanceof Error ? e.message : String(e)}`);
+      this.notify(`Couldn't update the task: ${message(e)}`);
     }
     return false;
   }
@@ -182,7 +183,7 @@ export class AppUi {
         this.open(id);
         this.focusBodyFor = id;
       } catch (e) {
-        this.notify(`Couldn't open the daily note: ${e instanceof Error ? e.message : String(e)}`);
+        this.notify(`Couldn't open the daily note: ${message(e)}`);
       } finally {
         this.#daily = null;
       }
@@ -200,7 +201,7 @@ export class AppUi {
       this.focusTitleFor = id;
       return id;
     } catch (e) {
-      this.notify(`Couldn't use that template: ${e instanceof Error ? e.message : String(e)}`);
+      this.notify(`Couldn't use that template: ${message(e)}`);
       return null;
     }
   }
@@ -222,7 +223,7 @@ export class AppUi {
       this.tags = tags;
       this.taggedPages = tagged;
     } catch (e) {
-      if (request === this.#indexRequest) this.notify(`Couldn't load tags: ${e instanceof Error ? e.message : String(e)}`);
+      if (request === this.#indexRequest) this.notify(`Couldn't load tags: ${message(e)}`);
     }
   }
 
@@ -231,7 +232,7 @@ export class AppUi {
       await this.workspace.backend.rebuildIndex();
       this.notify('Search index rebuilt.');
     } catch (e) {
-      this.notify(`Couldn't rebuild the search index: ${e instanceof Error ? e.message : String(e)}`);
+      this.notify(`Couldn't rebuild the search index: ${message(e)}`);
     }
   }
 
@@ -263,7 +264,7 @@ export class AppUi {
       }
       return id;
     } catch (e) {
-      this.notify(`Couldn't create the database: ${e instanceof Error ? e.message : String(e)}`);
+      this.notify(`Couldn't create the database: ${message(e)}`);
       return null;
     }
   }

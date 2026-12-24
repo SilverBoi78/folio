@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Cloud, Link2, LoaderCircle, ShieldCheck, Users } from '@lucide/svelte';
   import type { AccountInfo, InviteDetails, ServerCheck } from '../backend';
+  import { message } from '../errors';
   import { isPinned, shownServer } from '../sync/address';
   import { getAppUi, type Dialog } from '../ui.svelte';
   import Modal from './Modal.svelte';
@@ -75,7 +76,7 @@
     try {
       await work();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = message(e);
     } finally {
       busy = false;
     }

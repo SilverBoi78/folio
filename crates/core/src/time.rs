@@ -83,7 +83,7 @@ fn split_offset(s: &str) -> Option<(&str, i64)> {
         Some(at) => {
             let sign = if &s[at..=at] == "-" { -1 } else { 1 };
             let off = s[at + 1..].replace(':', "");
-            if off.len() != 4 {
+            if off.len() != 4 || !off.is_ascii() {
                 return None;
             }
             let h: i64 = off[..2].parse().ok()?;
@@ -169,6 +169,8 @@ mod tests {
             "2026-13-01",
             "2026/09/21",
             "2026-09-21T25:00",
+            "2026-09-21T10:00+a€",
+            "2026-09-21T10:00+0é1",
         ] {
             assert_eq!(parse_iso(bad), None, "{bad}");
         }

@@ -82,6 +82,9 @@ export const CodeBlock = CodeBlockLowlight.extend({
         select.value = id;
       };
       setLanguage(node.attrs.language);
+      const syncEditable = () => (select.disabled = !editor.isEditable);
+      syncEditable();
+      editor.on('update', syncEditable);
       select.addEventListener('change', () => {
         const pos = getPos();
         if (typeof pos !== 'number') return;
@@ -116,9 +119,9 @@ export const CodeBlock = CodeBlockLowlight.extend({
         update(updated) {
           if (updated.type.name !== 'codeBlock') return false;
           setLanguage(updated.attrs.language);
-          select.disabled = !editor.isEditable;
           return true;
         },
+        destroy: () => editor.off('update', syncEditable),
         ignoreMutation: (m) => head.contains(m.target),
         stopEvent: (e) => head.contains(e.target as Node),
       };

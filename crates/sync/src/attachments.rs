@@ -1,12 +1,13 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
 use folio_core::extract;
+use folio_core::hub::lock;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::time::{Instant, sleep_until};
 
-use crate::engine::{Command, Event, Host, lock};
+use crate::engine::{Command, Event, Host};
 use crate::{Client, Error, SharedHub};
 
 const SETTLE: Duration = Duration::from_secs(1);
@@ -33,6 +34,61 @@ struct Pending {
     uploads: bool,
 }
 
+type Key = (String, String);
+
+#[derive(Default)]
+struct Queue {
+    items: HashMap<Key, Pending>,
+    order: BTreeSet<(Instant, Key)>,
+    uploads: HashMap<String, usize>,
+}
+
+impl Queue {
+    fn insert(&mut self, key: Key, pending: Pending) {
+        self.remove(&key);
+        self.order.insert((pending.due, key.clone()));
+        if pending.uploads {
+            *self.uploads.entry(key.0.clone()).or_default() += 1;
+        }
+        self.items.insert(key, pending);
+    }
+
+    fn remove(&mut self, key: &Key) -> Option<Pending> {
+        let pending = self.items.remove(key)?;
+        self.order.remove(&(pending.due, key.clone()));
+        if pending.uploads
+            && let Some(count) = self.uploads.get_mut(&key.0)
+        {
+            *count -= 1;
+        }
+        Some(pending)
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        self.order.first().map(|(due, _)| *due)
+    }
+
+    fn pop_due(&mut self, now: Instant) -> Option<(Key, Pending)> {
+        let (due, key) = self.order.first()?;
+        if *due > now {
+            return None;
+        }
+        let key = key.clone();
+        let pending = self.remove(&key)?;
+        Some((key, pending))
+    }
+
+    fn forget(&mut self, workspace: &str) {
+        self.items.retain(|(ws, _), _| ws != workspace);
+        self.order.retain(|(_, (ws, _))| ws != workspace);
+        self.uploads.remove(workspace);
+    }
+
+    fn uploads(&self, workspace: &str) -> usize {
+        self.uploads.get(workspace).copied().unwrap_or(0)
+    }
+}
+
 #[derive(Default)]
 struct Work {
     uploads: Vec<String>,
@@ -46,55 +102,49 @@ pub(crate) fn spawn(
 ) -> UnboundedSender<Job> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
     tokio::spawn(async move {
-        let mut queue: BTreeMap<(String, String), Pending> = BTreeMap::new();
+        let mut queue = Queue::default();
         let mut reported: HashMap<String, usize> = HashMap::new();
         loop {
-            let next = queue.values().map(|p| p.due).min();
-            tokio::select! {
+            let next = queue.next_due();
+            let touched = tokio::select! {
+                biased;
                 job = rx.recv() => match job {
                     None | Some(Job::Stop) => return,
                     Some(Job::Forget { workspace }) => {
-                        queue.retain(|(ws, _), _| *ws != workspace);
+                        queue.forget(&workspace);
                         reported.remove(&workspace);
+                        continue;
                     }
                     Some(Job::Check { workspace, hub, doc, can_upload }) => {
-                        queue.insert((workspace, doc), Pending {
+                        queue.insert((workspace.clone(), doc), Pending {
                             due: Instant::now() + SETTLE,
                             hub,
                             can_upload,
                             uploads: can_upload,
                         });
+                        workspace
                     }
                 },
-                _ = sleep_until(next.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600))), if next.is_some() => {
-                    let now = Instant::now();
-                    let due: Vec<(String, String)> = queue
-                        .iter()
-                        .filter(|(_, p)| p.due <= now)
-                        .map(|(k, _)| k.clone())
-                        .collect();
-                    for key in due {
-                        let Some(pending) = queue.remove(&key) else { continue };
-                        let (workspace, doc) = &key;
-                        let (retry, uploads) = process(&client, &host, workspace, doc, &pending).await;
-                        if let Some(retry) = retry {
-                            queue.insert(key, Pending { due: Instant::now() + retry, uploads, ..pending });
-                        }
+                () = sleep_until(next.unwrap_or_else(Instant::now)), if next.is_some() => {
+                    let Some((key, pending)) = queue.pop_due(Instant::now()) else {
+                        continue;
+                    };
+                    let (workspace, doc) = &key;
+                    let (retry, uploads) = process(&client, &host, workspace, doc, &pending).await;
+                    let workspace = workspace.clone();
+                    if let Some(retry) = retry {
+                        queue.insert(key, Pending { due: Instant::now() + retry, uploads, ..pending });
                     }
+                    workspace
                 }
-            }
-            let mut counts: HashMap<String, usize> = HashMap::new();
-            for ((workspace, _), pending) in &queue {
-                *counts.entry(workspace.clone()).or_default() += usize::from(pending.uploads);
-            }
-            for workspace in reported.keys().cloned().collect::<Vec<_>>() {
-                counts.entry(workspace).or_default();
-            }
-            for (workspace, uploads) in counts {
-                if reported.get(&workspace) != Some(&uploads) {
-                    reported.insert(workspace.clone(), uploads);
-                    let _ = engine.send(Command::Pending { workspace, uploads });
-                }
+            };
+            let uploads = queue.uploads(&touched);
+            if reported.get(&touched).copied().unwrap_or(0) != uploads {
+                reported.insert(touched.clone(), uploads);
+                let _ = engine.send(Command::Pending {
+                    workspace: touched,
+                    uploads,
+                });
             }
         }
     });
@@ -192,4 +242,47 @@ async fn process(
 
 fn log(message: &str) {
     eprintln!("folio-sync: {message}");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use folio_core::{DocHub, DocStore};
+
+    use super::*;
+
+    fn pending(due: Instant, uploads: bool) -> Pending {
+        Pending {
+            due,
+            hub: Arc::new(Mutex::new(DocHub::new(DocStore::open_in_memory().unwrap()))),
+            can_upload: uploads,
+            uploads,
+        }
+    }
+
+    fn key(workspace: &str, doc: &str) -> Key {
+        (workspace.to_owned(), doc.to_owned())
+    }
+
+    #[test]
+    fn the_queue_hands_out_the_earliest_doc_and_counts_uploads() {
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_secs(5);
+        let mut queue = Queue::default();
+        queue.insert(key("a", "one"), pending(later, true));
+        queue.insert(key("a", "two"), pending(t0, true));
+        queue.insert(key("b", "one"), pending(t0, false));
+        assert_eq!((queue.uploads("a"), queue.uploads("b")), (2, 0));
+
+        queue.insert(key("a", "two"), pending(later, false));
+        assert_eq!(queue.uploads("a"), 1);
+        assert_eq!(queue.pop_due(t0).unwrap().0, key("b", "one"));
+        assert!(queue.pop_due(t0).is_none());
+        assert_eq!(queue.next_due(), Some(later));
+
+        queue.forget("a");
+        assert_eq!(queue.uploads("a"), 0);
+        assert!(queue.next_due().is_none() && queue.items.is_empty());
+    }
 }

@@ -11,6 +11,7 @@
     Trash,
   } from '@lucide/svelte';
   import { onMount } from 'svelte';
+  import { message } from '../errors';
   import type { SyncedDoc } from '../sync/SyncedDoc';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
@@ -72,7 +73,7 @@
         if (cancelled) void m.close();
         else model = m;
       })
-      .catch((e) => (failed = e instanceof Error ? e.message : String(e)));
+      .catch((e) => (failed = message(e)));
     return () => {
       cancelled = true;
       void opened?.close();

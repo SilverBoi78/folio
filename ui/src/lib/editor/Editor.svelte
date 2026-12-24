@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { computePosition, flip, offset, shift, type VirtualElement } from '@floating-ui/dom';
+  import type { VirtualElement } from '@floating-ui/dom';
   import {
     ArrowDown,
     ArrowUp,
@@ -36,7 +36,7 @@
   } from '@lucide/svelte';
   import { Editor, type JSONContent } from '@tiptap/core';
   import type { Node as PMNode } from '@tiptap/pm/model';
-  import { Selection } from '@tiptap/pm/state';
+  import { Selection, type Transaction } from '@tiptap/pm/state';
   import type { SuggestionProps } from '@tiptap/suggestion';
   import { yCursorPlugin, yCursorPluginKey } from '@tiptap/y-tiptap';
   import { getAllContexts, mount, onDestroy, onMount, unmount, untrack, type Component } from 'svelte';
@@ -45,14 +45,16 @@
   import DatabaseView from '../database/DatabaseView.svelte';
   import Popover from '../database/Popover.svelte';
   import type { Backend } from '../backend';
+  import { message } from '../errors';
   import { inkOn, type Presence } from '../sync/presence.svelte';
   import { blockAt, deleteBlock, duplicateBlock, insertParagraphAfter, moveBlock } from './blockActions';
   import { editorExtensions } from './extensions';
-  import { IMAGE_TYPES } from './image';
+  import { IMAGE_TYPES, type ImageAttrs } from './image';
   import type { LinkItem, PageDirectory } from './pageLink';
   import { highlightIndices } from '../search/fuzzy';
   import { slashItems, templateItems, type SlashIcon, type SlashItem, type TemplateRef } from './slash';
   import { templateVarsKey } from './templateVars';
+  import { placeAt } from '../floating';
   import type * as Y from 'yjs';
   import './editor.css';
 
@@ -157,6 +159,11 @@
   }
 
   async function insertImages(ed: Editor, files: File[], pos?: number) {
+    const images: ImageAttrs[] = [];
+    const follow = ({ transaction }: { transaction: Transaction }) => {
+      if (pos !== undefined) pos = transaction.mapping.map(pos);
+    };
+    ed.on('transaction', follow);
     for (const file of files) {
       if (!IMAGE_TYPES.includes(file.type)) {
         showNotice(`${file.name} isn't a supported image. Use PNG, JPEG, GIF, WebP or AVIF.`);
@@ -164,12 +171,13 @@
       }
       try {
         const info = await backend.putAttachment(new Uint8Array(await file.arrayBuffer()));
-        const at = pos === undefined ? undefined : Math.min(pos, ed.state.doc.content.size);
-        ed.chain().focus().insertImage({ attachment: info.id, alt: file.name.replace(/\.[^.]+$/, '') }, at).run();
+        images.push({ attachment: info.id, alt: file.name.replace(/\.[^.]+$/, '') });
       } catch (e) {
-        showNotice(`Couldn't add ${file.name}: ${e instanceof Error ? e.message : String(e)}`);
+        showNotice(`Couldn't add ${file.name}: ${message(e)}`);
       }
     }
+    ed.off('transaction', follow);
+    if (images.length && !ed.isDestroyed) ed.chain().focus().insertImages(images, pos).run();
   }
 
   function createHandle(): HTMLDivElement {
@@ -248,11 +256,7 @@
 
   function placeMenu(rect: DOMRect | null | undefined, el: HTMLElement | undefined) {
     if (!rect || !el) return;
-    computePosition({ getBoundingClientRect: () => rect }, el, {
-      strategy: 'fixed',
-      placement: 'bottom-start',
-      middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
-    }).then(({ x, y }) => Object.assign(el.style, { left: `${x}px`, top: `${y}px` }));
+    placeAt({ getBoundingClientRect: () => rect }, el, 'bottom-start', 6);
   }
 
   onMount(() => {
@@ -309,10 +313,17 @@
             onExit: () => (dueMenu = null),
           }),
         },
-        renderDatabase: (target, attrs, isEditable) => {
+        renderDatabase: (target, attrs) => {
           const view = mount(DatabaseView, {
             target,
-            props: { databaseId: attrs.databaseId, inline: true, readonly: !isEditable, initialView: attrs.viewId },
+            props: {
+              databaseId: attrs.databaseId,
+              inline: true,
+              initialView: attrs.viewId,
+              get readonly() {
+                return !editable;
+              },
+            },
             context: contexts,
           });
           return () => void unmount(view);
@@ -417,11 +428,7 @@
   $effect(() => {
     if (menuBlockPos === null || !blockMenu) return;
     const el = blockMenu;
-    computePosition(handleEl, el, {
-      strategy: 'fixed',
-      placement: 'bottom-start',
-      middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 })],
-    }).then(({ x, y }) => Object.assign(el.style, { left: `${x}px`, top: `${y}px` }));
+    placeAt(handleEl, el);
     el.querySelector<HTMLElement>('button')?.focus();
   });
 

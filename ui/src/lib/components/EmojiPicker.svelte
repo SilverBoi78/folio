@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { computePosition, flip, offset, shift } from '@floating-ui/dom';
   import { Search } from '@lucide/svelte';
   import { onMount } from 'svelte';
+  import { placeAt } from '../floating';
   import { EMOJI_GROUPS, randomEmoji, searchEmoji } from './emoji';
 
   interface Props {
@@ -17,11 +17,7 @@
   let results = $derived(query.trim() ? searchEmoji(query) : null);
 
   onMount(() => {
-    computePosition(anchor, panel, {
-      strategy: 'fixed',
-      placement: 'bottom-start',
-      middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
-    }).then(({ x, y }) => Object.assign(panel.style, { left: `${x}px`, top: `${y}px` }));
+    placeAt(anchor, panel, 'bottom-start', 6);
     panel.querySelector('input')?.focus();
   });
 

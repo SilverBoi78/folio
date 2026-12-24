@@ -1,5 +1,6 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { Backend } from '../backend';
+import { message } from '../errors';
 import { SyncedDoc } from '../sync/SyncedDoc';
 import { compareSiblings } from '../workspace/pages';
 import type { Workspace } from '../workspace/workspace.svelte';
@@ -103,7 +104,7 @@ export class DatabaseModel {
             this.#again = true;
           }
         } catch (e) {
-          this.error = e instanceof Error ? e.message : String(e);
+          this.error = message(e);
         }
       } while (this.#again && !this.#closed);
     })();
@@ -183,7 +184,7 @@ export class DatabaseModel {
       return await pending;
     } catch (e) {
       this.#rowDocs.delete(rowId);
-      this.error = e instanceof Error ? e.message : String(e);
+      this.error = message(e);
       return null;
     }
   }

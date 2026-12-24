@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use folio_core::blocks::{self, Block, Inline};
 use folio_core::export::{self, Format};
@@ -9,7 +10,7 @@ use folio_core::{AttachmentStore, DocHub, DocStore};
 use yrs::Any;
 
 struct Workspace {
-    hub: DocHub,
+    hub: Mutex<DocHub>,
     attachments: AttachmentStore,
     id: String,
     _dir: tempfile::TempDir,
@@ -21,7 +22,7 @@ impl Workspace {
         let store = DocStore::open_in_memory().unwrap();
         let id = store.local_workspace_id().unwrap();
         Self {
-            hub: DocHub::new(store),
+            hub: Mutex::new(DocHub::new(store)),
             attachments: AttachmentStore::open(dir.path().join("attachments")).unwrap(),
             id,
             _dir: dir,
@@ -29,12 +30,12 @@ impl Workspace {
     }
 
     fn import(&mut self, dir: &Path, wrap: Option<&str>) -> ImportReport {
-        import::import_folder(&mut self.hub, &self.attachments, &self.id, dir, wrap).unwrap()
+        import::import_folder(&self.hub, &self.attachments, &self.id, dir, wrap).unwrap()
     }
 
     fn export(&self, format: Format) -> export::Bundle {
         export::workspace(
-            self.hub.store(),
+            self.hub.lock().unwrap().store(),
             &self.attachments,
             &self.id,
             "My Notes",
@@ -44,7 +45,7 @@ impl Workspace {
     }
 
     fn titles(&self) -> BTreeMap<String, String> {
-        let meta = self.hub.store().load(&self.id).unwrap();
+        let meta = self.hub.lock().unwrap().store().load(&self.id).unwrap();
         page_entries(&meta)
             .unwrap_or_default()
             .into_iter()
@@ -53,7 +54,7 @@ impl Workspace {
     }
 
     fn body(&self, id: &str) -> blocks::PageBody {
-        blocks::read_page(&self.hub.store().load(id).unwrap())
+        blocks::read_page(&self.hub.lock().unwrap().store().load(id).unwrap())
     }
 }
 
@@ -92,7 +93,7 @@ fn a_folio_vault_survives_import_and_export_unchanged() {
     assert_eq!(report.pages, 8, "{report:?}");
     assert_eq!(report.images, 1);
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
-    let meta = ws.hub.store().load(&ws.id).unwrap();
+    let meta = ws.hub.lock().unwrap().store().load(&ws.id).unwrap();
     let templates: Vec<String> = page_entries(&meta)
         .unwrap_or_default()
         .into_iter()
@@ -136,7 +137,7 @@ fn an_obsidian_vault_imports_with_links_images_and_properties() {
         ["Home", "Packing", "Travel", "Trip ideas", "obsidian"],
         "Travel has no note of its own, so a page is made for the folder"
     );
-    let meta = ws.hub.store().load(&ws.id).unwrap();
+    let meta = ws.hub.lock().unwrap().store().load(&ws.id).unwrap();
     let entries = page_entries(&meta).unwrap();
     let parent_title = |title: &str| {
         let entry = entries.iter().find(|e| e.title == title).unwrap();
@@ -254,7 +255,7 @@ fn importing_twice_never_reuses_ids() {
     ws.import(&fixture("vault"), None);
     let report = ws.import(&fixture("vault"), Some("vault"));
     assert_eq!(report.pages, 9);
-    let meta = ws.hub.store().load(&ws.id).unwrap();
+    let meta = ws.hub.lock().unwrap().store().load(&ws.id).unwrap();
     let entries = page_entries(&meta).unwrap();
     assert_eq!(entries.len(), 17);
     let welcomes: Vec<_> = entries.iter().filter(|e| e.title == "Welcome").collect();
@@ -311,7 +312,7 @@ fn single_pages_export_with_their_images() {
     let id = &titles["Pancakes"];
 
     let md = export::single_page(
-        ws.hub.store(),
+        ws.hub.lock().unwrap().store(),
         &ws.attachments,
         &ws.id,
         id,
@@ -337,8 +338,14 @@ fn single_pages_export_with_their_images() {
             .is_some()
     );
 
-    let html =
-        export::single_page(ws.hub.store(), &ws.attachments, &ws.id, id, Format::Html).unwrap();
+    let html = export::single_page(
+        ws.hub.lock().unwrap().store(),
+        &ws.attachments,
+        &ws.id,
+        id,
+        Format::Html,
+    )
+    .unwrap();
     assert_eq!(html.file_name, "Pancakes.html");
     assert!(
         html.text.contains("src=\"data:image/png;base64,iVBOR"),

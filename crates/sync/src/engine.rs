@@ -3,6 +3,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use folio_core::hub::lock;
 use folio_core::{AttachmentStore, extract};
 use folio_protocol::api::{Me, Role};
 use folio_protocol::{
@@ -12,7 +13,7 @@ use folio_protocol::{
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -173,9 +174,63 @@ impl Engine {
 
 #[derive(Default)]
 struct DocSync {
-    subscribed: bool,
     awaiting: bool,
     unacked: usize,
+}
+
+impl DocSync {
+    fn busy(&self) -> bool {
+        self.awaiting || self.unacked > 0
+    }
+}
+
+#[derive(Default)]
+struct Docs {
+    all: HashMap<String, DocSync>,
+    busy: usize,
+}
+
+impl Docs {
+    fn contains(&self, doc: &str) -> bool {
+        self.all.contains_key(doc)
+    }
+
+    fn subscribe(&mut self, doc: &str) {
+        self.all.entry(doc.to_owned()).or_default();
+        self.update(doc, |d| d.awaiting = true);
+    }
+
+    fn update(&mut self, doc: &str, change: impl FnOnce(&mut DocSync)) {
+        let Some(entry) = self.all.get_mut(doc) else {
+            return;
+        };
+        self.busy -= usize::from(entry.busy());
+        change(entry);
+        self.busy += usize::from(entry.busy());
+    }
+
+    fn sent(&mut self, doc: &str) {
+        self.update(doc, |d| d.unacked += 1);
+    }
+
+    fn acked(&mut self, doc: &str) {
+        self.update(doc, |d| d.unacked = d.unacked.saturating_sub(1));
+    }
+
+    fn remove(&mut self, doc: &str) -> bool {
+        match self.all.remove(doc) {
+            Some(entry) => {
+                self.busy -= usize::from(entry.busy());
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.all.clear();
+        self.busy = 0;
+    }
 }
 
 struct Ws {
@@ -184,7 +239,7 @@ struct Ws {
     hub: SharedHub,
     meta: yrs::Doc,
     pages: HashSet<String>,
-    docs: HashMap<String, DocSync>,
+    docs: Docs,
     uploads: usize,
     rejected: bool,
     removed: bool,
@@ -197,14 +252,14 @@ impl Ws {
             let hub = lock(&target.hub);
             hub.store().load(&target.workspace).unwrap_or_default()
         };
-        let pages = page_ids(&meta);
+        let pages = extract::page_ids(&meta);
         Self {
             id: target.workspace,
             role: target.role,
             hub: target.hub,
             meta,
             pages,
-            docs: HashMap::new(),
+            docs: Docs::default(),
             uploads: 0,
             rejected: false,
             removed: false,
@@ -216,7 +271,7 @@ impl Ws {
         if let Ok(update) = Update::decode_v1(update) {
             let _ = self.meta.transact_mut().apply_update(update);
         }
-        let now = page_ids(&self.meta);
+        let now = extract::page_ids(&self.meta);
         let added = now.difference(&self.pages).cloned().collect();
         let removed = self.pages.difference(&now).cloned().collect();
         self.pages = now;
@@ -237,7 +292,7 @@ impl Ws {
     }
 
     fn busy(&self) -> bool {
-        self.uploads > 0 || self.docs.values().any(|d| d.awaiting || d.unacked > 0)
+        self.uploads > 0 || self.docs.busy > 0
     }
 
     fn install_observer(&self, tx: UnboundedSender<Command>) {
@@ -384,7 +439,14 @@ impl Runner {
         let (out, mut outbox) = mpsc::unbounded_channel::<WsMessage>();
         let writer = tokio::spawn(async move {
             while let Some(message) = outbox.recv().await {
-                if sink.send(message).await.is_err() {
+                let mut next = Some(message);
+                while let Some(message) = next {
+                    if sink.feed(message).await.is_err() {
+                        return;
+                    }
+                    next = outbox.try_recv().ok();
+                }
+                if sink.flush().await.is_err() {
                     return;
                 }
             }
@@ -399,19 +461,25 @@ impl Runner {
         self.show_all();
 
         let started = Instant::now();
+        let mut heard = started;
         let mut refresh = tokio::time::interval_at(started + REFRESH_EVERY, REFRESH_EVERY);
         let ended = loop {
             tokio::select! {
                 _ = refresh.tick() => self.refresh(),
-                next = timeout(IDLE_TIMEOUT, stream.next()) => match next {
-                    Err(_) => break Ended::Dropped("The server stopped answering.".into(), started.elapsed()),
-                    Ok(None) | Ok(Some(Ok(WsMessage::Close(_)))) => {
-                        break Ended::Dropped("The server closed the connection.".into(), started.elapsed());
+                () = sleep_until(heard + IDLE_TIMEOUT) => {
+                    break Ended::Dropped("The server stopped answering.".into(), started.elapsed());
+                }
+                next = stream.next() => {
+                    heard = Instant::now();
+                    match next {
+                        None | Some(Ok(WsMessage::Close(_))) => {
+                            break Ended::Dropped("The server closed the connection.".into(), started.elapsed());
+                        }
+                        Some(Err(e)) => break Ended::Dropped(describe(&e, self.client.pin().is_some()), started.elapsed()),
+                        Some(Ok(WsMessage::Binary(bytes))) => self.on_frame(&bytes),
+                        Some(Ok(_)) => {}
                     }
-                    Ok(Some(Err(e))) => break Ended::Dropped(describe(&e, self.client.pin().is_some()), started.elapsed()),
-                    Ok(Some(Ok(WsMessage::Binary(bytes)))) => self.on_frame(&bytes),
-                    Ok(Some(Ok(_))) => {}
-                },
+                }
                 command = self.rx.recv() => match command {
                     None | Some(Command::Stop) => break Ended::Stopped,
                     Some(command) => {
@@ -424,10 +492,7 @@ impl Runner {
         };
 
         self.out = None;
-        if tokio::time::timeout(Duration::from_secs(2), writer)
-            .await
-            .is_err()
-        {
+        if timeout(Duration::from_secs(2), writer).await.is_err() {
             log("the sync connection didn't close in time");
         }
         for ws in self.workspaces.values_mut() {
@@ -529,37 +594,50 @@ impl Runner {
             .cloned()
             .collect();
         for id in gone {
-            if let Some(ws) = self.workspaces.remove(&id) {
-                ws.remove_observer();
-                if self.out.is_some() {
-                    for doc in ws.docs.keys() {
-                        self.send(&id, doc, Message::Custom(MSG_UNSUBSCRIBE, Vec::new()));
-                    }
-                }
-                let _ = self.jobs.send(Job::Forget { workspace: id });
-            }
+            self.drop_workspace(&id);
         }
         for target in targets {
-            match self.workspaces.get_mut(&target.workspace) {
+            let id = target.workspace.clone();
+            let reopened = self
+                .workspaces
+                .get(&id)
+                .is_some_and(|ws| !Arc::ptr_eq(&ws.hub, &target.hub));
+            if reopened {
+                self.drop_workspace(&id);
+            }
+            let fresh = match self.workspaces.get_mut(&id) {
                 Some(ws) => {
                     if ws.role != target.role {
                         ws.role = target.role;
                         ws.rejected = false;
                     }
-                    ws.removed = false;
+                    std::mem::take(&mut ws.removed)
                 }
                 None => {
-                    let id = target.workspace.clone();
                     let ws = Ws::open(target);
                     ws.install_observer(self.tx.clone());
                     self.workspaces.insert(id.clone(), ws);
-                    if self.out.is_some() {
-                        self.subscribe_all(&id);
-                    }
+                    true
                 }
+            };
+            if fresh && self.out.is_some() {
+                self.subscribe_all(&id);
             }
         }
         self.show_all();
+    }
+
+    fn drop_workspace(&mut self, id: &str) {
+        let Some(ws) = self.workspaces.remove(id) else {
+            return;
+        };
+        ws.remove_observer();
+        for doc in ws.docs.all.keys() {
+            self.send(id, doc, Message::Custom(MSG_UNSUBSCRIBE, Vec::new()));
+        }
+        let _ = self.jobs.send(Job::Forget {
+            workspace: id.to_owned(),
+        });
     }
 
     fn subscribe_all(&mut self, workspace: &str) {
@@ -592,15 +670,13 @@ impl Runner {
                 return;
             }
         };
-        let entry = ws.docs.entry(doc.to_owned()).or_default();
-        entry.subscribed = true;
-        entry.awaiting = true;
+        ws.docs.subscribe(doc);
         self.send(workspace, doc, Message::Sync(SyncMessage::SyncStep1(sv)));
     }
 
     fn unsubscribe(&mut self, workspace: &str, doc: &str) {
         if let Some(ws) = self.workspaces.get_mut(workspace)
-            && ws.docs.remove(doc).is_some()
+            && ws.docs.remove(doc)
         {
             self.send(workspace, doc, Message::Custom(MSG_UNSUBSCRIBE, Vec::new()));
         }
@@ -609,8 +685,7 @@ impl Runner {
     fn is_subscribed(&self, workspace: &str, doc: &str) -> bool {
         self.workspaces
             .get(workspace)
-            .and_then(|ws| ws.docs.get(doc))
-            .is_some_and(|d| d.subscribed)
+            .is_some_and(|ws| ws.docs.contains(doc))
     }
 
     fn local_update(&mut self, workspace: &str, doc: &str, update: &[u8]) {
@@ -641,12 +716,8 @@ impl Runner {
                 doc,
                 Message::Sync(SyncMessage::Update(update.to_vec())),
             );
-            if let Some(entry) = self
-                .workspaces
-                .get_mut(workspace)
-                .and_then(|ws| ws.docs.get_mut(doc))
-            {
-                entry.unacked += 1;
+            if let Some(ws) = self.workspaces.get_mut(workspace) {
+                ws.docs.sent(doc);
             }
             if doc != workspace {
                 let _ = self.jobs.send(Job::Check {
@@ -667,15 +738,13 @@ impl Runner {
         let Some(key) = DocKey::parse(&frame.doc) else {
             return;
         };
-        if !self.workspaces.contains_key(&key.workspace) {
-            return;
-        }
         let (workspace, doc) = (key.workspace.as_str(), key.doc.as_str());
+        let Some(ws) = self.workspaces.get_mut(workspace) else {
+            return;
+        };
         match frame.message {
             Message::Sync(SyncMessage::SyncStep2(update)) => {
-                if let Some(entry) = self.doc_mut(workspace, doc) {
-                    entry.awaiting = false;
-                }
+                ws.docs.update(doc, |d| d.awaiting = false);
                 self.remote_update(workspace, doc, &update);
             }
             Message::Sync(SyncMessage::Update(update)) => {
@@ -687,26 +756,18 @@ impl Runner {
                 doc: doc.to_owned(),
                 update: update.encode_v1(),
             }),
-            Message::Custom(MSG_SAVED, _) => {
-                if let Some(entry) = self.doc_mut(workspace, doc) {
-                    entry.unacked = entry.unacked.saturating_sub(1);
-                }
-            }
+            Message::Custom(MSG_SAVED, _) => ws.docs.acked(doc),
             Message::Auth(Some(reason)) if reason == DENIED_READ_ONLY => {
-                if let Some(entry) = self.doc_mut(workspace, doc) {
-                    entry.unacked = entry.unacked.saturating_sub(1);
+                ws.docs.acked(doc);
+                if !std::mem::replace(&mut ws.rejected, true) {
+                    self.refresh();
                 }
-                if let Some(ws) = self.workspaces.get_mut(workspace) {
-                    ws.rejected = true;
-                }
-                self.refresh();
             }
             Message::Auth(Some(reason)) if reason == DENIED_NOT_A_MEMBER => {
-                if let Some(ws) = self.workspaces.get_mut(workspace) {
-                    ws.removed = true;
-                    ws.docs.clear();
+                ws.docs.clear();
+                if !std::mem::replace(&mut ws.removed, true) {
+                    self.refresh();
                 }
-                self.refresh();
             }
             _ => {}
         }
@@ -768,13 +829,9 @@ impl Runner {
             return;
         }
         self.send(workspace, doc, Message::Sync(SyncMessage::SyncStep2(diff)));
-        if let Some(entry) = self.doc_mut(workspace, doc) {
-            entry.unacked += 1;
+        if let Some(ws) = self.workspaces.get_mut(workspace) {
+            ws.docs.sent(doc);
         }
-    }
-
-    fn doc_mut(&mut self, workspace: &str, doc: &str) -> Option<&mut DocSync> {
-        self.workspaces.get_mut(workspace)?.docs.get_mut(doc)
     }
 
     fn send(&self, workspace: &str, doc: &str, message: Message) {
@@ -840,19 +897,6 @@ impl Runner {
             });
         }
     }
-}
-
-pub(crate) fn lock(hub: &SharedHub) -> std::sync::MutexGuard<'_, folio_core::DocHub> {
-    hub.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn page_ids(meta: &yrs::Doc) -> HashSet<String> {
-    extract::page_entries(meta)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| e.id)
-        .collect()
 }
 
 fn is_empty(update: &[u8]) -> bool {

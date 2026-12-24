@@ -8,6 +8,7 @@
   import { setUpdates, Updates } from './lib/updates.svelte';
   import { welcome } from './lib/workspace/starter';
   import { Workspace } from './lib/workspace/workspace.svelte';
+  import { message } from './lib/errors';
 
   const CURRENT_KEY = 'folio.workspace';
 
@@ -23,7 +24,7 @@
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let repairs = $state<string[]>([]);
-  let switching: Promise<void> | null = null;
+  let switching: Promise<void> = Promise.resolve();
 
   onMount(() => {
     const stop = folio.onWorkspacesChanged(() => void refreshList());
@@ -48,7 +49,7 @@
       repairs = await folio.startupNotices();
       void updates.start();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = message(e);
     }
   }
 
@@ -88,18 +89,15 @@
   }
 
   function switchTo(id: string, reopen = false): Promise<void> {
-    if (workspace?.info.id === id && !reopen) return Promise.resolve();
-    const run = (switching ?? Promise.resolve()).then(async () => {
+    switching = switching.then(async () => {
+      if (workspace?.info.id === id && !reopen) return;
       try {
         await open(id);
       } catch (e) {
-        notice = `Couldn't open that workspace: ${e instanceof Error ? e.message : String(e)}`;
+        notice = `Couldn't open that workspace: ${message(e)}`;
       }
     });
-    switching = run.finally(() => {
-      if (switching === run) switching = null;
-    });
-    return run;
+    return switching;
   }
 
   function readCurrent(): string | null {

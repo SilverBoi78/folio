@@ -6,7 +6,8 @@
   import type { Accent, EditorWidth, Style, TextSize, ThemePreference } from '../appearance';
   import type { AccountInfo, AppInfo, MirrorStatus } from '../backend';
   import { describeSync } from '../sync/status';
-  import { exportWorkspace, importFolder, message, plural } from '../portability';
+  import { message } from '../errors';
+  import { exportWorkspace, importFolder, plural } from '../portability';
   import { shownServer } from '../sync/address';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';

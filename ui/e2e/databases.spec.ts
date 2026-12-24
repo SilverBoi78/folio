@@ -148,6 +148,13 @@ test('/database puts a database inside a page', async ({ page }) => {
   await tree(page).getByRole('treeitem', { name: 'Home', exact: true }).click();
   await expect(inline.getByRole('button', { name: /Projects/ })).toBeVisible();
   await expect(inline.locator('[data-row] .title-text')).toHaveText(['Garden']);
+
+  await page.getByRole('main').getByRole('button', { name: 'Page options' }).click();
+  await page.getByRole('menuitem', { name: 'Move to trash' }).click();
+  await expect(page.getByText('This page is in the trash.')).toBeVisible();
+  await expect(inline.getByRole('button', { name: 'New row' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Restore' }).click();
+  await expect(inline.getByRole('button', { name: 'New row' })).toBeVisible();
 });
 
 test('a 500-row database scrolls smoothly', async ({ page }) => {

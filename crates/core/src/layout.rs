@@ -5,6 +5,7 @@ use crate::markdown::display_title;
 
 pub const ATTACHMENTS_DIR: &str = "_attachments";
 const MAX_STEM_CHARS: usize = 100;
+const MAX_STEM_BYTES: usize = 180;
 const WINDOWS_RESERVED: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
@@ -203,8 +204,11 @@ pub fn sanitize(title: &str) -> String {
         }
     }
     let mut stem: String = stem.split_whitespace().collect::<Vec<_>>().join(" ");
-    if stem.chars().count() > MAX_STEM_CHARS {
-        stem = stem.chars().take(MAX_STEM_CHARS).collect();
+    if let Some((end, _)) = stem.char_indices().nth(MAX_STEM_CHARS) {
+        stem.truncate(end);
+    }
+    while stem.len() > MAX_STEM_BYTES {
+        stem.pop();
     }
     let stem = stem
         .trim_matches(|c: char| c == '.' || c.is_whitespace())
@@ -258,6 +262,8 @@ mod tests {
         assert_eq!(sanitize("nul.txt"), "nul.txt_");
         assert_eq!(sanitize("Café ☕"), "Café ☕");
         assert_eq!(sanitize(&"x".repeat(300)).len(), 100);
+        assert_eq!(sanitize(&"記".repeat(300)), "記".repeat(60));
+        assert_eq!(sanitize(&"🗒".repeat(300)), "🗒".repeat(45));
     }
 
     #[test]

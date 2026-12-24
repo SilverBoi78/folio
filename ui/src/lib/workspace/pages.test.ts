@@ -8,7 +8,7 @@ import {
   breakCycles,
   buildTree,
   createPage,
-  deletePageForever,
+  deletePagesForever,
   movePage,
   readPages,
   restorePage,
@@ -16,6 +16,8 @@ import {
   setTitle,
   trashedPages,
   trashPage,
+  watchPages,
+  type PageMeta,
   type TreeNode,
 } from './pages';
 
@@ -135,8 +137,18 @@ describe('trash', () => {
     createPage(doc, { id: 'A1', title: 'A1', parentId: 'A' });
     createPage(doc, { id: 'A1a', title: 'A1a', parentId: 'A1' });
     trashPage(doc, 'A');
-    expect(deletePageForever(doc, 'A').sort()).toEqual(['A', 'A1', 'A1a']);
+    expect(deletePagesForever(doc, 'A').sort()).toEqual(['A', 'A1', 'A1a']);
     expect(readPages(doc).map((p) => p.id)).toEqual(['B']);
+  });
+
+  it('deletes several trashed pages in one step, even when one is inside another', () => {
+    const doc = workspace('A', 'B', 'C');
+    createPage(doc, { id: 'A1', title: 'A1', parentId: 'A' });
+    let changes = 0;
+    doc.on('update', () => changes++);
+    expect(deletePagesForever(doc, 'A1', 'A', 'B').sort()).toEqual(['A', 'A1', 'B']);
+    expect(readPages(doc).map((p) => p.id)).toEqual(['C']);
+    expect(changes).toBe(1);
   });
 
   it('lists the newest trashed page first', () => {
@@ -182,5 +194,47 @@ describe('page loops from concurrent moves', () => {
       expect(tree[0].children.map((n) => n.page.id)).toEqual(['p2']);
     }
     expect(movePage(a, 'p1', 'p2', 0)).toBe(false);
+  });
+});
+
+describe('watching pages', () => {
+  const sorted = (pages: PageMeta[]) => [...pages].sort((a, b) => (a.id < b.id ? -1 : 1));
+
+  it('always matches a full read, whatever changes locally or arrives from elsewhere', () => {
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const docs = [new Y.Doc(), new Y.Doc()];
+    const seen: PageMeta[][] = [[], []];
+    docs.forEach((doc, i) => watchPages(doc, (pages) => (seen[i] = pages)));
+    for (let step = 0; step < 400; step++) {
+      const doc = docs[random(2)];
+      const ids = readPages(doc).map((p) => p.id);
+      const id = ids[random(ids.length || 1)];
+      const other = ids[random(ids.length || 1)] ?? null;
+      const action = random(8);
+      if (!id || action === 0) createPage(doc, { id: `p${step}`, title: `Page ${step}`, parentId: other });
+      else if (action === 1) setTitle(doc, id, `Renamed ${step}`);
+      else if (action === 2) setIcon(doc, id, String(step));
+      else if (action === 3) trashPage(doc, id, step);
+      else if (action === 4) restorePage(doc, id);
+      else if (action === 5 && ids.length > 12) deletePagesForever(doc, id);
+      else movePage(doc, id, other, random(4));
+      if (random(5) === 0) {
+        const updates = docs.map((d) => Y.encodeStateAsUpdate(d));
+        Y.applyUpdate(docs[0], updates[1]);
+        Y.applyUpdate(docs[1], updates[0]);
+      }
+      docs.forEach((d, i) => expect(sorted(seen[i])).toEqual(sorted(readPages(d))));
+    }
+  });
+
+  it('keeps the same object for every page that did not change', () => {
+    const doc = workspace('A', 'B');
+    let pages: PageMeta[] = [];
+    watchPages(doc, (next) => (pages = next));
+    const [a, b] = pages;
+    setTitle(doc, 'A', 'Renamed');
+    expect(pages[0]).not.toBe(a);
+    expect(pages[1]).toBe(b);
   });
 });

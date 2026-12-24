@@ -16,6 +16,7 @@ use folio_protocol::{
 use futures_util::{SinkExt, StreamExt};
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::sync::{Notify, mpsc};
+use tokio::time::timeout;
 use yrs::StateVector;
 use yrs::block::ClientID;
 use yrs::sync::awareness::AwarenessUpdateEntry;
@@ -25,6 +26,8 @@ use crate::{AppState, Error, docs};
 
 pub const MAX_MESSAGE_BYTES: usize = 32 << 20;
 const OUTBOX: usize = 1024;
+const HEADROOM: usize = OUTBOX / 2;
+const WRITES_PER_FLUSH: usize = 64;
 const PING_EVERY: Duration = Duration::from_secs(30);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
 
@@ -299,9 +302,11 @@ async fn run(state: AppState, session: Session, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<Bytes>(OUTBOX);
     let kick = Arc::new(Notify::new());
-    let peer = state.hub.join(&session, tx, kick.clone());
+    let drained = Arc::new(Notify::new());
+    let peer = state.hub.join(&session, tx.clone(), kick.clone());
     tracing::debug!("{} connected", session.user.username);
 
+    let progress = drained.clone();
     let mut writer = tokio::spawn(async move {
         let start = tokio::time::Instant::now() + PING_EVERY;
         let mut ping = tokio::time::interval_at(start, PING_EVERY);
@@ -313,7 +318,14 @@ async fn run(state: AppState, session: Session, socket: WebSocket) {
                 },
                 _ = ping.tick() => WsMessage::Ping(Bytes::new()),
             };
-            if sink.send(message).await.is_err() {
+            let queued = std::iter::from_fn(|| rx.try_recv().ok().map(WsMessage::Binary));
+            for message in std::iter::once(message).chain(queued.take(WRITES_PER_FLUSH)) {
+                if sink.feed(message).await.is_err() {
+                    return;
+                }
+                progress.notify_one();
+            }
+            if sink.flush().await.is_err() {
                 return;
             }
         }
@@ -328,9 +340,14 @@ async fn run(state: AppState, session: Session, socket: WebSocket) {
     loop {
         let next = tokio::select! {
             _ = kick.notified() => break,
-            next = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => next,
+            next = async {
+                while tx.capacity() < HEADROOM && !tx.is_closed() {
+                    timeout(IDLE_TIMEOUT, drained.notified()).await.ok()?;
+                }
+                timeout(IDLE_TIMEOUT, stream.next()).await.ok()?
+            } => next,
         };
-        let Ok(Some(Ok(message))) = next else {
+        let Some(Ok(message)) = next else {
             break;
         };
         match message {
@@ -345,10 +362,8 @@ async fn run(state: AppState, session: Session, socket: WebSocket) {
     }
 
     state.hub.leave(peer);
-    if tokio::time::timeout(Duration::from_secs(5), &mut writer)
-        .await
-        .is_err()
-    {
+    drop(tx);
+    if timeout(Duration::from_secs(5), &mut writer).await.is_err() {
         writer.abort();
     }
     tracing::debug!("{} disconnected", session.user.username);
@@ -362,13 +377,14 @@ enum Access {
 
 fn access(conn: &Connection, session: &str, workspace: &str) -> rusqlite::Result<Access> {
     let row: Option<Option<String>> = conn
-        .query_row(
+        .prepare_cached(
             "SELECT m.role FROM sessions s
              LEFT JOIN members m ON m.user_id = s.user_id AND m.workspace_id = ?2
              WHERE s.id = ?1 AND s.expires_at > ?3",
-            params![session, workspace, time::now_ms()],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![session, workspace, time::now_ms()], |row| {
+            row.get(0)
+        })
         .optional()?;
     Ok(match row {
         None => Access::SessionGone,

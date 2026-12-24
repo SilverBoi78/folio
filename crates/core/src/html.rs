@@ -285,6 +285,11 @@ mod tests {
     }
 
     #[test]
+    fn every_special_character_is_escaped() {
+        assert_eq!(escape("<b>&\"'"), "&lt;b&gt;&amp;&quot;&#39;");
+    }
+
+    #[test]
     fn renders_blocks_with_escaping() {
         let html = render_blocks(
             &[

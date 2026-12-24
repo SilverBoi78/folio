@@ -5,7 +5,7 @@ export interface DatabaseViewAttrs {
   viewId: string | null;
 }
 
-export type RenderDatabase = (target: HTMLElement, attrs: DatabaseViewAttrs, editable: boolean) => () => void;
+export type RenderDatabase = (target: HTMLElement, attrs: DatabaseViewAttrs) => () => void;
 
 export interface DatabaseViewOptions {
   render: RenderDatabase | null;
@@ -66,14 +66,14 @@ export const DatabaseView = Node.create<DatabaseViewOptions>({
   },
 
   addNodeView() {
-    return ({ node, editor }) => {
+    return ({ node }) => {
       const dom = document.createElement('div');
       dom.className = 'database-block';
       dom.dataset.type = 'databaseView';
       dom.contentEditable = 'false';
       const render = this.options.render;
       const attrs = node.attrs as DatabaseViewAttrs;
-      const destroy = render && attrs.databaseId ? render(dom, attrs, editor.isEditable) : () => {};
+      const destroy = render && attrs.databaseId ? render(dom, attrs) : () => {};
       return {
         dom,
         update: (updated) =>

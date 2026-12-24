@@ -2,7 +2,9 @@
   import { Copy, Link2, LoaderCircle, LogOut, UserMinus } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import type { CreatedInvite, Member, Role } from '../backend';
+  import { message } from '../errors';
   import { colorFor, initials, inkOn } from '../sync/presence.svelte';
+  import { roleLabel } from '../sync/status';
   import { getAppUi } from '../ui.svelte';
   import Modal from './Modal.svelte';
 
@@ -26,8 +28,6 @@
   let busy = $state(false);
   let confirmLeave = $state(false);
   let linkInput = $state<HTMLInputElement>();
-
-  const roleNames: Record<Role, string> = { owner: 'Owner', editor: 'Can edit', viewer: 'Can view' };
 
   onMount(() => {
     if (ws.shared) void load();
@@ -100,10 +100,6 @@
     });
   }
 
-  function message(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
-  }
-
   function expires(at: number): string {
     return new Date(at).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   }
@@ -170,7 +166,7 @@
                   onclick={() => remove(m)}><UserMinus size={16} /></button
                 >
               {:else}
-                <span class="role">{roleNames[m.role]}</span>
+                <span class="role">{roleLabel(m.role)}</span>
               {/if}
             </li>
           {/each}

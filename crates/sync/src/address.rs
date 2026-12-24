@@ -1,3 +1,5 @@
+use std::net::Ipv4Addr;
+
 use url::Url;
 
 use crate::tls::is_pin;
@@ -107,34 +109,16 @@ pub fn websocket_url(server: &str) -> Result<String> {
 }
 
 fn is_local(input: &str) -> bool {
-    let host = input
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .rsplit_once(':')
-        .map_or(input, |(host, port)| {
-            if port.bytes().all(|b| b.is_ascii_digit()) {
-                host
-            } else {
-                input
-            }
-        });
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || host == "::1"
-        || host.starts_with("127.")
-        || host.starts_with("192.168.")
-        || host.starts_with("10.")
-        || is_private_172(host)
-        || host.ends_with(".local")
-}
-
-fn is_private_172(host: &str) -> bool {
-    host.strip_prefix("172.")
-        .and_then(|rest| rest.split('.').next())
-        .and_then(|second| second.parse::<u8>().ok())
-        .is_some_and(|second| (16..=31).contains(&second))
+    let authority = input.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    let host = host.to_ascii_lowercase();
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return ip.is_loopback() || ip.is_private();
+    }
+    host == "localhost" || host == "::1" || host.ends_with(".localhost") || host.ends_with(".local")
 }
 
 #[cfg(test)]
@@ -259,10 +243,28 @@ mod tests {
 
     #[test]
     fn every_private_range_counts_as_local() {
-        for host in ["172.16.0.5:8080", "172.31.255.1", "10.0.0.2", "192.168.0.9"] {
+        for host in [
+            "172.16.0.5:8080",
+            "172.31.255.1",
+            "10.0.0.2",
+            "192.168.0.9",
+            "192.168.0.9/folio",
+            "127.0.0.1:8080/folio",
+            "[::1]:8080",
+            "Localhost:8080",
+            "nas.local/folio",
+        ] {
             assert!(is_local(host), "{host}");
         }
-        for host in ["172.15.0.1", "172.32.0.1", "172.example.com"] {
+        for host in [
+            "172.15.0.1",
+            "172.32.0.1",
+            "172.example.com",
+            "10.example.com",
+            "127.0.0.1.example.com",
+            "192.168.example.com",
+            "example.com/localhost",
+        ] {
             assert!(!is_local(host), "{host}");
         }
     }

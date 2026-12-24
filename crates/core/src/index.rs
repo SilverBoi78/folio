@@ -6,6 +6,7 @@ use yrs::Doc;
 
 use crate::Result;
 use crate::extract::{self, LINK_CLOSE, LINK_OPEN, PageContent, PageEntry};
+use crate::store::{execute, query_one};
 
 const HIT_OPEN: char = '\u{1}';
 const HIT_CLOSE: char = '\u{2}';
@@ -65,22 +66,24 @@ pub(crate) fn index_doc(conn: &Connection, doc_id: &str, doc: &Doc) -> Result<()
             &props.unwrap_or_default(),
         )?;
     }
-    conn.execute("DELETE FROM index_queue WHERE doc_id = ?1", [doc_id])?;
+    execute(conn, "DELETE FROM index_queue WHERE doc_id = ?1", [doc_id])?;
     Ok(())
 }
 
 pub(crate) fn remove_doc(conn: &Connection, doc_id: &str) -> Result<()> {
     remove_page(conn, doc_id)?;
-    conn.execute(
+    execute(
+        conn,
         "UPDATE pages_idx SET listed = 0, workspace_id = NULL WHERE workspace_id = ?1",
         [doc_id],
     )?;
-    conn.execute("DELETE FROM index_queue WHERE doc_id = ?1", [doc_id])?;
+    execute(conn, "DELETE FROM index_queue WHERE doc_id = ?1", [doc_id])?;
     Ok(())
 }
 
 pub(crate) fn enqueue(conn: &Connection, doc_id: &str) -> Result<()> {
-    conn.execute(
+    execute(
+        conn,
         "INSERT INTO index_queue (doc_id) VALUES (?1) ON CONFLICT DO NOTHING",
         [doc_id],
     )?;
@@ -170,14 +173,17 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
             }
             None => {
                 let rid = ensure_row(conn, &entry.id)?;
-                let title: String =
-                    conn.query_row("SELECT title FROM pages_idx WHERE rid = ?1", [rid], |r| {
-                        r.get(0)
-                    })?;
+                let title: String = query_one(
+                    conn,
+                    "SELECT title FROM pages_idx WHERE rid = ?1",
+                    [rid],
+                    |r| r.get(0),
+                )?;
                 (rid, Some(title))
             }
         };
-        conn.execute(
+        execute(
+            conn,
             "UPDATE pages_idx SET workspace_id = ?2, title = ?3, icon = ?4, parent_id = ?5,
                  kind = ?6, created_at = ?7, trashed = ?8, ord = ?9, listed = 1
              WHERE rid = ?1",
@@ -194,7 +200,8 @@ fn index_workspace(conn: &Connection, workspace_id: &str, entries: &[PageEntry])
             ],
         )?;
         if old_title.as_deref() != Some(entry.title.as_str()) {
-            conn.execute(
+            execute(
+                conn,
                 "UPDATE fts SET title = ?2 WHERE rowid = ?1",
                 params![rid, entry.title],
             )?;
@@ -215,11 +222,13 @@ fn index_page(
 ) -> Result<()> {
     let rid = ensure_row(conn, page_id)?;
     let body = content.body.replace([HIT_OPEN, HIT_CLOSE], " ");
-    conn.execute(
+    execute(
+        conn,
         "UPDATE fts SET body = ?2 WHERE rowid = ?1",
         params![rid, body],
     )?;
-    conn.execute(
+    execute(
+        conn,
         "UPDATE pages_idx SET edited_at = COALESCE((
              SELECT MAX(t) FROM (
                  SELECT MAX(created_at) AS t FROM doc_updates WHERE doc_id = ?2
@@ -228,7 +237,7 @@ fn index_page(
         params![rid, page_id],
     )?;
 
-    conn.execute("DELETE FROM props_idx WHERE page_id = ?1", [page_id])?;
+    execute(conn, "DELETE FROM props_idx WHERE page_id = ?1", [page_id])?;
     let mut insert =
         conn.prepare_cached("INSERT INTO props_idx (page_id, key, value) VALUES (?1, ?2, ?3)")?;
     for (key, value) in props {
@@ -237,7 +246,7 @@ fn index_page(
         }
     }
 
-    conn.execute("DELETE FROM links WHERE source_id = ?1", [page_id])?;
+    execute(conn, "DELETE FROM links WHERE source_id = ?1", [page_id])?;
     let mut insert = conn.prepare_cached(
         "INSERT INTO links (source_id, position, target_id, context) VALUES (?1, ?2, ?3, ?4)",
     )?;
@@ -245,13 +254,13 @@ fn index_page(
         insert.execute(params![page_id, i as i64, link.target, link.context])?;
     }
 
-    conn.execute("DELETE FROM tags WHERE page_id = ?1", [page_id])?;
+    execute(conn, "DELETE FROM tags WHERE page_id = ?1", [page_id])?;
     let mut insert = conn.prepare_cached("INSERT INTO tags (page_id, name) VALUES (?1, ?2)")?;
     for tag in &content.tags {
         insert.execute(params![page_id, tag])?;
     }
 
-    conn.execute("DELETE FROM tasks WHERE page_id = ?1", [page_id])?;
+    execute(conn, "DELETE FROM tasks WHERE page_id = ?1", [page_id])?;
     let mut insert = conn.prepare_cached(
         "INSERT INTO tasks (page_id, position, text, checked, due) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
@@ -268,39 +277,44 @@ fn index_page(
 }
 
 fn ensure_row(conn: &Connection, id: &str) -> Result<i64> {
-    let inserted = conn.execute(
+    let inserted = execute(
+        conn,
         "INSERT INTO pages_idx (id) VALUES (?1) ON CONFLICT (id) DO NOTHING",
         [id],
     )?;
     if inserted == 1 {
         let rid = conn.last_insert_rowid();
-        conn.execute(
+        execute(
+            conn,
             "INSERT INTO fts (rowid, title, body) VALUES (?1, '', '')",
             [rid],
         )?;
         return Ok(rid);
     }
-    Ok(
-        conn.query_row("SELECT rid FROM pages_idx WHERE id = ?1", [id], |r| {
-            r.get(0)
-        })?,
-    )
+    Ok(query_one(
+        conn,
+        "SELECT rid FROM pages_idx WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?)
 }
 
 fn remove_page(conn: &Connection, page_id: &str) -> Result<()> {
-    let rid: Option<i64> = conn
-        .query_row("SELECT rid FROM pages_idx WHERE id = ?1", [page_id], |r| {
-            r.get(0)
-        })
-        .optional()?;
+    let rid: Option<i64> = query_one(
+        conn,
+        "SELECT rid FROM pages_idx WHERE id = ?1",
+        [page_id],
+        |r| r.get(0),
+    )
+    .optional()?;
     if let Some(rid) = rid {
-        conn.execute("DELETE FROM fts WHERE rowid = ?1", [rid])?;
-        conn.execute("DELETE FROM pages_idx WHERE rid = ?1", [rid])?;
+        execute(conn, "DELETE FROM fts WHERE rowid = ?1", [rid])?;
+        execute(conn, "DELETE FROM pages_idx WHERE rid = ?1", [rid])?;
     }
-    conn.execute("DELETE FROM links WHERE source_id = ?1", [page_id])?;
-    conn.execute("DELETE FROM tags WHERE page_id = ?1", [page_id])?;
-    conn.execute("DELETE FROM tasks WHERE page_id = ?1", [page_id])?;
-    conn.execute("DELETE FROM props_idx WHERE page_id = ?1", [page_id])?;
+    execute(conn, "DELETE FROM links WHERE source_id = ?1", [page_id])?;
+    execute(conn, "DELETE FROM tags WHERE page_id = ?1", [page_id])?;
+    execute(conn, "DELETE FROM tasks WHERE page_id = ?1", [page_id])?;
+    execute(conn, "DELETE FROM props_idx WHERE page_id = ?1", [page_id])?;
     Ok(())
 }
 
@@ -541,6 +555,7 @@ mod tests {
 
     use super::*;
     use crate::extract::testdocs::*;
+    use crate::hub::WORK_BUDGET;
     use crate::{DocHub, DocStore};
 
     const WS: &str = "ws";
@@ -550,7 +565,13 @@ mod tests {
             .transact()
             .encode_state_as_update_v1(&StateVector::default());
         store.apply_update(id, &update).unwrap();
-        store.index_doc(id).unwrap();
+        assert!(
+            store
+                .index_docs(&[id.to_owned()], None)
+                .unwrap()
+                .errors
+                .is_empty()
+        );
     }
 
     fn put_diff(store: &mut DocStore, id: &str, doc: &Doc, change: impl FnOnce(&Doc)) {
@@ -558,7 +579,13 @@ mod tests {
         change(doc);
         let update = doc.transact().encode_state_as_update_v1(&before);
         store.apply_update(id, &update).unwrap();
-        store.index_doc(id).unwrap();
+        assert!(
+            store
+                .index_docs(&[id.to_owned()], None)
+                .unwrap()
+                .errors
+                .is_empty()
+        );
     }
 
     fn ids(hits: &[SearchHit]) -> Vec<&str> {
@@ -887,11 +914,14 @@ mod tests {
         assert!(hub.store().search("kept", 10).unwrap().is_empty());
         assert_eq!(hub.store().index_queue().unwrap().len(), 2);
         let run = hub.index_pending();
-        assert_eq!((run.indexed, run.errors.len()), (2, 0));
+        assert_eq!((run.done, run.errors.len()), (2, 0));
         assert_eq!(ids(&hub.store().search("kept", 10).unwrap()), ["a"]);
 
-        let run = hub.rebuild_index().unwrap();
-        assert_eq!(run.indexed, 2);
+        let run = {
+            hub.reset_index().unwrap();
+            hub.index_pending()
+        };
+        assert_eq!(run.done, 2);
         assert_eq!(ids(&hub.store().search("kept", 10).unwrap()), ["a"]);
     }
 
@@ -905,15 +935,17 @@ mod tests {
         hub.apply_update(WS, &state, None).unwrap();
         let t0 = Instant::now();
         let delay = Duration::from_millis(400);
-        assert_eq!(hub.index_idle(t0, delay).indexed, 0);
+        assert_eq!(hub.index_idle(t0, delay, WORK_BUDGET).done, 0);
         assert!(hub.store().search("notes", 10).unwrap().is_empty());
         assert_eq!(
-            hub.index_idle(t0 + Duration::from_secs(1), delay).indexed,
+            hub.index_idle(t0 + Duration::from_secs(1), delay, WORK_BUDGET)
+                .done,
             1
         );
         assert_eq!(ids(&hub.store().search("notes", 10).unwrap()), ["a"]);
         assert_eq!(
-            hub.index_idle(t0 + Duration::from_secs(2), delay).indexed,
+            hub.index_idle(t0 + Duration::from_secs(2), delay, WORK_BUDGET)
+                .done,
             0
         );
     }

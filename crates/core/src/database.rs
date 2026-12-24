@@ -604,7 +604,13 @@ mod tests {
         fn put(store: &mut DocStore, id: &str, doc: &Doc, before: &StateVector) {
             let update = doc.transact().encode_state_as_update_v1(before);
             store.apply_update(id, &update).unwrap();
-            store.index_doc(id).unwrap();
+            assert!(
+                store
+                    .index_docs(&[id.to_owned()], None)
+                    .unwrap()
+                    .errors
+                    .is_empty()
+            );
         }
 
         fn set_props(store: &mut DocStore, id: &str, doc: &Doc, props: &[(&str, Any)]) {

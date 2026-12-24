@@ -2,7 +2,7 @@
   import OptionPicker from './OptionPicker.svelte';
   import Popover from './Popover.svelte';
   import type { Property, PropValue } from './schema';
-  import { today } from './values';
+  import { today } from '../dates';
 
   interface Props {
     anchor: HTMLElement;

@@ -19,6 +19,6 @@ pub mod time;
 pub use attachments::AttachmentStore;
 pub use database::{DbRow, Query};
 pub use error::{Error, Result};
-pub use hub::{DocHub, IndexRun};
+pub use hub::{DocHub, Run};
 pub use index::{Backlink, SearchHit, Segment, TagCount, TaskEntry};
 pub use store::{DocStore, Repair};

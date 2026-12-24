@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import type { TaskEntry } from '../backend';
   import { dueLabel, dueState, longDate, today } from '../dates';
+  import { message } from '../errors';
   import { groupTasks, type TaskFilter } from '../tasks/tasks';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
@@ -31,9 +32,10 @@
       filter,
     ),
   );
-  let counts = $derived({
-    open: groupTasks(shown, ws.byId, 'open').reduce((n, g) => n + g.tasks.length, 0),
-    done: groupTasks(shown, ws.byId, 'done').reduce((n, g) => n + g.tasks.length, 0),
+  let counts = $derived.by(() => {
+    const listed = shown.filter((t) => ws.byId.has(t.pageId));
+    const done = listed.filter((t) => t.checked).length;
+    return { open: listed.length - done, done };
   });
 
   onMount(() => {
@@ -50,7 +52,7 @@
       overrides = new Map([...overrides].filter(([k, v]) => found.some((t) => key(t) === k && t.checked !== v)));
       failed = null;
     } catch (e) {
-      if (mine === seq) failed = e instanceof Error ? e.message : String(e);
+      if (mine === seq) failed = message(e);
     } finally {
       if (mine === seq) loaded = true;
     }

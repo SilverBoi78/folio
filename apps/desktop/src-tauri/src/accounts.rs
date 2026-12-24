@@ -271,15 +271,15 @@ pub fn apply_me<R: Runtime>(
         return targets;
     };
     let before: HashSet<String> = record.workspaces.iter().map(|w| w.id.clone()).collect();
-    let changed = record.user != me.user || record.workspaces != me.workspaces;
-    record.user = me.user.clone();
-    record.workspaces = me
+    let wanted: Vec<_> = me
         .workspaces
         .iter()
         .filter(|w| !taken.contains(&w.id))
         .cloned()
         .collect();
-    let wanted = record.workspaces.clone();
+    let changed = record.user != me.user || record.workspaces != wanted;
+    record.user = me.user.clone();
+    record.workspaces = wanted.clone();
     if changed && let Err(e) = accounts.registry.save(&state.data_dir) {
         eprintln!("folio: couldn't save the account list: {e}");
     }

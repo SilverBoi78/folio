@@ -1,19 +1,23 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use folio_core::blocks;
 use folio_core::export::{self, Databases, Format, Images, Rendered};
+use folio_core::hub::lock;
 use folio_core::layout::{ATTACHMENTS_DIR, Layout, sanitize};
-use folio_core::{AttachmentStore, DocStore};
+use folio_core::{AttachmentStore, DocHub};
 use serde::{Deserialize, Serialize};
 
 pub const MANIFEST: &str = ".folio-mirror.json";
 const STAGING: &str = ".folio-mirror-staging";
 pub const QUIET: Duration = Duration::from_secs(1);
 pub const MAX_DELAY: Duration = Duration::from_secs(5);
+pub const RETRY: Duration = Duration::from_secs(15);
 const MAX_CONFLICTS: usize = 20;
+const PAGES_PER_LOCK: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MirrorError {
@@ -77,21 +81,19 @@ pub struct Mirror {
     deps: HashMap<String, BTreeSet<String>>,
     doc_deps: HashMap<String, BTreeSet<String>>,
     images: HashMap<String, BTreeSet<String>>,
+    mimes: HashMap<String, &'static str>,
     pending: HashSet<String>,
     first_change: Option<Instant>,
     last_change: Option<Instant>,
     full: bool,
+    retry_at: Option<Instant>,
     status: MirrorStatus,
 }
 
 impl Mirror {
     pub fn open(root: impl Into<PathBuf>) -> MirrorResult<Self> {
         let root = root.into();
-        let manifest = match fs::read(root.join(MANIFEST)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Manifest::default(),
-            Err(e) => return Err(e.into()),
-        };
+        let manifest = read_manifest(&root)?;
         let status = MirrorStatus {
             folder: Some(root.display().to_string()),
             ..MirrorStatus::default()
@@ -104,10 +106,12 @@ impl Mirror {
             deps: HashMap::new(),
             doc_deps: HashMap::new(),
             images: HashMap::new(),
+            mimes: HashMap::new(),
             pending: HashSet::new(),
             first_change: None,
             last_change: None,
             full: true,
+            retry_at: None,
             status,
         })
     }
@@ -140,7 +144,14 @@ impl Mirror {
         }
     }
 
+    pub fn has_work(&self) -> bool {
+        self.full || !self.pending.is_empty()
+    }
+
     pub fn is_due(&self, now: Instant) -> bool {
+        if self.retry_at.is_some_and(|at| now < at) {
+            return false;
+        }
         if self.full {
             return true;
         }
@@ -155,14 +166,20 @@ impl Mirror {
 
     pub fn plan(
         &mut self,
-        store: &DocStore,
+        hub: &Mutex<DocHub>,
         attachments: &AttachmentStore,
         workspace_id: &str,
     ) -> MirrorResult<Plan> {
-        let entries = export::load_entries(store, workspace_id)?;
+        if !self.root.is_dir() {
+            return Err(MirrorError::Missing(self.root.display().to_string()));
+        }
+        if self.full && self.manifest.pages.is_empty() {
+            self.manifest = read_manifest(&self.root)?;
+        }
+        let entries = export::load_entries(lock(hub).store(), workspace_id)?;
         let map = export::entry_map(&entries);
         let layout = Layout::plan(&entries, &[ATTACHMENTS_DIR]);
-        let images = Images::new(attachments);
+        let images = Images::resume(attachments, std::mem::take(&mut self.mimes));
 
         let labels: HashMap<String, (String, String)> = entries
             .iter()
@@ -204,7 +221,14 @@ impl Mirror {
                 .doc_deps
                 .get(&page.id)
                 .is_some_and(|docs| docs.iter().any(|d| self.pending.contains(d)));
-            if full || changed || linked || reads_changed || self.pending.contains(&page.id) {
+            let unwritten = !self.manifest.pages.contains_key(&page.id);
+            if full
+                || changed
+                || linked
+                || reads_changed
+                || unwritten
+                || self.pending.contains(&page.id)
+            {
                 render.insert(page.id.clone());
             }
             self.snapshots.insert(page.id.clone(), snapshot);
@@ -218,29 +242,33 @@ impl Mirror {
         self.doc_deps.retain(|id, _| layout.get(id).is_some());
         self.images.retain(|id, _| layout.get(id).is_some());
 
-        let databases = Databases::new(store);
         let mut writes = Vec::new();
-        for id in &render {
-            let page = layout.get(id).expect("rendered pages are in the layout");
-            let body = blocks::read_page(&store.load(id)?);
-            let Rendered {
-                text,
-                images: used,
-                links,
-                docs,
-            } = export::render_in_layout(
-                &layout,
-                &map,
-                page,
-                body,
-                Format::Markdown,
-                &images,
-                &databases,
-            )?;
-            self.deps.insert(id.clone(), links);
-            self.doc_deps.insert(id.clone(), docs);
-            self.images.insert(id.clone(), used);
-            writes.push((id.clone(), page.path("md"), text));
+        let render: Vec<String> = render.into_iter().collect();
+        for batch in render.chunks(PAGES_PER_LOCK) {
+            let hub = lock(hub);
+            let databases = Databases::new(hub.store());
+            for id in batch {
+                let page = layout.get(id).expect("rendered pages are in the layout");
+                let body = blocks::read_page(&hub.store().load(id)?);
+                let Rendered {
+                    text,
+                    images: used,
+                    links,
+                    docs,
+                } = export::render_in_layout(
+                    &layout,
+                    &map,
+                    page,
+                    body,
+                    Format::Markdown,
+                    &images,
+                    &databases,
+                )?;
+                self.deps.insert(id.clone(), links);
+                self.doc_deps.insert(id.clone(), docs);
+                self.images.insert(id.clone(), used);
+                writes.push((id.clone(), page.path("md"), text));
+            }
         }
 
         let mut moves = Vec::new();
@@ -266,6 +294,7 @@ impl Mirror {
             .filter(|id| images.mime(id).is_some())
             .map(|id| (images.file_name(id), id.clone()))
             .collect();
+        self.mimes = images.into_known();
         Ok(Plan {
             writes,
             moves,
@@ -277,10 +306,9 @@ impl Mirror {
 
     pub fn apply(&mut self, plan: Plan, attachments: &AttachmentStore) -> MirrorResult<()> {
         if !self.root.is_dir() {
-            self.full = true;
             return Err(MirrorError::Missing(self.root.display().to_string()));
         }
-        let mut conflicts = Vec::new();
+        let mut conflicts = BTreeSet::new();
         let mut emptied: BTreeSet<PathBuf> = BTreeSet::new();
 
         for (id, path) in plan.removes {
@@ -313,7 +341,7 @@ impl Mirror {
         for (id, parked, to) in staged {
             let target = self.root.join(&to);
             if target.exists() {
-                conflicts.push(to);
+                conflicts.insert(to);
                 fs::remove_file(&parked)?;
                 self.manifest.pages.remove(&id);
                 continue;
@@ -336,7 +364,7 @@ impl Mirror {
                 continue;
             }
             if !ours && target.exists() {
-                conflicts.push(path);
+                conflicts.insert(path);
                 self.manifest.pages.remove(&id);
                 continue;
             }
@@ -374,20 +402,29 @@ impl Mirror {
             &serde_json::to_vec_pretty(&self.manifest).unwrap_or_default(),
         )?;
 
-        conflicts.truncate(MAX_CONFLICTS);
+        self.retry_at = None;
         self.status = MirrorStatus {
             folder: Some(self.root.display().to_string()),
             last_synced: Some(folio_core::time::now_ms()),
             pages: plan.pages,
             error: None,
-            conflicts,
+            conflicts: conflicts.into_iter().take(MAX_CONFLICTS).collect(),
         };
         Ok(())
     }
 
-    pub fn fail(&mut self, error: &MirrorError) {
+    pub fn fail(&mut self, error: &MirrorError, now: Instant) {
         self.full = true;
+        self.retry_at = Some(now + RETRY);
         self.status.error = Some(error.to_string());
+    }
+}
+
+fn read_manifest(root: &Path) -> std::io::Result<Manifest> {
+    match fs::read(root.join(MANIFEST)) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Manifest::default()),
+        Err(e) => Err(e),
     }
 }
 
@@ -418,7 +455,8 @@ mod tests {
     use super::*;
     use folio_core::blocks::{Block, Inline, PageBody};
     use folio_core::extract::page_entries;
-    use folio_core::{DocHub, order_key};
+    use folio_core::{DocStore, order_key};
+    use std::sync::MutexGuard;
     use yrs::{
         Any, ArrayPrelim, Doc, In, Map, MapPrelim, MapRef, ReadTxn, Transact, TransactionMut,
         XmlFragment,
@@ -436,7 +474,7 @@ mod tests {
     ];
 
     struct Env {
-        hub: DocHub,
+        hub: Mutex<DocHub>,
         attachments: AttachmentStore,
         ws: String,
         mirror: Mirror,
@@ -455,7 +493,7 @@ mod tests {
             fs::create_dir_all(&root).unwrap();
             Mirror::check_folder(&root).unwrap();
             Self {
-                hub: DocHub::new(store),
+                hub: Mutex::new(DocHub::new(store)),
                 attachments,
                 ws,
                 mirror: Mirror::open(root).unwrap(),
@@ -464,8 +502,12 @@ mod tests {
             }
         }
 
+        fn hub(&self) -> MutexGuard<'_, DocHub> {
+            lock(&self.hub)
+        }
+
         fn edit_meta(&mut self, f: impl FnOnce(&MapRef, &mut TransactionMut)) {
-            let doc = self.hub.store().load(&self.ws).unwrap();
+            let doc = self.hub().store().load(&self.ws).unwrap();
             let pages = doc.get_or_insert_map("pages");
             let before = doc.transact().state_vector();
             {
@@ -473,7 +515,7 @@ mod tests {
                 f(&pages, &mut txn);
             }
             let update = doc.transact().encode_state_as_update_v1(&before);
-            self.hub
+            self.hub()
                 .apply_update(&self.ws.clone(), &update, Some("ui"))
                 .unwrap();
         }
@@ -510,7 +552,7 @@ mod tests {
         }
 
         fn set_content(&mut self, id: &str, blocks: Vec<Block>) {
-            let doc = self.hub.store().load(id).unwrap();
+            let doc = self.hub().store().load(id).unwrap();
             let before = doc.transact().state_vector();
             {
                 let root = doc.get_or_insert_xml_fragment("content");
@@ -531,12 +573,12 @@ mod tests {
                 .encode_state_as_update_v1(&yrs::StateVector::default());
             let _ = before;
             let clear = doc.transact().encode_state_as_update_v1(&before);
-            self.hub.apply_update(id, &clear, Some("ui")).unwrap();
-            self.hub.apply_update(id, &update, Some("ui")).unwrap();
+            self.hub().apply_update(id, &clear, Some("ui")).unwrap();
+            self.hub().apply_update(id, &update, Some("ui")).unwrap();
         }
 
         fn edit_doc(&mut self, id: &str, f: impl FnOnce(&Doc, &mut TransactionMut)) {
-            let doc = self.hub.store().load(id).unwrap();
+            let doc = self.hub().store().load(id).unwrap();
             doc.get_or_insert_map("schema");
             doc.get_or_insert_map("props");
             let before = doc.transact().state_vector();
@@ -545,7 +587,7 @@ mod tests {
                 f(&doc, &mut txn);
             }
             let update = doc.transact().encode_state_as_update_v1(&before);
-            self.hub.apply_update(id, &update, Some("ui")).unwrap();
+            self.hub().apply_update(id, &update, Some("ui")).unwrap();
         }
 
         fn set_property(
@@ -593,15 +635,15 @@ mod tests {
             self.edit_meta(|pages, txn| {
                 pages.remove(txn, id);
             });
-            self.hub.delete(id).unwrap();
+            self.hub().delete(id).unwrap();
         }
 
         fn sync(&mut self) {
-            let changed = self.hub.take_changed();
+            let changed = self.hub().take_changed();
             self.mirror.note_changes(changed, Instant::now());
             let plan = self
                 .mirror
-                .plan(self.hub.store(), &self.attachments, &self.ws)
+                .plan(&self.hub, &self.attachments, &self.ws)
                 .unwrap();
             self.mirror.apply(plan, &self.attachments).unwrap();
         }
@@ -609,7 +651,7 @@ mod tests {
         fn expected(&self) -> BTreeMap<String, Vec<u8>> {
             let out = tempfile::tempdir().unwrap();
             let bundle = export::workspace(
-                self.hub.store(),
+                self.hub().store(),
                 &self.attachments,
                 &self.ws,
                 "My Notes",
@@ -652,7 +694,7 @@ mod tests {
         }
 
         fn live(&self) -> Vec<(String, Option<String>, bool)> {
-            let meta = self.hub.store().load(&self.ws).unwrap();
+            let meta = self.hub().store().load(&self.ws).unwrap();
             page_entries(&meta)
                 .unwrap_or_default()
                 .into_iter()
@@ -881,6 +923,14 @@ mod tests {
         );
         assert_eq!(env.mirror.status().conflicts, ["Mine.md"]);
 
+        env.create("0199a0c4-0000-7000-8000-000000000003", "Other", None);
+        env.sync();
+        assert_eq!(env.mirror.status().conflicts, ["Mine.md"]);
+        fs::remove_file(root.join("Mine.md")).unwrap();
+        env.sync();
+        assert!(root.join("Mine.md").is_file());
+        assert!(env.mirror.status().conflicts.is_empty());
+
         fs::write(root.join("Kept.md"), "edited by hand").unwrap();
         env.set_field(
             "0199a0c4-0000-7000-8000-000000000001",
@@ -925,19 +975,52 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_is_retried_after_a_pause() {
+        let mut env = Env::new();
+        let t0 = Instant::now();
+        assert!(env.mirror.is_due(t0) && env.mirror.has_work());
+        env.mirror.fail(&MirrorError::NotEmpty, t0);
+        assert!(!env.mirror.is_due(t0 + Duration::from_secs(1)));
+        assert!(env.mirror.is_due(t0 + RETRY));
+        env.sync();
+        assert!(!env.mirror.is_due(t0 + RETRY) && !env.mirror.has_work());
+        assert_eq!(env.mirror.status().error, None);
+    }
+
+    #[test]
+    fn a_folder_that_comes_back_after_startup_is_still_recognized() {
+        let mut env = Env::new();
+        env.create("0199a0c4-0000-7000-8000-000000000001", "Kept", None);
+        env.sync();
+        let root = env.mirror.root().to_path_buf();
+        let unplugged = root.with_extension("unplugged");
+        fs::rename(&root, &unplugged).unwrap();
+        env.mirror = Mirror::open(&root).unwrap();
+        assert!(
+            env.mirror
+                .plan(&env.hub, &env.attachments, &env.ws)
+                .is_err()
+        );
+        fs::rename(&unplugged, &root).unwrap();
+        env.sync();
+        assert!(env.mirror.status().conflicts.is_empty());
+        env.assert_matches_export("after the folder came back");
+    }
+
+    #[test]
     fn reports_a_missing_folder() {
         let mut env = Env::new();
         env.sync();
         let root = env.mirror.root().to_path_buf();
         fs::remove_dir_all(&root).unwrap();
         env.create("0199a0c4-0000-7000-8000-000000000001", "Lost", None);
-        let changed = env.hub.take_changed();
+        let changed = env.hub().take_changed();
         env.mirror.note_changes(changed, Instant::now());
-        let plan = env
+        let err = env
             .mirror
-            .plan(env.hub.store(), &env.attachments, &env.ws)
+            .plan(&env.hub, &env.attachments, &env.ws)
+            .err()
             .unwrap();
-        let err = env.mirror.apply(plan, &env.attachments).unwrap_err();
         assert!(matches!(err, MirrorError::Missing(_)));
         assert!(!root.exists(), "a missing folder is never recreated");
     }

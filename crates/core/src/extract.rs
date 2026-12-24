@@ -68,6 +68,18 @@ pub fn page_entries(doc: &Doc) -> Option<Vec<PageEntry>> {
     Some(entries)
 }
 
+pub fn page_ids(doc: &Doc) -> HashSet<String> {
+    let txn = doc.transact();
+    let Some(pages) = txn.get_map("pages") else {
+        return HashSet::new();
+    };
+    pages
+        .iter(&txn)
+        .filter(|(_, value)| matches!(value, Out::YMap(_)))
+        .map(|(id, _)| id.to_owned())
+        .collect()
+}
+
 pub fn break_cycles(entries: &mut [PageEntry]) {
     let index: HashMap<String, usize> = entries
         .iter()
@@ -117,25 +129,33 @@ pub fn attachment_ids(doc: &Doc) -> BTreeSet<String> {
 
 pub fn trashed_ids(entries: &[PageEntry]) -> HashSet<&str> {
     let by_id: HashMap<&str, &PageEntry> = entries.iter().map(|e| (e.id.as_str(), e)).collect();
-    let mut trashed = HashSet::new();
+    let mut known: HashMap<&str, bool> = HashMap::with_capacity(entries.len());
+    let mut path: Vec<&str> = Vec::new();
     for entry in entries {
-        let mut seen = HashSet::new();
         let mut current = Some(entry);
+        let mut trashed = false;
         while let Some(page) = current {
-            if !seen.insert(page.id.as_str()) {
+            if let Some(&answer) = known.get(page.id.as_str()) {
+                trashed = answer;
                 break;
             }
+            path.push(&page.id);
             if page.trashed_at.is_some() {
-                trashed.insert(entry.id.as_str());
+                trashed = true;
                 break;
             }
+            known.insert(&page.id, false);
             current = page
                 .parent_id
                 .as_deref()
                 .and_then(|parent| by_id.get(parent).copied());
         }
+        for id in path.drain(..) {
+            known.insert(id, trashed);
+        }
     }
-    trashed
+    known.retain(|_, trashed| *trashed);
+    known.into_keys().collect()
 }
 
 pub fn page_content(doc: &Doc) -> Option<PageContent> {

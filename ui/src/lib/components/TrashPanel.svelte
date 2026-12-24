@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { computePosition, flip, offset, shift } from '@floating-ui/dom';
   import { FileText, RotateCcw, Trash, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
+  import { placeAt } from '../floating';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
 
@@ -16,11 +16,7 @@
   let confirming = $state<string | null>(null);
 
   onMount(() => {
-    computePosition(anchor, panel, {
-      strategy: 'fixed',
-      placement: 'right-end',
-      middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })],
-    }).then(({ x, y }) => Object.assign(panel.style, { left: `${x}px`, top: `${y}px` }));
+    placeAt(anchor, panel, 'right-end', 8);
     panel.querySelector<HTMLElement>('button')?.focus();
   });
 

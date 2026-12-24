@@ -6,6 +6,7 @@
   import RowProperties from '../database/RowProperties.svelte';
   import Editor from '../editor/Editor.svelte';
   import type { LinkItem, PageDirectory } from '../editor/pageLink';
+  import { message } from '../errors';
   import { rankPages } from '../search/pageSearch';
   import { Presence } from '../sync/presence.svelte';
   import { SyncedDoc, type SaveState } from '../sync/SyncedDoc';
@@ -79,6 +80,16 @@
   onMount(() => {
     let cancelled = false;
     let unsubscribe = () => {};
+    const showPresence = async (doc: SyncedDoc) => {
+      if (!ws.me) return;
+      try {
+        const opened = await Presence.open(backend, pageId, doc.doc, ws.me, ws.syncStatus);
+        if (cancelled) opened.close();
+        else presence = opened;
+      } catch (e) {
+        console.warn('Folio: presence is unavailable', e);
+      }
+    };
     SyncedDoc.open(backend, pageId)
       .then((doc) => {
         if (cancelled) {
@@ -88,14 +99,9 @@
         synced = doc;
         onDoc(doc);
         unsubscribe = doc.onSaveState((s) => onSaveState(s));
-        if (ws.me) {
-          return Presence.open(backend, pageId, doc.doc, ws.me, ws.syncStatus).then((p) => {
-            if (cancelled) p.close();
-            else presence = p;
-          });
-        }
+        void showPresence(doc);
       })
-      .catch((e) => (loadError = e instanceof Error ? e.message : String(e)));
+      .catch((e) => (loadError = message(e)));
     return () => {
       cancelled = true;
       unsubscribe();
@@ -152,7 +158,7 @@
       if (ws.pages.some((p) => p.parentId === pageId)) ui.expand(pageId);
       return content;
     } catch (e) {
-      ui.notify(`Couldn't use that template: ${e instanceof Error ? e.message : String(e)}`);
+      ui.notify(`Couldn't use that template: ${message(e)}`);
       return null;
     }
   }

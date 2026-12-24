@@ -174,12 +174,29 @@ impl<'a> Images<'a> {
         }
     }
 
+    pub fn resume(store: &'a AttachmentStore, known: HashMap<String, &'static str>) -> Self {
+        let mimes = known.into_iter().map(|(id, mime)| (id, Some(mime)));
+        Self {
+            store,
+            mimes: RefCell::new(mimes.collect()),
+        }
+    }
+
+    pub fn into_known(self) -> HashMap<String, &'static str> {
+        let mimes = self.mimes.into_inner();
+        mimes
+            .into_iter()
+            .filter_map(|(id, mime)| Some((id, mime?)))
+            .collect()
+    }
+
     pub fn mime(&self, id: &str) -> Option<&'static str> {
-        *self
-            .mimes
-            .borrow_mut()
-            .entry(id.to_owned())
-            .or_insert_with(|| self.store.mime(id).ok().flatten())
+        if let Some(known) = self.mimes.borrow().get(id) {
+            return *known;
+        }
+        let mime = self.store.mime(id).ok().flatten();
+        self.mimes.borrow_mut().insert(id.to_owned(), mime);
+        mime
     }
 
     pub fn file_name(&self, id: &str) -> String {

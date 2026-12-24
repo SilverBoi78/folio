@@ -62,6 +62,10 @@ Markdown mirror) is derived from the documents and can be rebuilt.
      entries, or on quit);
    - it **indexes** docs 400ms after they go quiet, then tells the UI with an `index-changed` event;
    - it writes the **Markdown mirror** 1s after the last change, at most 5s after the first.
+
+   Typing needs the same `DocHub` lock, so no job holds it for long. Compacting and indexing stop
+   after 100ms and go on 10ms later, newest docs first; the mirror and folder import read a few pages
+   per lock. If the mirror folder can't be reached, it is tried again every 15 seconds.
 5. If the workspace is shared, the sync engine sees the update through the hub's observer and sends
    it to the server, which stores it, relays it to everyone else in the workspace and answers
    `saved`.
@@ -122,7 +126,10 @@ Presence (cursors, who's on which page) is Yjs awareness, sent over the same soc
 
 The server (`crates/server`) keeps no documents in memory. It checks each update against the sender's
 role, appends it to its own log, relays the bytes to the other subscribers, and compacts in the
-background. See [protocol.md](protocol.md).
+background. While half of a client's 1,024-message outbox is waiting to be sent, the server reads
+nothing more from that client, so a first sync over a slow link only takes longer. A client whose
+outbox fills up with other people's edits is disconnected and catches up when it reconnects. See
+[protocol.md](protocol.md).
 
 ## Updates and releases
 

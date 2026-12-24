@@ -7,11 +7,12 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use folio_core::export::{self, Format};
+use folio_core::hub::WORK_BUDGET;
 use folio_core::{Backlink, DbRow, Query, SearchHit, TagCount, TaskEntry, import};
 
 use crate::mirror::{Mirror, MirrorError, MirrorStatus};
 use crate::workspaces::{WorkspaceInfo, WorkspaceState};
-use crate::{AppState, MIRROR_FOLDER_KEY, announce_mirror, report_index_run};
+use crate::{AppState, BUSY_TICK, MIRROR_FOLDER_KEY, announce_mirror, report_index_run};
 
 const DEFAULT_SEARCH_LIMIT: usize = 30;
 const MAX_SEARCH_LIMIT: usize = 200;
@@ -293,9 +294,18 @@ pub async fn rebuild_index<R: Runtime>(
     state: State<'_, AppState>,
 ) -> CommandResult<()> {
     let ws = state.workspaces.get(&workspace_id)?;
-    let run = ws.hub()?.rebuild_index()?;
-    report_index_run(&app, &ws.id, &run);
-    Ok(())
+    blocking(move || {
+        ws.hub()?.reset_index()?;
+        loop {
+            let run = ws.hub()?.index_recent(WORK_BUDGET);
+            report_index_run(&app, &ws, &run);
+            if run.remaining == 0 {
+                return Ok(());
+            }
+            std::thread::sleep(BUSY_TICK);
+        }
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -513,10 +523,11 @@ pub async fn import_folder<R: Runtime>(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Imported notes".into());
-    let report = {
-        let mut hub = ws.hub()?;
-        import::import_folder(&mut hub, &state.attachments, &ws.id, &folder, Some(&name))?
-    };
+    let attachments = state.attachments.clone();
+    let report = blocking(move || {
+        import::import_folder(&ws.hub, &attachments, &ws.id, &folder, Some(&name))
+    })
+    .await??;
     Ok(Some(ImportResult {
         pages: report.pages,
         images: report.images,
@@ -552,10 +563,10 @@ fn with_fresh_index<R: Runtime, T>(
     let ws = state.workspaces.get(workspace_id)?;
     let (run, result) = {
         let mut hub = ws.hub()?;
-        let run = hub.index_pending();
+        let run = hub.index_recent(WORK_BUDGET);
         (run, query(&hub))
     };
-    report_index_run(app, &ws.id, &run);
+    report_index_run(app, &ws, &run);
     result
 }
 

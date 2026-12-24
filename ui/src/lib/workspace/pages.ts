@@ -1,7 +1,9 @@
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import * as Y from 'yjs';
 
-export type PageKind = 'page' | 'database' | 'template';
+const KINDS = ['page', 'database', 'template'] as const;
+
+export type PageKind = (typeof KINDS)[number];
 
 export interface PageMeta {
   id: string;
@@ -44,22 +46,69 @@ export function readSettings(doc: Y.Doc): WorkspaceSettings {
 export function readPages(doc: Y.Doc): PageMeta[] {
   const pages: PageMeta[] = [];
   for (const [id, entry] of pagesMap(doc)) {
-    if (!(entry instanceof Y.Map)) continue;
-    pages.push({
-      id,
-      title: str(entry.get('title')),
-      icon: str(entry.get('icon')),
-      parentId: typeof entry.get('parentId') === 'string' ? (entry.get('parentId') as string) : null,
-      order: str(entry.get('order')),
-      kind: (['page', 'database', 'template'] as const).find((k) => k === entry.get('kind')) ?? 'page',
-      createdAt: num(entry.get('createdAt')) ?? 0,
-      trashedAt: num(entry.get('trashedAt')),
-    });
+    if (entry instanceof Y.Map) pages.push(readPage(id, entry));
   }
   return breakCycles(pages);
 }
 
-export function breakCycles<T extends { id: string; parentId: string | null }>(pages: T[]): T[] {
+function readPage(id: string, entry: Y.Map<unknown>): PageMeta {
+  const parentId = entry.get('parentId');
+  return {
+    id,
+    title: str(entry.get('title')),
+    icon: str(entry.get('icon')),
+    parentId: typeof parentId === 'string' ? parentId : null,
+    order: str(entry.get('order')),
+    kind: KINDS.find((k) => k === entry.get('kind')) ?? 'page',
+    createdAt: num(entry.get('createdAt')) ?? 0,
+    trashedAt: num(entry.get('trashedAt')),
+  };
+}
+
+export function watchPages(doc: Y.Doc, onPages: (pages: PageMeta[]) => void) {
+  const map = pagesMap(doc);
+  const read = new Map<string, PageMeta>();
+  let cut = new Set<string>();
+
+  const reread = (id: string): boolean => {
+    const before = read.get(id);
+    const entry = map.get(id);
+    if (!(entry instanceof Y.Map)) return read.delete(id);
+    const page = readPage(id, entry);
+    read.set(id, page);
+    return !before || before.parentId !== page.parentId;
+  };
+  const publish = (moved: boolean) => {
+    const pages = [...read.values()];
+    if (moved) cut = cycleBreaks(pages);
+    onPages(withoutParents(pages, cut));
+  };
+
+  for (const id of map.keys()) reread(id);
+  publish(true);
+  map.observeDeep((events) => {
+    const changed = new Set<string>();
+    for (const event of events) {
+      if (event.target === map) event.changes.keys.forEach((_, id) => changed.add(id));
+      else changed.add(String(event.path[0]));
+    }
+    let moved = false;
+    for (const id of changed) moved = reread(id) || moved;
+    publish(moved);
+  });
+}
+
+type Linked = { id: string; parentId: string | null };
+
+export function breakCycles<T extends Linked>(pages: T[]): T[] {
+  return withoutParents(pages, cycleBreaks(pages));
+}
+
+function withoutParents<T extends Linked>(pages: T[], cut: Set<string>): T[] {
+  return cut.size ? pages.map((p) => (cut.has(p.id) ? { ...p, parentId: null } : p)) : pages;
+}
+
+function cycleBreaks<T extends Linked>(pages: T[]): Set<string> {
   const sorted = [...pages].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const byId = new Map(sorted.map((p) => [p.id, p]));
   const cut = new Set<string>();
@@ -80,7 +129,7 @@ export function breakCycles<T extends { id: string; parentId: string | null }>(p
     }
     for (const p of path) done.add(p.id);
   }
-  return cut.size ? pages.map((p) => (cut.has(p.id) ? { ...p, parentId: null } : p)) : pages;
+  return cut;
 }
 
 export function compareSiblings(a: PageMeta, b: PageMeta): number {
@@ -90,9 +139,19 @@ export function compareSiblings(a: PageMeta, b: PageMeta): number {
 
 export function buildTree(pages: PageMeta[]): TreeNode[] {
   const byId = new Map(pages.map((p) => [p.id, p]));
+  const hidden = new Map<string, boolean>();
+  const isHidden = (p: PageMeta): boolean => {
+    const known = hidden.get(p.id);
+    if (known !== undefined) return known;
+    hidden.set(p.id, false);
+    const parent = p.parentId ? byId.get(p.parentId) : undefined;
+    const result = p.trashedAt !== null || (!!parent && (parent.kind === 'database' || isHidden(parent)));
+    hidden.set(p.id, result);
+    return result;
+  };
   const nodes = new Map<string, TreeNode>();
   for (const p of pages) {
-    if (!isTrashed(byId, p.id) && !insideDatabase(byId, p.id)) nodes.set(p.id, { page: p, children: [] });
+    if (!isHidden(p)) nodes.set(p.id, { page: p, children: [] });
   }
 
   const roots: TreeNode[] = [];
@@ -109,10 +168,10 @@ export function buildTree(pages: PageMeta[]): TreeNode[] {
 }
 
 export function isTrashed(byId: Map<string, PageMeta>, id: string): boolean {
-  const seen = new Set<string>();
-  for (let p = byId.get(id); p && !seen.has(p.id); p = p.parentId ? byId.get(p.parentId) : undefined) {
+  let steps = byId.size;
+  for (let p = byId.get(id); p && steps > 0; p = p.parentId ? byId.get(p.parentId) : undefined) {
     if (p.trashedAt !== null) return true;
-    seen.add(p.id);
+    steps -= 1;
   }
   return false;
 }
@@ -140,19 +199,22 @@ export function ancestors(byId: Map<string, PageMeta>, id: string): PageMeta[] {
   return chain;
 }
 
-export function subtreeIds(pages: PageMeta[], id: string): string[] {
+export function subtreeIds(pages: PageMeta[], ...roots: string[]): string[] {
   const children = new Map<string, string[]>();
   for (const p of pages) {
-    if (p.parentId) children.set(p.parentId, [...(children.get(p.parentId) ?? []), p.id]);
+    if (!p.parentId) continue;
+    const siblings = children.get(p.parentId);
+    if (siblings) siblings.push(p.id);
+    else children.set(p.parentId, [p.id]);
   }
-  const out: string[] = [];
-  const visit = (pid: string) => {
-    if (out.includes(pid)) return;
-    out.push(pid);
-    children.get(pid)?.forEach(visit);
+  const found = new Set<string>();
+  const visit = (id: string) => {
+    if (found.has(id)) return;
+    found.add(id);
+    children.get(id)?.forEach(visit);
   };
-  visit(id);
-  return out;
+  roots.forEach(visit);
+  return [...found];
 }
 
 export interface NewPage {
@@ -228,8 +290,8 @@ export function restorePage(doc: Y.Doc, id: string) {
   });
 }
 
-export function deletePageForever(doc: Y.Doc, id: string): string[] {
-  const ids = subtreeIds(readPages(doc), id);
+export function deletePagesForever(doc: Y.Doc, ...roots: string[]): string[] {
+  const ids = subtreeIds(readPages(doc), ...roots);
   doc.transact(() => ids.forEach((pid) => pagesMap(doc).delete(pid)));
   return ids;
 }
