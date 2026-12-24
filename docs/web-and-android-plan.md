@@ -1,0 +1,263 @@
+# Folio on the web and on Android: Build Plan
+
+*Written 2026-12-24. Status: agreed, nothing here is built yet. It continues the phases in
+[PLAN.md](../PLAN.md), which ends at Phase 10.*
+
+## The goal
+
+Someone who hosts a Folio server can open their notes from any browser, or from an app on their
+Android phone. Notes stay readable and editable without a connection, and sync when it returns.
+
+The guiding rule still holds: useful to most people, and learnable in under a minute.
+
+## What decides the design
+
+**1. The notes most people have don't sync today.** "My Notes", the workspace everyone starts with,
+never leaves the device. Hosting a server and opening it from a phone would show an empty app. Moving
+notes to a server comes first (Phase 11), or neither new app is worth much.
+
+**2. The browser can run the same Rust core.** This was the biggest unknown, so it was tried on
+2026-12-24 with a throwaway build. `folio-core`, with SQLite and full-text search, compiled to
+WebAssembly and ran in a Chromium worker, storing its database in the browser's private file system
+(OPFS):
+
+| Measured with 2,000 pages | Result |
+|---|---|
+| Download size of the core | 875 kB gzipped (2.3 MB unpacked) |
+| Open the store again after closing the page | 32 ms, all pages still there |
+| Index every page | 0.4 s |
+| Full-text search | 3 to 34 ms |
+| Save one edit | about 7 ms |
+
+It needed four small changes: a `uuid` feature, a clock that works in browsers, a way to open a store
+from an existing connection, and SQLite's rollback journal instead of WAL. Not tried yet: the sync
+engine, Firefox, Safari, and several tabs at once.
+
+**3. Tauri builds Android apps from the project we have.** The UI, core, sync engine and most of
+`apps/desktop` are reused. Not tried yet: this machine has the Android SDK but not the NDK, which is
+needed to compile Rust for Android.
+
+**4. Browsers need a real certificate.** The desktop app trusts a local-network server by its
+fingerprint (`#pin=`). Browsers can't do that, so the web app needs a domain or a tunnel that supplies
+a certificate. The Android app can use pins like the desktop app does.
+
+## Decisions
+
+| Area | Decision | Why |
+|---|---|---|
+| Web code | A `WebBackend` running `folio-core` as WebAssembly in a worker | One implementation of search, tasks, databases, import and export. A second one in TypeScript would drift from the first |
+| Web hosting | `folio-server` serves the web app from its own binary | Hosting stays one file. The web app and its server are always the same version |
+| Web sign-in | An `HttpOnly` cookie, not a token in page storage | A script that gets into the page can't steal the session. Browsers also can't send our `Authorization` header on a WebSocket |
+| Shared computers | "Keep my notes on this device" at sign-in, off by default. When it's off, notes stay in memory only | Signing in at a library shouldn't leave notes behind |
+| Accounts on the web | One server and one account per address | It is that server's web app. The desktop and Android apps still handle several servers |
+| Android app | The same Tauri app, with desktop-only parts switched off | No second codebase |
+| Moving notes | Copy or move anything, in any direction: a page, a page with everything inside it, or a whole workspace, between this device and any server | People start offline and add a server later. Nothing should lock them into the first choice |
+| Signing in | Username and password always work. Google, GitHub and Discord are optional extras the server's owner can turn on | Each server needs its own registration with each company, and they can't be used on a local network without a domain |
+| Android releases | A signed APK on GitHub Releases and a Google Play bundle, from one build, one key and one version number | Someone who installed one can update from the other |
+| iPhone | The web app, added to the Home Screen. No native app | It needs a Mac and a paid Apple account. Nothing here rules it out later |
+| Order | Moving notes, then web, then touch, then Android | The web app already works on phones, so notes are reachable sooner. The touch work helps both |
+
+### Not in this plan
+- end-to-end encryption: the server can read synced notes, as today
+- notifications, home-screen widgets, a web clipper, public pages
+- the Markdown mirror on web and Android, since neither has a folder other programs can watch.
+  Export covers it
+
+---
+
+## Phases
+
+Each phase ends with **exit criteria**, as in PLAN.md. Sizes are relative to each other.
+
+### Phase 11: Your notes, wherever you want them (size: M)
+**Goal:** notes move freely between this device and any server, and joining a server takes a minute.
+
+*11a. Copy and move*
+- [ ] **Copy to…** and **Move to…** for a page, a page with everything inside it, or several pages.
+  The target is any workspace you can edit, and any page in it
+- [ ] The same for all of My Notes at once: into a new workspace on a server, or into one you share
+- [ ] It works in every direction: device to server, server to device, one server to another
+- [ ] Links between the pages that go along keep working, as do images, databases, tasks and dates.
+  Links to pages left behind become plain text, and Folio says how many before it starts
+- [ ] A copy gets new page ids, so it never mixes with the original. Pages that arrive in a shared
+  workspace say who will be able to read them before anything is sent
+- [ ] Moving removes the original only after the server has everything. It goes to the trash, so it can
+  be undone. Stopping halfway loses and doubles nothing
+- [ ] After adding a server for the first time, offer it: "Bring your notes along?" with *All of them*,
+  *Let me choose* and *Not now*
+
+*11b. Joining and signing in*
+- [ ] An invite link opens Folio by itself, and asks only for a name, a username and a password
+- [ ] **Add a device**: a code on a device that's signed in, which signs the new one in without typing an
+  address or a password. It works once and for a few minutes. Shown as text now, and as a QR code
+  the phone app can scan
+- [ ] Forgotten password: the server's owner makes a reset link in the app. No email server needed
+- [ ] **Settings › Servers and accounts › Devices**: every place you're signed in, last used, sign out
+- [ ] Change your password and delete your account in the app. Google Play requires the second
+- [ ] A **People** screen for the server's owner: invite, reset, remove. Today that needs a terminal
+
+**Exit:**
+- A 1,000-page My Notes with images moves into a shared workspace and appears complete on a second
+  device. Stopping the app halfway and starting it again finishes the move.
+- Copying from a server back to the device gives a workspace that works with the server gone.
+- Someone who has never seen Folio goes from an invite link to typing in a shared page in under a
+  minute.
+- Signing out a device from another one closes its connection at once.
+
+### Phase 12: The web app (size: L)
+**Goal:** open your server's address in a browser, sign in, and use Folio.
+
+*12a. Make the core portable*
+- [ ] `folio-core` builds for `wasm32-unknown-unknown`, checked in CI
+- [ ] File access behind a small interface, so export can write a `.zip` and import can read one
+- [ ] `folio-sync`: put the socket, timers and task spawning behind an interface, with today's
+  versions for desktop and Android and a browser version. The sync logic stays in one place
+
+*12b. The browser backend*
+- [ ] `crates/web`: a thin layer that exposes the core and the sync engine to a worker
+- [ ] `ui/src/lib/backend/WebBackend.ts` and `WebFolio.ts`, implementing `Backend.ts`
+- [ ] `Backend.ts` gains a list of what a backend can do (mirror, updates, several servers, a private
+  workspace), and the UI hides what isn't there instead of showing buttons that fail
+- [ ] Several tabs: one tab owns the database and the connection, the others go through it. If that
+  tab closes, another takes over
+- [ ] The first sync saves many pages per transaction. One at a time, 2,000 pages took 17 seconds
+- [ ] Where the browser has no private storage (some private windows), notes stay in memory, and
+  Folio says so
+
+*12c. The server*
+- [ ] Serve the web app at `/`, built into the binary; `web = false` in `folio.toml` turns it off
+- [ ] Cookie sessions (`HttpOnly`, `Secure`, `SameSite=Strict`) next to today's bearer tokens
+- [ ] Refuse changes and WebSockets that come from another site's pages (`Origin` check)
+- [ ] A strict Content-Security-Policy, no framing by other sites, no referrer
+- [ ] Limit sign-in attempts by address as well as by username, since the sign-in page is now public
+- [ ] Invite links open the web app and can be accepted there, with "Open in the Folio app" beside it
+
+*12d. Sign in with Google, GitHub or Discord (optional)*
+- [ ] Off until the server's owner turns on a provider by pasting the two keys it gives them. The guide
+  shows every step, and the server prints the exact address to register
+- [ ] Buttons appear only for the providers that are on. Passwords keep working
+- [ ] It doesn't open the door to strangers: a new person still needs an invite
+- [ ] Connect or disconnect a provider in Settings. Accounts are never matched by email address alone,
+  since that could let someone take over another person's account
+- [ ] Desktop and Android sign in through the system browser and come back to the app
+- [ ] It asks for a name and an account id only, never for access to anything else
+
+*12e. A good web citizen*
+- [ ] Installable, and opens without a connection when notes are kept on the device
+- [ ] New versions load at the next start, never in the middle of typing
+- [ ] Ask the browser to keep the storage. Safari deletes it after 7 days of use without a visit unless
+  the app is on the Home Screen, so show unsent edits clearly and warn before closing with any
+- [ ] Signing out deletes everything kept in that browser
+- [ ] Browsers keep Ctrl+N, Ctrl+T, Ctrl+W and Ctrl+Tab for themselves. Give those commands a second
+  shortcut, and show the one that works where you are
+- [ ] Self-hosting guide: "Reach your notes from anywhere", covering a VPS with a domain (the current
+  guide) and a home server through Tailscale, which supplies a certificate and opens no ports
+
+**Exit:**
+- The Playwright tests that run against `MockBackend` also run against a real server with
+  `WebBackend`, in Chromium, Firefox and WebKit.
+- A desktop app and a browser edit the same page; both show each other's typing in under 200 ms, and
+  offline edits on both sides merge with nothing lost.
+- With three tabs open, closing any of them loses nothing.
+- A 10,000-page workspace opens in under 2 seconds on a return visit.
+- After signing out, nothing of the notes is left in the browser's storage.
+
+### Phase 13: Comfortable on a phone (size: M)
+**Goal:** writing on a phone feels made for it. It helps the web app straight away and Android next.
+
+The layout already fits: a Pixel 7-sized check shows a readable page, a drawer sidebar, and Start and
+Settings that reflow. What's missing is touch.
+- [ ] Touch targets of at least 44 px. Most buttons are 32 px, checkboxes and tab close buttons 24 px
+- [ ] A toolbar above the keyboard: checklist, heading, list, bold, link, image, undo, indent
+- [ ] Bottom bar within thumb reach: Start, Search, New, Today. Tabs become a list instead of a strip
+- [ ] Long-press for page and block menus, and drag by long-press in lists, boards and pages
+- [ ] Menus and pickers open as sheets from the bottom; swipe from the edge opens the sidebar
+- [ ] No keyboard hints (`Ctrl K`) where there's no keyboard, and texts that say "this device"
+- [ ] The keyboard never covers the line being typed, or the `/`, `[[` and `@` menus
+- [ ] The database table scrolls sideways with its first column fixed
+
+**Exit:**
+- Playwright runs the main flows with touch at 360 px wide.
+- On a real Android phone with Gboard: write a page with headings, a checklist, a link, a tag and a
+  photo without fighting autocorrect or the cursor.
+- One person who hasn't seen Folio does the same without help.
+
+### Phase 14: The Android app (size: M)
+**Goal:** install Folio, connect it to your server, and have your notes offline.
+
+*14a. It runs*
+- [ ] Android NDK and Rust targets, `tauri android init`, Android 8 or later
+- [ ] Turn off on Android: the updater, the mirror, folder pickers and window themes
+- [ ] Sign-in tokens in Android's keystore, not the desktop keychain
+- [ ] Certificates: Android's trust store for normal servers, today's pins for local ones
+- [ ] `useHttpsScheme` on from the first release. Changing it later loses what the app has stored
+- [ ] Keep notes and tokens out of Google's automatic app backup; the server is the backup
+
+*14b. It behaves*
+- [ ] Back closes the open menu, then the sidebar, then goes back a page, then leaves the app
+- [ ] Android stops the app in the background: save on pause, reconnect as soon as it returns
+- [ ] Space for the status bar, camera cutout, gesture bar and keyboard on real phones, since
+  emulators are known to report these differently
+
+*14c. It fits in*
+- [ ] Scan the **Add a device** code from Phase 11. It carries the server's address and fingerprint, since
+  nobody can type 64 characters on a phone
+- [ ] Share to Folio: text, links and images from other apps go to today's note or a new page
+- [ ] Take a photo or pick one with the `/` menu; export and print through Android's share sheet
+- [ ] App shortcuts: New page, Today, Search
+
+*14d. It ships*
+- [ ] One release build makes the APK for GitHub and the bundle for Google Play, with the same signing
+  key and version number. The key is ours and handed to Play when enrolling, a choice that can be
+  made only once. It is backed up outside GitHub
+- [ ] Choose the app's permanent id before the first release. Today's `net.folio-notes.desktop` has a
+  hyphen, which Android ids can't contain
+- [ ] The GitHub version tells you when a newer one exists. The Play version leaves updates to Play
+- [ ] Ready for Play: a privacy policy, the data safety form, account deletion, the Android version Play
+  asks for, store pictures, and a demo server for the reviewers
+- [ ] New personal Play accounts must first run a closed test with 12 people for 14 days
+- [ ] Register the app with Google (see the risks) before its rule reaches direct installs
+- [ ] User guide: install, connect, share
+
+**Exit:**
+- Airplane mode on: open the app, find a page, edit it, restart the phone. Reconnect: the edit is on
+  the desktop.
+- A phone connects to a local-network server by scanning the code, with no domain.
+- Installing a newer APK over an older one keeps everything.
+- A week of daily use on at least two different phones without data loss.
+
+---
+
+## Risks, and when we find out
+
+| Risk | Plan |
+|---|---|
+| The sync engine is hard to run in a browser. It uses native sockets and timers | First task of 12a, before any UI work. Fallback: a small TypeScript sync client using standard Yjs, which the protocol already allows |
+| Safari or Firefox handles browser storage differently | Try the 2,000-page test in both at the start of 12b. Fallback: keep notes in memory there, online only |
+| Several tabs corrupt or lock the database | Only one tab ever opens it. Tested by closing tabs at random during edits |
+| Typing on Android goes wrong. Phone keyboards rewrite whole words, which editors like ours can mishandle | Test the current editor on a real phone at the start of Phase 13, not at the end |
+| The sign-in page is on the public internet | Attempt limits, the device list and password changes ship with or before it. A second factor is the first thing to add after |
+| Google requires registered developers. It began on 2026-09-30 for apps from participating stores in a few countries, and is due to widen to all certified devices in 2027. Google's pages don't say clearly when direct APK installs are affected | Register before release. Full registration costs $25 and needs ID. A free account covers up to 50 devices |
+| A browser quietly deletes stored notes | The server has everything that was sent. Folio shows what hasn't been sent |
+
+## Decided on 2026-12-24
+- The web app works offline, on devices where people choose to keep notes.
+- Android comes out on GitHub and is ready for Google Play from the first build.
+- Android is tested on an emulator during development, and on a real phone before each release, since
+  typing and screen insets differ on real ones.
+
+## Still open
+- **Hosting from the desktop app.** A **Host on this computer** button could run the server inside
+  Folio, with no terminal. Notes would sync only while that computer is on. It isn't in a phase yet.
+
+## Sources
+- [Android developer verification](https://developer.android.com/developer-verification) and its
+  [guide](https://developer.android.com/developer-verification/guides);
+  [Android Developer Console help](https://support.google.com/android-developer-console/answer/16561738?hl=en)
+- [SQLite's browser storage options](https://sqlite.org/wasm/doc/trunk/persistence.md) and
+  [Notion's experience with several tabs](https://www.notion.com/blog/how-we-sped-up-notion-in-the-browser-with-wasm-sqlite)
+- [Browser storage limits and eviction](https://developer.mozilla.org/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria)
+- [Tauri on background work in Android](https://github.com/orgs/tauri-apps/discussions/14615) and
+  [screen insets](https://github.com/tauri-apps/tauri/issues/11475)
+- [Google's rules for sign-in addresses](https://developers.google.com/identity/protocols/oauth2/web-server)
+- [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)

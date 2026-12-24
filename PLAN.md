@@ -34,7 +34,7 @@ These are left out on purpose. Each one adds learning cost for a minority of use
 - database formulas, relations or rollups; calendar or gallery views
 - per-page permissions, end-to-end encryption (the server can read workspace content, and TLS protects it in transit)
 - two-way editing of the Markdown mirror (it is export-only; you can import a folder explicitly)
-- mobile and web clients (they get a separate, later plan; see *Future-proofing rules*)
+- mobile and web clients (planned in [docs/web-and-android-plan.md](docs/web-and-android-plan.md); see *Future-proofing rules*)
 
 ---
 
