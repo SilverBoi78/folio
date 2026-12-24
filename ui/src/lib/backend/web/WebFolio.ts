@@ -66,7 +66,7 @@ const CONNECTING: SyncStatus = { state: 'connecting', message: null, retryInMs: 
 
 export class WebFolio implements Folio {
   readonly kind = 'web';
-  readonly can = { privateNotes: false, manyServers: false, mirror: false };
+  readonly can = { privateNotes: false, manyServers: false, mirror: false, backButton: true };
   readonly origin = location.origin;
   readonly images = new Map<string, string>();
   readonly session: WebSession;

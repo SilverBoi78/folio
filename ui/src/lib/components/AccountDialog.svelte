@@ -211,7 +211,7 @@
       </p>
       <label>
         Server address
-        <input bind:value={address} placeholder="notes.example.com" autocomplete="url" spellcheck="false" />
+        <input bind:value={address} placeholder="notes.example.com" autocomplete="url" inputmode="url" autocapitalize="none" spellcheck="false" />
       </label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
@@ -227,7 +227,7 @@
       {#if isPinned(step.server.server)}
         <p class="pinned"><ShieldCheck size={15} />Checked against the fingerprint of its own certificate.</p>
       {/if}
-      <label>Username <input bind:value={username} autocomplete="username" spellcheck="false" /></label>
+      <label>Username <input bind:value={username} autocomplete="username" autocapitalize="none" spellcheck="false" /></label>
       <label>Password <input type="password" bind:value={password} autocomplete="current-password" /></label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
@@ -247,7 +247,7 @@
       {#if isPinned(step.server.server)}
         <p class="pinned"><ShieldCheck size={15} />Checked against the fingerprint of its own certificate.</p>
       {/if}
-      <label>Username <input bind:value={username} autocomplete="username" spellcheck="false" /></label>
+      <label>Username <input bind:value={username} autocomplete="username" autocapitalize="none" spellcheck="false" /></label>
       <label>Your name <input bind:value={name} autocomplete="name" placeholder="Shown to people you share with" /></label>
       <label>Password <input type="password" bind:value={password} autocomplete="new-password" /></label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -292,7 +292,7 @@
       <p>Paste the link you were sent, or one you made with <b>Add a device</b> on your other device.</p>
       <label>
         Link
-        <input bind:value={link} placeholder="https://notes.example.com/invite/…" spellcheck="false" />
+        <input bind:value={link} inputmode="url" autocapitalize="none" placeholder="https://notes.example.com/invite/…" spellcheck="false" />
       </label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
@@ -355,7 +355,7 @@
         >
       </div>
       <form onsubmit={accept}>
-        <label>Username <input bind:value={username} autocomplete="username" spellcheck="false" /></label>
+        <label>Username <input bind:value={username} autocomplete="username" autocapitalize="none" spellcheck="false" /></label>
         {#if step.mode === 'new'}
           <label>Your name <input bind:value={name} autocomplete="name" placeholder="Shown to people you share with" /></label>
         {/if}

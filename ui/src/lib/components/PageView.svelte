@@ -277,6 +277,8 @@
         <textarea
           class="title"
           rows="1"
+          enterkeyhint="next"
+          autocapitalize="sentences"
           placeholder="Untitled"
           aria-label="Page title"
           readonly={locked}
@@ -312,6 +314,7 @@
         isTemplate={isTemplate || insideTemplate(ws.byId, pageId)}
         onOpenTag={(tag) => ui.filterByTag(tag)}
         editable={!locked}
+        dock={ui.dock}
         {presence}
         onExitTop={() => titleEl?.focus()}
         onOutline={(found) => (headings = found)}
@@ -401,6 +404,19 @@
     .add-icon {
       opacity: 1;
     }
+  }
+
+  :global([data-phone]) .page {
+    padding: var(--space-3) var(--space-5) var(--space-12);
+  }
+
+  :global([data-touch]) .title {
+    min-height: 44px;
+  }
+
+  :global([data-phone]) .add-icon {
+    min-height: 40px;
+    margin-bottom: 0;
   }
 
   .add-icon:hover {

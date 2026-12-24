@@ -14,11 +14,14 @@
     Search,
     Settings,
     Trash,
+    Users,
     X,
   } from '@lucide/svelte';
   import { today } from '../dates';
   import { initials, inkOn } from '../sync/presence.svelte';
   import { describeSync } from '../sync/status';
+  import { device } from '../touch/device.svelte';
+  import { swipe } from '../touch/swipe';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import Keys from './Keys.svelte';
@@ -67,7 +70,7 @@
   }
 </script>
 
-<aside class="sidebar" class:drawer aria-label="Sidebar">
+<aside class="sidebar" class:drawer aria-label="Sidebar" use:swipe={{ towards: 'left', run: () => drawer && onHide() }}>
   <div class="workspace-row">
     <button
       class="workspace"
@@ -91,17 +94,31 @@
       </span>
       <ChevronDown size={14} />
     </button>
-    <button class="icon-btn" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+\)" onclick={onHide}>
-      <PanelLeftClose size={16} />
-    </button>
+    {#if !device.phone}
+      <button class="icon-btn" aria-label="Hide sidebar" title={device.touch ? 'Hide sidebar' : 'Hide sidebar (Ctrl+\\)'} onclick={onHide}>
+        <PanelLeftClose size={16} />
+      </button>
+    {:else if ws.shared}
+      <button
+        class="icon-btn"
+        aria-label="Share"
+        aria-haspopup="dialog"
+        onclick={() => {
+          onHide();
+          ui.dialog = { kind: 'share' };
+        }}><Users size={18} /></button
+      >
+    {/if}
   </div>
 
+  {#if !device.phone}
   <button class="item search-item" aria-haspopup="dialog" onclick={() => (ui.palette = 'pages')}>
     <Search size={16} />Search<Keys combo="Ctrl+K" />
   </button>
   <button class="item" class:active={journalOpen} title="Open today’s daily note" onclick={() => ui.openDaily()}>
     <CalendarDays size={16} />Today<Keys combo="Ctrl+J" />
   </button>
+  {/if}
   <button class="item" class:active={ui.tasksOpen} aria-current={ui.tasksOpen ? 'page' : undefined} onclick={() => ui.openTasks()}>
     <ListChecks size={16} />Tasks
   </button>
@@ -154,7 +171,8 @@
 
         {#if ws.canEdit}<button
           class="item new-page"
-          class:drop={rootDrop}
+          class:drop={rootDrop || (ui.drag?.zone === 'after' && ui.drag.overId === null)}
+          data-root-drop
           onclick={() => ui.newPage()}
           ondragover={(e) => {
             if (!ui.drag) return;
@@ -265,7 +283,9 @@
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 20;
-    width: min(300px, 85vw);
+    width: min(340px, 86vw);
+    padding: calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
+    overscroll-behavior: contain;
     border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
     box-shadow: var(--shadow);
     animation: slide-in var(--dur) var(--ease);

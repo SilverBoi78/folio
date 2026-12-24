@@ -2,6 +2,8 @@
   import { ArrowDownWideNarrow, ArrowUpNarrowWide, Maximize2, Plus } from '@lucide/svelte';
   import { tick } from 'svelte';
   import PageIcon from '../components/PageIcon.svelte';
+  import { device } from '../touch/device.svelte';
+  import { hold, type HoldOptions } from '../touch/hold';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import type { DatabaseModel } from './model.svelte';
@@ -24,6 +26,8 @@
 
   const TITLE_WIDTH = 280;
   const PROP_WIDTH = 180;
+  const PHONE_TITLE_WIDTH = 168;
+  const PHONE_PROP_WIDTH = 140;
   const MIN_WIDTH = 72;
 
   let columns = $derived(model.properties.filter((p) => !view.hidden.includes(p.id)));
@@ -36,6 +40,7 @@
 
   function widthOf(id: string): number {
     if (dragging?.id === id) return dragging.width;
+    if (device.phone) return id === TITLE ? PHONE_TITLE_WIDTH : Math.min(view.widths[id] ?? PHONE_PROP_WIDTH, 260);
     return view.widths[id] ?? (id === TITLE ? TITLE_WIDTH : PROP_WIDTH);
   }
 
@@ -81,6 +86,11 @@
     setWidth(id, widthOf(id) + (e.key === 'ArrowRight' ? 16 : -16));
   }
 
+  function pickTitle(id: string) {
+    if (device.touch) ui.open(id);
+    else void startTitle(id);
+  }
+
   async function startTitle(id: string) {
     if (readonly) return;
     titleDraft = ws.byId.get(id)?.title ?? '';
@@ -121,9 +131,14 @@
 
   function rowMenu(e: MouseEvent, id: string) {
     e.preventDefault();
-    const anchor = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.open-row');
-    if (anchor) ui.menu = { pageId: id, anchor, inTree: false };
+    const row = e.currentTarget as HTMLElement;
+    ui.menu = { pageId: id, anchor: row.querySelector<HTMLElement>('.open-row') ?? row, inTree: false };
   }
+
+  const holding: HoldOptions = {
+    pick: (target) => target.closest<HTMLElement>('[data-row]'),
+    hold: (row) => (ui.menu = { pageId: row.dataset.row!, anchor: row, inTree: false }),
+  };
 
   function sortIcon(p: Property | null) {
     const id = p ? p.id : TITLE;
@@ -132,7 +147,7 @@
   }
 </script>
 
-<div class="table" role="table" aria-label="{view.name} rows" aria-rowcount={rows.length + 1} style:--cols={template}>
+<div class="table" role="table" aria-label="{view.name} rows" aria-rowcount={rows.length + 1} style:--cols={template} use:hold={holding}>
   <div class="tr head" role="row">
     <div class="th" role="columnheader" data-column={TITLE}>
       <span class="th-label">Name</span>
@@ -205,13 +220,13 @@
           <button
             class="title-text"
             class:untitled={!page?.title.trim()}
-            aria-label="Rename {displayTitle(page)}"
-            onclick={() => startTitle(row.id)}
+            aria-label="{device.touch ? 'Open' : 'Rename'} {displayTitle(page)}"
+            onclick={() => pickTitle(row.id)}
             ondblclick={() => ui.open(row.id)}>{displayTitle(page)}</button
           >
-          <button class="open-row" aria-label="Open {displayTitle(page)}" title="Open as a page" onclick={() => ui.open(row.id)}
+          {#if !device.touch}<button class="open-row" aria-label="Open {displayTitle(page)}" title="Open as a page" onclick={() => ui.open(row.id)}
             ><Maximize2 size={13} />Open</button
-          >
+          >{/if}
         {/if}
       </div>
       {#each columns as column (column.id)}
@@ -290,6 +305,30 @@
     border-right: 1px solid var(--line);
   }
 
+  .tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--bg);
+  }
+
+  .tr.head > :first-child {
+    z-index: 3;
+  }
+
+  :global([data-touch]) .tr {
+    min-height: 45px;
+  }
+
+  :global([data-touch]) .tr:not(.head) {
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  :global([data-phone]) .resize {
+    display: none;
+  }
+
   .th {
     gap: 4px;
     padding: 0 0 0 8px;
@@ -363,7 +402,7 @@
   }
 
   .tr:hover .td {
-    background: color-mix(in srgb, var(--hover) 45%, transparent);
+    background: color-mix(in srgb, var(--hover) 45%, var(--bg));
   }
 
   .title-cell {
@@ -414,12 +453,6 @@
   .tr:hover .open-row,
   .title-cell:focus-within .open-row {
     opacity: 1;
-  }
-
-  @media (hover: none) {
-    .open-row {
-      opacity: 1;
-    }
   }
 
   .open-row:hover {

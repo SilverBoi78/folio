@@ -90,3 +90,23 @@ describe('tabs', () => {
     expect(pages(tabs)).toEqual(['c', 'b']);
   });
 });
+
+describe('leaving a tab', () => {
+  it('returns to the tab it was opened from, once', () => {
+    const tabs = new Tabs([pagePlace('a'), pagePlace('b')]);
+    tabs.add(pagePlace('c'));
+    expect(tabs.leave()).toBe(true);
+    expect(tabs.place.page).toBe('a');
+    expect(pages(tabs)).toEqual(['a', 'b']);
+    expect(tabs.leave()).toBe(false);
+  });
+
+  it('stays when the tab it came from is closed', () => {
+    const tabs = new Tabs([pagePlace('a')]);
+    const first = tabs.activeId;
+    tabs.add(pagePlace('b'));
+    tabs.close(first);
+    expect(tabs.leave()).toBe(false);
+    expect(tabs.place.page).toBe('b');
+  });
+});

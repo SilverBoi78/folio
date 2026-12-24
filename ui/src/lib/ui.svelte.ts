@@ -8,8 +8,9 @@ import { normalizeTag } from './index/tags';
 import { exportPage, printPage } from './portability';
 import { SyncedDoc } from './sync/SyncedDoc';
 import { pagePlace, Tabs, type Place } from './tabs.svelte';
+import { closeTopLayer } from './touch/layers';
 import { setTaskChecked } from './tasks/tasks';
-import type { Workspace } from './workspace/workspace.svelte';
+import { displayTitle, type Workspace } from './workspace/workspace.svelte';
 
 const LAST_PAGE_KEY = 'folio.lastPage';
 const TABS_KEY = 'folio.tabs';
@@ -77,6 +78,8 @@ export class AppUi {
   toast = $state<string | null>(null);
   sidebarRequests = $state(0);
   dialog = $state<Dialog | null>(null);
+  dock = $state.raw<HTMLElement | null>(null);
+  onStep: (opened: boolean) => void = () => {};
   readonly folio: Folio | null;
   readonly #workspaces: () => WorkspaceInfo[];
   readonly #switchTo: (id: string) => Promise<void>;
@@ -124,7 +127,7 @@ export class AppUi {
   }
 
   get can(): Abilities {
-    return this.folio?.can ?? { privateNotes: true, manyServers: false, mirror: true };
+    return this.folio?.can ?? { privateNotes: true, manyServers: false, mirror: true, backButton: false };
   }
 
   get canEdit(): boolean {
@@ -146,7 +149,7 @@ export class AppUi {
 
   open(id: string | null, { newTab = false }: { newTab?: boolean } = {}) {
     if (newTab) this.tabs.add(pagePlace(id));
-    else this.tabs.go(pagePlace(id));
+    if (newTab || this.tabs.go(pagePlace(id))) this.onStep(true);
     if (id) {
       for (const a of this.workspace.ancestors(id)) this.expanded.add(a.id);
       this.#saveExpanded();
@@ -161,8 +164,27 @@ export class AppUi {
 
   usable = (place: Place): boolean => place.page === null || this.workspace.byId.has(place.page);
 
+  placeName(place: Place): string {
+    if (place.search !== null) return 'Search';
+    if (place.tasks) return 'Tasks';
+    return place.page ? displayTitle(this.workspace.byId.get(place.page)) : 'Start';
+  }
+
   travel(direction: 'back' | 'forward') {
-    if (this.tabs.travel(direction, this.usable)) this.#arrive(true);
+    if (!this.tabs.travel(direction, this.usable)) return;
+    this.#arrive(true);
+    this.onStep(direction === 'forward');
+  }
+
+  stepBack(): boolean {
+    if (closeTopLayer()) return true;
+    if (!this.tabs.travel('back', this.usable) && !this.tabs.leave()) return false;
+    this.#arrive(true);
+    return true;
+  }
+
+  stepForward() {
+    if (this.tabs.travel('forward', this.usable)) this.#arrive(true);
   }
 
   newTab() {
@@ -238,8 +260,10 @@ export class AppUi {
   openSearch(query = '') {
     this.palette = null;
     const place = { page: this.currentId, search: query, tasks: false };
-    if (this.searchQuery === null) this.tabs.go(place);
-    else this.tabs.amend(place);
+    if (this.searchQuery === null) {
+      this.tabs.go(place);
+      this.onStep(true);
+    } else this.tabs.amend(place);
   }
 
   closeSearch() {
@@ -249,7 +273,7 @@ export class AppUi {
 
   openTasks() {
     this.palette = null;
-    this.tabs.go({ page: this.currentId, search: null, tasks: true });
+    if (this.tabs.go({ page: this.currentId, search: null, tasks: true })) this.onStep(true);
   }
 
   openTask(task: Pick<TaskEntry, 'pageId' | 'position'>) {

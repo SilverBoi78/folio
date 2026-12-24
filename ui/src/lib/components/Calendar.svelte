@@ -104,6 +104,11 @@
     padding: 2px;
   }
 
+  :global([data-phone]) .calendar {
+    width: max-content;
+    margin: 0 auto;
+  }
+
   .head {
     display: flex;
     align-items: center;
@@ -156,7 +161,7 @@
   }
 
   .day.outside {
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .day.today {

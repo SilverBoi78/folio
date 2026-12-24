@@ -19,6 +19,10 @@ export function locate(tree: TreeNode[], id: string): { parent: TreeNode | null;
   return walk(tree, null);
 }
 
+export function zoneAt(portion: number): DropZone {
+  return portion < 0.28 ? 'before' : portion > 0.72 ? 'after' : 'inside';
+}
+
 export function dropTarget(tree: TreeNode[], dragId: string, targetId: string, zone: DropZone): MoveTarget | null {
   if (dragId === targetId) return null;
   if (zone === 'inside') return { parentId: targetId, index: Infinity };

@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { ChevronRight, CornerDownLeft, FilePlus, Search, TextSearch } from '@lucide/svelte';
+  import { ChevronRight, CornerDownLeft, FilePlus, Search, TextSearch, X } from '@lucide/svelte';
   import { onMount, tick, untrack } from 'svelte';
   import type { SearchHit, Segment } from '../backend';
   import { COMMAND_GROUPS, type Command } from '../commands';
   import { fuzzyMatch, highlightIndices } from '../search/fuzzy';
   import { rankPages } from '../search/pageSearch';
+  import { device } from '../touch/device.svelte';
+  import { layer } from '../touch/layers';
   import { getAppUi } from '../ui.svelte';
   import type { PageMeta } from '../workspace/pages';
   import { displayTitle } from '../workspace/workspace.svelte';
@@ -213,6 +215,7 @@
 <div
   class="scrim"
   role="presentation"
+  use:layer={onClose}
   onmousedown={(e) => {
     if (e.target === e.currentTarget) dismiss();
   }}
@@ -232,9 +235,15 @@
         placeholder={commandMode ? 'Type a command' : 'Search pages'}
         spellcheck="false"
         autocomplete="off"
+        autocapitalize="none"
+        enterkeyhint="go"
         onkeydown={onKeydown}
       />
-      <kbd class="esc">Esc</kbd>
+      {#if device.touch}
+        <button class="icon-btn" aria-label="Close" onclick={onClose}><X size={20} /></button>
+      {:else}
+        <kbd class="esc">Esc</kbd>
+      {/if}
     </div>
 
     <div class="pal-list" id="palette-list" role="listbox" aria-label={commandMode ? 'Commands' : 'Pages'} bind:this={list}>
@@ -281,6 +290,7 @@
       {/each}
     </div>
 
+    {#if !device.touch}
     <footer class="pal-foot">
       <span><kbd><CornerDownLeft size={11} /><span class="visually-hidden">Enter</span></kbd> {commandMode ? 'Run' : 'Open'}</span>
       {#if commandMode}
@@ -290,6 +300,7 @@
         <span class="to-commands">Type <kbd>&gt;</kbd> for commands</span>
       {/if}
     </footer>
+    {/if}
   </div>
 </div>
 
@@ -476,6 +487,28 @@
 
   .to-commands {
     margin-left: auto;
+  }
+
+  :global([data-phone]) .scrim {
+    padding: 0;
+  }
+
+  :global([data-phone]) .palette {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    border: 0;
+    border-radius: 0;
+    background: var(--bg);
+  }
+
+  :global([data-phone]) .pal-input {
+    padding-right: 6px;
+  }
+
+  :global([data-touch]) .pal-row {
+    min-height: 50px;
   }
 
   @media (max-width: 760px) {

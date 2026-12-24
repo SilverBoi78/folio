@@ -19,7 +19,8 @@ export type SlashIcon =
   | 'image'
   | 'link'
   | 'database'
-  | 'template';
+  | 'template'
+  | 'due';
 
 export interface SlashItem {
   id: string;

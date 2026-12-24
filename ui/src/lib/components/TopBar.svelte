@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    ArrowLeft,
     ChevronRight,
     CircleAlert,
     Cloud,
@@ -13,8 +14,10 @@
   import { distinctUsers, initials, inkOn } from '../sync/presence.svelte';
   import { describeSync } from '../sync/status';
   import type { SaveState } from '../sync/SyncedDoc';
+  import { device } from '../touch/device.svelte';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
+  import TabList from './TabList.svelte';
 
   interface Props {
     saveState: SaveState;
@@ -28,6 +31,8 @@
   let ws = $derived(ui.workspace);
   let sync = $derived(describeSync(ws.syncStatus));
   let onPage = $derived(page ? distinctUsers(ws.peers.filter((p) => p.page === page.id)) : []);
+  let tabsAnchor = $state<HTMLElement | null>(null);
+  let quiet = $derived(device.phone && saveState !== 'error' && (!ws.shared || sync.tone === 'ok' || sync.tone === 'busy'));
   const MAX_FACES = 3;
 
   function onSyncClick() {
@@ -41,6 +46,9 @@
 </script>
 
 <header class="topbar">
+  {#if device.phone && ui.tabs.canGo('back', ui.usable)}
+    <button class="icon-btn" aria-label="Back" onclick={() => ui.travel('back')}><ArrowLeft size={20} /></button>
+  {/if}
   <nav class="crumbs" aria-label="Location">
     {#if page}
       {#each trail as a (a.id)}
@@ -79,6 +87,8 @@
       <button class="status error" title="Changes are kept in this window. Click to try saving again." onclick={onRetrySave}>
         <CircleAlert size={15} /><span class="status-text">Couldn't save. Retry</span>
       </button>
+    {:else if quiet}
+      <span class="visually-hidden" role="status">{ws.shared ? sync.label : 'Saved on this device'}</span>
     {:else if ws.shared}
       <button class="status sync {sync.tone}" title={sync.detail} aria-label="Sync: {sync.label}" onclick={onSyncClick}>
         {#if sync.tone === 'busy' || saveState === 'saving'}
@@ -93,7 +103,7 @@
         <span class="status-text" role="status">{sync.label}</span>
       </button>
     {:else}
-      <span class="status" role="status" title="Your notes are saved on this computer.">
+      <span class="status" role="status" title="Your notes are saved on this device.">
         {#if saveState === 'saving'}
           <LoaderCircle size={15} /><span class="status-text">Saving…</span>
         {:else}
@@ -101,7 +111,15 @@
         {/if}
       </span>
     {/if}
-    {#if ws.shared}
+    {#if device.phone && ui.tabs.list.length > 1}
+      <button
+        class="icon-btn"
+        aria-label="Open tabs ({ui.tabs.list.length})"
+        aria-haspopup="dialog"
+        onclick={(e) => (tabsAnchor = e.currentTarget)}><span class="tab-count">{ui.tabs.list.length}</span></button
+      >
+    {/if}
+    {#if ws.shared && !device.phone}
       <button class="share" aria-haspopup="dialog" title="Invite people and see who's in this workspace" onclick={() => (ui.dialog = { kind: 'share' })}>
         <Users size={15} /><span class="status-text">Share</span>
       </button>
@@ -119,6 +137,10 @@
     {/if}
   </div>
 </header>
+
+{#if tabsAnchor}
+  <TabList anchor={tabsAnchor} onClose={() => (tabsAnchor = null)} />
+{/if}
 
 <style>
   .topbar {
@@ -301,6 +323,49 @@
 
   .status.error :global(svg) {
     color: inherit;
+  }
+
+  .tab-count {
+    display: grid;
+    place-items: center;
+    min-width: 21px;
+    height: 21px;
+    padding: 0 4px;
+    border: 1.75px solid currentColor;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :global([data-phone]) .topbar {
+    gap: 2px;
+    height: auto;
+    min-height: calc(var(--topbar-height) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 4px 0;
+  }
+
+  :global([data-phone]) .crumbs {
+    padding-left: 12px;
+  }
+
+  :global([data-phone]) .icon-btn + .crumbs {
+    padding-left: 0;
+  }
+
+  :global([data-phone]) .right {
+    gap: 0;
+  }
+
+  :global([data-phone]) .status {
+    justify-content: center;
+    min-width: var(--touch-min);
+    padding: 0;
+  }
+
+  :global([data-phone]) .status-text {
+    display: none;
   }
 
   @media (max-width: 760px) {

@@ -1,0 +1,215 @@
+:root[data-touch] {
+  --touch-min: 44px;
+  --text-ui: 14.5px;
+  --text-md: 15.5px;
+  --text-sm: 13px;
+  --text-xs: 12.5px;
+  --side-size: 15px;
+  --topbar-height: 48px;
+  --strip-height: 50px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-touch][data-style] {
+  --side-size: 15px;
+}
+
+:root[data-phone] {
+  --body-size: 16.5px;
+}
+
+:root[data-phone][data-style] {
+  --body-size: 16.5px;
+}
+
+:root[data-covered] #app {
+  height: var(--view-height);
+  transform: translateY(var(--view-top));
+}
+
+:root[data-phone] .shell {
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+}
+
+:root[data-touch] :is(button, select, input:not([type='checkbox'], [type='radio'])):not(.prose *, .swatch) {
+  min-height: var(--touch-min);
+}
+
+:root[data-touch] :is(input:not([type='checkbox'], [type='radio']), textarea:not(.title), select) {
+  font-size: 16px;
+}
+
+:root[data-touch] button {
+  touch-action: manipulation;
+}
+
+:root[data-touch] .keys,
+:root[data-touch] .menu kbd {
+  display: none;
+}
+
+:root[data-touch] :is(.act, .section-btn, .open-url, .remove, .tab-close) {
+  min-width: var(--touch-min);
+}
+
+:root[data-touch] .held {
+  opacity: 0.6;
+  scale: 0.985;
+}
+
+.drag-ghost {
+  position: fixed !important;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--raised) !important;
+  box-shadow: var(--shadow) !important;
+  opacity: 0.95;
+  pointer-events: none;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+:root[data-phone] :is(.menu:not(.dock *), .pull-up) {
+  inset: auto 0 0 !important;
+  width: auto !important;
+  height: auto;
+  max-height: min(78%, 620px);
+  padding: 22px 8px calc(10px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-width: 1px 0 0;
+  border-radius: 18px 18px 0 0;
+  animation: sheet-in var(--dur-slow) var(--ease-out);
+  outline: none;
+}
+
+:root[data-phone] :is(.menu:not(.dock *), .pull-up)::before {
+  content: '';
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  transform: translateX(-50%);
+}
+
+:root[data-phone] .pull-up {
+  overflow: hidden;
+}
+
+:root[data-phone] :is(.menu-backdrop, .menu-shade) {
+  background: var(--scrim);
+  animation: scrim-in var(--dur) var(--ease-out);
+}
+
+:root[data-phone] .menu:not(.dock *) button {
+  gap: 14px;
+  min-height: 48px;
+  padding-inline: 12px;
+}
+
+.dock .menu {
+  position: static;
+  width: 100%;
+  max-height: min(224px, 42vh);
+  overscroll-behavior: contain;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  background: var(--raised);
+  box-shadow: none;
+  animation: none;
+}
+
+.dock .toolbar.docked {
+  position: static;
+  padding: 4px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.dock .link-form {
+  flex: 1;
+  gap: 4px;
+}
+
+.dock .link-form input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+}
+
+.dock .toolbar button {
+  min-width: 44px;
+}
+
+.dock .toolbar .done {
+  padding: 0 14px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+:root[data-phone] .editor-notice {
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  width: max-content;
+}
+
+:root[data-touch] .prose li[data-type='taskItem'] {
+  gap: 4px;
+}
+
+:root[data-touch] .prose li[data-type='taskItem'] > label {
+  position: relative;
+  width: 32px;
+  padding-top: 0;
+  margin-left: -6px;
+}
+
+:root[data-touch] .prose li[data-type='taskItem'] input[type='checkbox'] {
+  width: 44px;
+  height: 40px;
+  margin: calc((1lh - 40px) / 2) -6px -8px;
+}
+
+:root[data-touch] .prose li[data-type='taskItem'] > div > p:first-child {
+  margin-bottom: max(8px, 41px - 1lh);
+}
+
+:root[data-touch] .prose li[data-type='taskItem'] input[type='checkbox']::before {
+  width: 21px;
+  height: 21px;
+}
+
+:root[data-touch] .prose .toggle > button {
+  width: 36px;
+  height: 36px;
+  margin: calc((1lh - 36px) / 2) 0 0 -10px;
+}
+
+:root[data-touch] .prose .code-head :is(select, button) {
+  min-height: 36px;
+  font-size: 13px;
+}
+
+:root[data-touch] .prose .callout-icon {
+  position: relative;
+}
+
+:root[data-touch] .prose .callout-icon::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+}

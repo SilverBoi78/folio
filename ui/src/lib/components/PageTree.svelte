@@ -1,8 +1,10 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { device } from '../touch/device.svelte';
+  import { hold, type HoldOptions } from '../touch/hold';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
-  import { rowWindow, treeKey, typeAhead, visibleRows } from './tree';
+  import { rowWindow, treeKey, typeAhead, visibleRows, zoneAt } from './tree';
   import TreeItem from './TreeItem.svelte';
 
   interface Props {
@@ -12,7 +14,7 @@
   let { scroller }: Props = $props();
   const ui = getAppUi();
 
-  const ROW = 32;
+  const ROW = $derived(device.touch ? 44 : 32);
   const OVERSCAN = 12;
   const TYPE_AHEAD_MS = 600;
 
@@ -29,14 +31,50 @@
   let shown = $derived.by(() => {
     const [first, last] = range;
     const list = rows.slice(first, last).map((row, k) => ({ row, index: first + k }));
-    for (const id of [tabStop, ui.renamingId]) {
+    for (const id of [tabStop, ui.renamingId, ui.drag?.id]) {
       const i = id ? indexOf.get(id) : undefined;
-      if (i !== undefined && (i < first || i >= last)) list.push({ row: rows[i], index: i });
+      if (i !== undefined && (i < first || i >= last) && !list.some((s) => s.index === i)) list.push({ row: rows[i], index: i });
     }
     return list;
   });
   let typed = '';
   let typedAt = 0;
+
+  const holding: HoldOptions = {
+    pick: (target) => (target.closest('button') ? null : target.closest<HTMLElement>('[data-page-id]')),
+    hold: (row) => openMenu(row),
+    drag: {
+      start: (row) => {
+        if (!ui.canEdit) return false;
+        ui.drag = { id: row.dataset.pageId!, overId: null, zone: null };
+        return true;
+      },
+      move: (x, y) => {
+        if (!ui.drag) return;
+        const over = document.elementFromPoint(x, y);
+        const row = over?.closest<HTMLElement>('[data-page-id]');
+        if (row && el?.contains(row)) {
+          const rect = row.getBoundingClientRect();
+          ui.drag.overId = row.dataset.pageId!;
+          ui.drag.zone = zoneAt((y - rect.top) / rect.height);
+        } else {
+          ui.drag.overId = null;
+          ui.drag.zone = over?.closest('[data-root-drop]') ? 'after' : null;
+        }
+      },
+      drop: () => {
+        const drag = ui.drag;
+        ui.drag = null;
+        if (drag?.zone && drag.overId !== drag.id) ui.drop(drag.id, drag.overId, drag.zone);
+      },
+      cancel: () => (ui.drag = null),
+      scroller: () => scroller,
+    },
+  };
+
+  function openMenu(row: HTMLElement) {
+    ui.menu = { pageId: row.dataset.pageId!, anchor: row, inTree: true };
+  }
 
   $effect(() => {
     const box = scroller;
@@ -153,6 +191,7 @@
     style:height="{rows.length * ROW}px"
     style:--row-height="{ROW}px"
     onkeydown={onKeydown}
+    use:hold={holding}
   >
     {#each shown as { row, index } (row.node.page.id)}
       <TreeItem {row} top={index * ROW} focusable={row.node.page.id === tabStop} onFocusRow={() => (focusId = row.node.page.id)} />

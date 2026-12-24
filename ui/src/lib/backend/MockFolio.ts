@@ -32,7 +32,7 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 export class MockFolio implements Folio {
   readonly kind = 'mock';
-  readonly can = { privateNotes: true, manyServers: true, mirror: true };
+  readonly can = { privateNotes: true, manyServers: true, mirror: true, backButton: true };
   readonly local: MockBackend;
   #spaces = new Map<string, MockBackend>();
   #accounts: AccountInfo[] = [];

@@ -142,9 +142,9 @@ describe('first launch', () => {
   it('adds a welcome page and the starter templates once, to an empty workspace only', async () => {
     const backend = new MockBackend();
     const ws = await Workspace.open(backend);
-    const id = await welcome(ws, NOW);
+    const id = await welcome(ws, undefined, NOW);
     expect(id).not.toBeNull();
-    expect(await welcome(ws, NOW)).toBeNull();
+    expect(await welcome(ws, undefined, NOW)).toBeNull();
     expect(ws.tree.map((n) => n.page.title)).toEqual(['Welcome to Folio', 'Templates']);
     expect(ws.templates.map((x) => x.title)).toEqual(['Meeting {{date}}', 'Project brief', 'Weekly review {{date}}']);
     const tasks = await backend.tasks();
@@ -159,14 +159,14 @@ describe('first launch', () => {
     const used = new MockBackend();
     const other = await Workspace.open(used);
     other.create(null, undefined, 'Mine');
-    expect(await welcome(other, NOW)).toBeNull();
+    expect(await welcome(other, undefined, NOW)).toBeNull();
     expect(other.settings.welcomed).toBe(true);
     expect(other.pages).toHaveLength(1);
   });
 
   it('is skipped by a blank mock workspace', async () => {
     const ws = await Workspace.open(new MockBackend({ blank: true }));
-    expect(await welcome(ws, NOW)).toBeNull();
+    expect(await welcome(ws, undefined, NOW)).toBeNull();
     expect(ws.pages).toHaveLength(0);
   });
 });

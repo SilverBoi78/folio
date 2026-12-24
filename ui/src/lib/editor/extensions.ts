@@ -32,6 +32,7 @@ export interface EditorSetup {
   pages: PageDirectory;
   linkSuggestion: LinkSuggestionOptions;
   onOpenTag: (name: string) => void;
+  touch: boolean;
   dragHandle: HTMLElement;
   onHandleNode: (node: PMNode | null, pos: number) => void;
   formatMenu: HTMLElement;
@@ -88,10 +89,23 @@ export function editorExtensions(setup: EditorSetup): AnyExtension[] {
       placeholder: ({ node }) => {
         if (node.type.name === 'heading') return `Heading ${node.attrs.level}`;
         if (node.type.name === 'detailsSummary') return 'Toggle';
-        return "Type '/' for commands, '[[' to link a page";
+        return setup.touch ? 'Write, or tap + to add something' : "Type '/' for commands, '[[' to link a page";
       },
     }),
     Collaboration.configure({ document: setup.doc, field: 'content' }),
+    ...(setup.touch ? [] : pointerTools(setup)),
+    BlockShortcuts,
+    ...(isChromium(navigator.userAgent) ? [CaretBlock] : []),
+    SlashCommand.configure(setup.slash),
+    PageLinkSuggestion.configure(setup.linkSuggestion),
+    DueDateSuggestion.configure(setup.dueDateSuggestion),
+    Tags.configure({ onOpenTag: setup.onOpenTag, touch: setup.touch }),
+    TemplateVars.configure({ enabled: setup.isTemplate }),
+  ];
+}
+
+function pointerTools(setup: EditorSetup): AnyExtension[] {
+  return [
     DragHandle.configure({
       render: () => setup.dragHandle,
       onNodeChange: (data) => {
@@ -116,12 +130,5 @@ export function editorExtensions(setup: EditorSetup): AnyExtension[] {
       getReferencedVirtualElement: () => setup.tableAnchor(),
       shouldShow: ({ editor, from, to }) => editor.isEditable && from === to && editor.isActive('table'),
     }),
-    BlockShortcuts,
-    ...(isChromium(navigator.userAgent) ? [CaretBlock] : []),
-    SlashCommand.configure(setup.slash),
-    PageLinkSuggestion.configure(setup.linkSuggestion),
-    DueDateSuggestion.configure(setup.dueDateSuggestion),
-    Tags.configure({ onOpenTag: setup.onOpenTag }),
-    TemplateVars.configure({ enabled: setup.isTemplate }),
   ];
 }

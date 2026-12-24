@@ -42,7 +42,7 @@ import type {
 
 export class TauriFolio implements Folio {
   readonly kind = 'tauri';
-  readonly can = { privateNotes: true, manyServers: true, mirror: true };
+  readonly can = { privateNotes: true, manyServers: true, mirror: true, backButton: false };
 
   startupProblem(): Promise<string | null> {
     return invoke<string | null>('startup_problem');

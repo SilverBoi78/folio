@@ -4,6 +4,7 @@
   import { dueLabel, dueState, longDate, today } from '../dates';
   import { message } from '../errors';
   import { groupTasks, type TaskFilter } from '../tasks/tasks';
+  import { device } from '../touch/device.svelte';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import PageIcon from './PageIcon.svelte';
@@ -107,8 +108,9 @@
         {#if filter === 'open'}
           <p>Nothing to do.</p>
           <p class="faint">
+            {#if device.touch}Tap the checklist button while you write on any page. Type @ in a task to give it a due date.{:else}
             Add a checklist to any page by typing <kbd>[]</kbd> or <kbd>/checklist</kbd>. Type <kbd>@</kbd> in a task to give
-            it a due date.
+            it a due date.{/if}
           </p>
         {:else}
           <p>No finished tasks yet.</p>

@@ -2,6 +2,8 @@
   import { X } from '@lucide/svelte';
   import { onMount, tick, type Snippet } from 'svelte';
   import { trapTab } from '../focusTrap';
+  import { device } from '../touch/device.svelte';
+  import { layer } from '../touch/layers';
 
   interface Props {
     title: string;
@@ -24,7 +26,7 @@
   $effect(() => {
     void step;
     void tick().then(() => {
-      const first = panel?.querySelector<HTMLElement>('input:not([disabled]), select, textarea, [data-autofocus]');
+      const first = device.phone ? null : panel?.querySelector<HTMLElement>('input:not([disabled]), select, textarea, [data-autofocus]');
       (first ?? panel)?.focus();
     });
   });
@@ -52,7 +54,7 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-<div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
+<div class="scrim" role="presentation" use:layer={onClose} onclick={(e) => e.target === e.currentTarget && onClose()}>
   <div
     class="modal {size}"
     role="dialog"
@@ -244,5 +246,26 @@
 
   .body :global(.card b) {
     color: var(--fg);
+  }
+
+  :global([data-phone]) .scrim {
+    align-items: flex-end;
+    padding: calc(24px + env(safe-area-inset-top)) 0 0;
+  }
+
+  :global([data-phone]) .modal {
+    width: 100%;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-width: 1px 0 0;
+    border-radius: 18px 18px 0 0;
+    animation-name: sheet-in;
+  }
+
+  :global([data-phone]) header {
+    padding: 12px 8px 4px 20px;
+  }
+
+  :global([data-phone]) .body {
+    padding: 8px 20px 20px;
   }
 </style>

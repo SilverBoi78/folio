@@ -25,38 +25,57 @@ const link = (pageId: string): JSONContent => ({ type: 'pageLink', attrs: { page
 const due = (date: string): JSONContent => ({ type: 'dueDate', attrs: { date } });
 const doc = (...content: JSONContent[]): JSONContent => ({ type: 'doc', content });
 
-export function welcomeContent(templatesId: string, date: string): JSONContent {
+export interface Surroundings {
+  touch: boolean;
+  mirror: boolean;
+}
+
+export function welcomeContent(templatesId: string, date: string, { touch, mirror }: Surroundings = { touch: false, mirror: true }): JSONContent {
   return doc(
     p(t('Folio saves as you type. This page is an ordinary note: edit it, check things off, delete it when you’re done.')),
     h2('Write'),
     bullets(
-      [t('Type '), b('/'), t(' on an empty line for headings, checklists, tables, images and databases.')],
+      touch
+        ? [t('Tap '), b('+'), t(' above the keyboard for headings, checklists, tables, images and databases.')]
+        : [t('Type '), b('/'), t(' on an empty line for headings, checklists, tables, images and databases.')],
       [t('Type '), b('[['), t(' to link another page. Links follow renames, and every page shows what links to it.')],
-      [t('Add '), b('#tags'), t(' anywhere. They’re listed in the sidebar.')],
+      [t('Add '), b('#tags'), t(touch ? ' anywhere. They’re listed under your pages.' : ' anywhere. They’re listed in the sidebar.')],
     ),
     h2('Plan'),
     tasks(
       [t('Check this off')],
       [t('Type '), b('@'), t(' in a task to give it a due date, like this one '), due(date)],
-      [t('Open '), b('Tasks'), t(' in the sidebar to see every checklist item in one place')],
+      [t('Open '), b('Tasks'), t(touch ? ' under ' : ' in the sidebar'), ...(touch ? [b('Pages')] : []), t(' to see every checklist item in one place')],
     ),
     p(
       b('Today'),
-      t(' or '),
-      t('Ctrl+J', 'code'),
+      ...(touch ? [] : [t(' or '), t('Ctrl+J', 'code')]),
       t(' opens a note for the date, so there’s always somewhere to jot things down. '),
       t('Pages in '),
       link(templatesId),
-      t(' start new pages for you: use '),
-      b('New'),
-      t(' next to Pages, or type / and a template’s name.'),
+      t(' start new pages for you: '),
+      ...(touch ? [t('hold '), b('New'), t(' to pick one.')] : [t('use '), b('New'), t(' next to Pages, or type / and a template’s name.')]),
     ),
     h2('Find'),
-    bullets(
-      [t('Ctrl+K', 'code'), t(' jumps to any page by its name. '), t('Ctrl+Shift+F', 'code'), t(' searches the text of every page.')],
-      [t('Ctrl+Shift+P', 'code'), t(' lists every command with its shortcut, so you never need to remember one.')],
+    touch
+      ? bullets(
+          [b('Search'), t(' finds pages by name and by the words in them.')],
+          [t('Swipe right for all your pages. Hold one to drag it somewhere else or see what you can do with it.')],
+        )
+      : bullets(
+          [t('Ctrl+K', 'code'), t(' jumps to any page by its name. '), t('Ctrl+Shift+F', 'code'), t(' searches the text of every page.')],
+          [t('Ctrl+Shift+P', 'code'), t(' lists every command with its shortcut, so you never need to remember one.')],
+        ),
+    callout(
+      '💡',
+      t('Your notes are never locked in. '),
+      b('Settings'),
+      t(
+        mirror
+          ? ' can keep a plain Markdown copy of every page in a folder, and import Obsidian vaults.'
+          : ' can export every page as Markdown, and import Obsidian vaults.',
+      ),
     ),
-    callout('💡', t('Your notes are never locked in. '), b('Settings'), t(' can keep a plain Markdown copy of every page in a folder, and import Obsidian vaults.')),
   );
 }
 
@@ -119,7 +138,7 @@ export async function addStarterTemplates(ws: Workspace, index?: number): Promis
   return folder;
 }
 
-export async function welcome(ws: Workspace, now = new Date()): Promise<string | null> {
+export async function welcome(ws: Workspace, around?: Surroundings, now = new Date()): Promise<string | null> {
   if (ws.settings.welcomed) return null;
   if (ws.pages.length) {
     ws.setSetting('welcomed', true);
@@ -132,7 +151,7 @@ export async function welcome(ws: Workspace, now = new Date()): Promise<string |
     title: 'Welcome to Folio',
     icon: '👋',
     index: 0,
-    content: welcomeContent(templates, today(now)),
+    content: welcomeContent(templates, today(now), around),
   });
   ws.setSetting('welcomed', true);
   await ws.meta.flush();

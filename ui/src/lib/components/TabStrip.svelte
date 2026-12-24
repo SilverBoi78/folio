@@ -1,8 +1,7 @@
 <script lang="ts">
   import { ArrowLeft, ArrowRight, House, ListChecks, PanelLeftOpen, Plus, Search, X } from '@lucide/svelte';
-  import type { Place, Tab } from '../tabs.svelte';
+  import type { Tab } from '../tabs.svelte';
   import { getAppUi } from '../ui.svelte';
-  import { displayTitle } from '../workspace/workspace.svelte';
   import PageIcon from './PageIcon.svelte';
 
   interface Props {
@@ -22,12 +21,6 @@
     const id = tabs.activeId;
     strip?.querySelector(`[data-tab="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
-
-  function label(place: Place): string {
-    if (place.search !== null) return 'Search';
-    if (place.tasks) return 'Tasks';
-    return place.page ? displayTitle(ui.workspace.byId.get(place.page)) : 'Start';
-  }
 
   function onAuxClick(e: MouseEvent, tab: Tab) {
     if (e.button !== 1) return;
@@ -82,7 +75,7 @@
           <button
             class="tab-main"
             aria-current={active ? 'true' : undefined}
-            title={label(tab.place)}
+            title={ui.placeName(tab.place)}
             onclick={() => ui.selectTab(tab.id)}
             onauxclick={(e) => onAuxClick(e, tab)}
           >
@@ -90,10 +83,10 @@
                 {page}
                 size={14}
               />{:else}<House size={14} />{/if}
-            <span class="tab-label">{label(tab.place)}</span>
+            <span class="tab-label">{ui.placeName(tab.place)}</span>
           </button>
           {#if tabs.list.length > 1 || tab.place.page}
-            <button class="tab-close" aria-label="Close {label(tab.place)}" title="Close tab (Ctrl+W)" onclick={() => ui.closeTab(tab.id)}
+            <button class="tab-close" aria-label="Close {ui.placeName(tab.place)}" title="Close tab (Ctrl+W)" onclick={() => ui.closeTab(tab.id)}
               ><X size={13} /></button
             >
           {/if}

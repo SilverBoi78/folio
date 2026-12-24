@@ -84,8 +84,14 @@ export class AppearanceStore {
 
   #apply() {
     applyAppearance(document.documentElement, this.#current(), this.resolved);
+    tintBrowser();
     this.#onResolvedChange?.(this.resolved);
   }
+}
+
+function tintBrowser() {
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  if (color) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
 }
 
 function readStorage(): string | null {

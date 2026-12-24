@@ -1,7 +1,8 @@
 <script lang="ts">
   import { CalendarDays, ChevronLeft, ChevronRight } from '@lucide/svelte';
-  import { longDate, today } from '../dates';
+  import { longDate, shortDate, today, weekday, weekdayName } from '../dates';
   import Popover from '../database/Popover.svelte';
+  import { device } from '../touch/device.svelte';
   import { getAppUi } from '../ui.svelte';
   import { adjacentNote } from '../workspace/journal';
   import Calendar from './Calendar.svelte';
@@ -42,7 +43,7 @@
     title="Jump to another day"
     onclick={(e) => (anchor = e.currentTarget)}
   >
-    <CalendarDays size={15} />{date ? longDate(date) : 'Pick a day'}
+    <CalendarDays size={15} />{date ? (device.phone ? `${weekdayName(weekday(date))}, ${shortDate(date, now)}` : longDate(date)) : 'Pick a day'}
   </button>
   <button
     type="button"

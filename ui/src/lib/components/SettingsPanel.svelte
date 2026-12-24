@@ -25,6 +25,8 @@
   import { describeSync } from '../sync/status';
   import { message } from '../errors';
   import { trapTab } from '../focusTrap';
+  import { device } from '../touch/device.svelte';
+  import { layer } from '../touch/layers';
   import { exportWorkspace, importFolder, plural } from '../portability';
   import { shownServer } from '../sync/address';
   import { getAppUi } from '../ui.svelte';
@@ -278,7 +280,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="scrim" role="presentation" onmousedown={(e) => e.target === e.currentTarget && onClose()}>
+<div class="scrim" role="presentation" use:layer={onClose} onmousedown={(e) => e.target === e.currentTarget && onClose()}>
   <div
     class="settings"
     role="dialog"
@@ -387,7 +389,7 @@
       <section data-section="daily" aria-labelledby="daily-title">
         <h3 id="daily-title">Daily notes</h3>
         <p class="lead">
-          <b>Today</b> in the sidebar opens a page for the date inside <b>Journal</b>. Pick a template to start each day with the
+          <b>Today</b> opens a page for the date inside <b>Journal</b>. Pick a template to start each day with the
           same headings or checklist.
         </p>
         <div class="row">
@@ -536,6 +538,7 @@
 
       <section data-section="help" aria-labelledby="help-title">
         <h3 id="help-title">Help</h3>
+        {#if !device.phone}
         <div class="row">
           <div>
             <h4>Keyboard shortcuts</h4>
@@ -543,6 +546,7 @@
           </div>
           <button type="button" class="btn" onclick={onShowShortcuts}><Keyboard size={14} />Show shortcuts<Keys combo="Ctrl+/" /></button>
         </div>
+        {/if}
         <div class="row">
           <div>
             <h4>Search index</h4>
@@ -1051,6 +1055,66 @@
 
   .about dd {
     margin: 0;
+  }
+
+  :global([data-phone]) .scrim {
+    padding: 0;
+  }
+
+  :global([data-phone]) .settings {
+    width: 100%;
+    height: 100%;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    border: 0;
+    border-radius: 0;
+  }
+
+  :global([data-phone]) nav {
+    flex-wrap: nowrap;
+    padding: 58px 8px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  :global([data-phone]) nav h2 {
+    position: absolute;
+    top: calc(16px + env(safe-area-inset-top));
+    left: 8px;
+  }
+
+  :global([data-phone]) nav button {
+    flex: none;
+  }
+
+  :global([data-phone]) .close {
+    top: calc(8px + env(safe-area-inset-top));
+    right: 6px;
+  }
+
+  :global([data-phone]) .segmented {
+    width: 100%;
+  }
+
+  :global([data-phone]) .segmented button {
+    flex: 1;
+    min-width: 0;
+  }
+
+  :global([data-phone]) .select {
+    width: 100%;
+    max-width: none;
+  }
+
+  :global([data-touch]) .swatch {
+    position: relative;
+    width: 32px;
+    height: 32px;
+  }
+
+  :global([data-touch]) .swatch::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
   }
 
   @media (max-width: 760px) {

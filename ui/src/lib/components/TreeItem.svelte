@@ -1,10 +1,11 @@
 <script lang="ts">
   import { ChevronRight, Ellipsis, LayoutTemplate, Plus } from '@lucide/svelte';
   import { tick } from 'svelte';
+  import { device } from '../touch/device.svelte';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import PageIcon from './PageIcon.svelte';
-  import type { DropZone, TreeRow } from './tree';
+  import { zoneAt, type DropZone, type TreeRow } from './tree';
 
   interface Props {
     row: TreeRow;
@@ -44,8 +45,7 @@
 
   function zoneFor(e: DragEvent): DropZone {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const y = (e.clientY - rect.top) / rect.height;
-    return y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'inside';
+    return zoneAt((e.clientY - rect.top) / rect.height);
   }
 
   function onDragStart(e: DragEvent) {
@@ -85,7 +85,7 @@
   class:drop-inside={dropZone === 'inside'}
   class:drop-after={dropZone === 'after'}
   style:top="{top}px"
-  style:padding-left="{4 + row.depth * 14}px"
+  style:padding-left="{(device.touch ? 0 : 4) + row.depth * 14}px"
   aria-label={label}
   aria-level={row.depth + 1}
   aria-posinset={row.posinset}
@@ -96,10 +96,10 @@
   tabindex={focusable ? 0 : -1}
   data-page-id={page.id}
   bind:this={rowEl}
-  draggable={!renaming && ui.canEdit}
+  draggable={!renaming && ui.canEdit && !device.touch}
   onclick={(e) => !renaming && ui.open(page.id, { newTab: e.ctrlKey || e.metaKey })}
   onauxclick={(e) => e.button === 1 && ui.openBehind(page.id)}
-  ondblclick={() => ui.canEdit && !renaming && (ui.renamingId = page.id)}
+  ondblclick={() => ui.canEdit && !device.touch && !renaming && (ui.renamingId = page.id)}
   onfocus={onFocusRow}
   ondragstart={onDragStart}
   ondragover={onDragOver}
@@ -152,7 +152,7 @@
       class="act"
       tabindex="-1"
       aria-label="Page options"
-      title="Rename, move, delete… (Shift+F10)"
+      title={device.touch ? undefined : 'Rename, move, delete… (Shift+F10)'}
       bind:this={menuButton}
       onclick={(e) => {
         e.stopPropagation();
@@ -160,7 +160,7 @@
       }}
       ondblclick={(e) => e.stopPropagation()}><Ellipsis size={15} /></button
     >
-    {#if ui.canEdit}<button
+    {#if ui.canEdit && !device.touch}<button
         class="act"
         tabindex="-1"
         aria-label={page.kind === 'database' ? 'Add a row' : 'Add a page inside'}
@@ -321,9 +321,11 @@
     opacity: 0;
   }
 
-  .row:not(:hover, :focus, :focus-within) .actions {
-    width: 0;
-    overflow: hidden;
+  @media (hover: hover) {
+    .row:not(:hover, :focus, :focus-within) .actions {
+      width: 0;
+      overflow: hidden;
+    }
   }
 
   .row:hover .actions,
@@ -334,9 +336,28 @@
 
   @media (hover: none) {
     .row .actions {
-      width: auto;
       opacity: 1;
     }
+  }
+
+  :global([data-touch]) .row {
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  :global([data-touch]) .row:active {
+    background: var(--hover);
+  }
+
+  :global([data-touch]) .twisty {
+    width: 44px;
+    height: 44px;
+    margin: 0 -8px;
+  }
+
+  :global([data-touch]) .act {
+    width: 44px;
+    height: 44px;
   }
 
   .act {

@@ -328,6 +328,10 @@
     font-size: var(--text-sm);
   }
 
+  :global([data-touch]) .row {
+    min-height: 46px;
+  }
+
   @container (max-width: 700px) {
     .start {
       padding: var(--space-6) var(--space-5) var(--space-12);

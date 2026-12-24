@@ -6,11 +6,12 @@ import { scanTags } from '../index/tags';
 
 export interface TagOptions {
   onOpenTag: (name: string) => void;
+  touch: boolean;
 }
 
 export const tagPluginKey = new PluginKey<DecorationSet>('tags');
 
-function blockDecorations(block: PMNode, start: number): Decoration[] {
+function blockDecorations(block: PMNode, start: number, touch: boolean): Decoration[] {
   if (block.type.spec.code) return [];
   let scan = '';
   block.forEach((child) => {
@@ -21,16 +22,16 @@ function blockDecorations(block: PMNode, start: number): Decoration[] {
     Decoration.inline(start + tag.from, start + tag.to, {
       class: 'tag',
       'data-tag': tag.name,
-      title: `Ctrl+click to see every page tagged #${tag.name}`,
+      ...(touch ? {} : { title: `Ctrl+click to see every page tagged #${tag.name}` }),
     }),
   );
 }
 
-export function tagDecorations(doc: PMNode): DecorationSet {
+export function tagDecorations(doc: PMNode, touch = false): DecorationSet {
   const decorations: Decoration[] = [];
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
-    decorations.push(...blockDecorations(node, pos + 1));
+    decorations.push(...blockDecorations(node, pos + 1, touch));
     return false;
   });
   return DecorationSet.create(doc, decorations);
@@ -40,7 +41,7 @@ export const Tags = Extension.create<TagOptions>({
   name: 'tags',
 
   addOptions() {
-    return { onOpenTag: () => {} };
+    return { onOpenTag: () => {}, touch: false };
   },
 
   addProseMirrorPlugins() {
@@ -49,7 +50,7 @@ export const Tags = Extension.create<TagOptions>({
       new Plugin<DecorationSet>({
         key: tagPluginKey,
         state: {
-          init: (_, state) => tagDecorations(state.doc),
+          init: (_, state) => tagDecorations(state.doc, options.touch),
           apply(tr, set) {
             if (!tr.docChanged) return set;
             let next = set.map(tr.mapping, tr.doc);
@@ -70,7 +71,7 @@ export const Tags = Extension.create<TagOptions>({
               const block = tr.doc.nodeAt(pos);
               if (!block) continue;
               const end = pos + block.nodeSize;
-              next = next.remove(next.find(pos, end)).add(tr.doc, blockDecorations(block, pos + 1));
+              next = next.remove(next.find(pos, end)).add(tr.doc, blockDecorations(block, pos + 1, options.touch));
             }
             return next;
           },

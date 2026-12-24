@@ -10,7 +10,7 @@
     Sheet,
     Trash,
   } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { message } from '../errors';
   import type { SyncedDoc } from '../sync/SyncedDoc';
   import { getAppUi } from '../ui.svelte';
@@ -49,6 +49,7 @@
   let viewId = $state<string | null>(initialView ?? readStoredView());
   let open = $state<Open | null>(null);
   let toolbar = $state<HTMLElement>();
+  let scroller = $state<HTMLElement>();
 
   let page = $derived(ws.byId.get(databaseId));
   let trashedDb = $derived(ws.isTrashed(databaseId));
@@ -82,6 +83,12 @@
 
   $effect(() => {
     if (model && view) model.use(view);
+  });
+
+  $effect(() => {
+    void view?.id;
+    void view?.type;
+    untrack(() => scroller)?.scrollTo?.({ left: 0 });
   });
 
   function readStoredView(): string | null {
@@ -193,7 +200,7 @@
       </div>
     </div>
 
-    <div class="db-scroll">
+    <div class="db-scroll" bind:this={scroller}>
       {#if view.type === 'board'}
         <BoardView {model} {view} {rows} readonly={locked} />
       {:else}
@@ -415,6 +422,25 @@
 
   .error {
     color: var(--tag-rose-fg);
+  }
+
+  :global([data-phone]) .tools {
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  :global([data-phone]) .tool {
+    padding: 0 8px;
+  }
+
+  :global([data-phone]) .tools .tool:first-child {
+    margin-left: -8px;
+  }
+
+  :global([data-phone]) .tool.primary {
+    margin-left: auto;
+    padding: 0 12px;
   }
 
   @media print {

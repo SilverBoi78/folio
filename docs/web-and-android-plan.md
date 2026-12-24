@@ -181,20 +181,35 @@ Each phase ends with **exit criteria**, as in PLAN.md. Sizes are relative to eac
 
 The layout already fits: a Pixel 7-sized check shows a readable page, a drawer sidebar, and Start and
 Settings that reflow. What's missing is touch.
-- [ ] Touch targets of at least 44 px. Most buttons are 32 px, checkboxes and tab close buttons 24 px
-- [ ] A toolbar above the keyboard: checklist, heading, list, bold, link, image, undo, indent
-- [ ] Bottom bar within thumb reach: Start, Search, New, Today. Tabs become a list instead of a strip
-- [ ] Long-press for page and block menus, and drag by long-press in lists, boards and pages
-- [ ] Menus and pickers open as sheets from the bottom; swipe from the edge opens the sidebar
-- [ ] No keyboard hints (`Ctrl K`) where there's no keyboard, and texts that say "this device"
-- [ ] The keyboard never covers the line being typed, or the `/`, `[[` and `@` menus
-- [ ] The database table scrolls sideways with its first column fixed
+- [x] Touch targets of at least 44 px. Most buttons are 32 px, checkboxes and tab close buttons 24 px
+- [x] A toolbar above the keyboard: checklist, heading, list, bold, link, image, undo, indent
+- [x] Bottom bar within thumb reach: Start, Search, New, Today. Tabs become a list instead of a strip
+- [x] Long-press for page menus, and drag by long-press in the page list and on boards. Blocks move from the
+  toolbar instead (see below)
+- [x] Menus and pickers open as sheets from the bottom; swipe from the edge opens the sidebar
+- [x] No keyboard hints (`Ctrl K`) where there's no keyboard, and texts that say "this device"
+- [x] The keyboard never covers the line being typed, or the `/`, `[[` and `@` menus
+- [x] The database table scrolls sideways with its first column fixed
 
 **Exit:**
 - Playwright runs the main flows with touch at 360 px wide.
 - On a real Android phone with Gboard: write a page with headings, a checklist, a link, a tag and a
   photo without fighting autocorrect or the cursor.
 - One person who hasn't seen Folio does the same without help.
+
+**Status (2026-12-24):**
+- ✅ `ui/e2e/touch.spec.ts` runs the main flows with touch at 360 px: writing with the toolbar alone, links,
+  menus above the keyboard, dragging pages and board cards, swipes, the back button, tabs, tables, and the
+  size of every button in every view. `ui/e2e-web` signs in and writes on a phone against a real server.
+- ✅ A virtual phone (Android 16, Chrome, Gboard): headings, bullets, a checklist, `@`, `/`, `[[`, `#tags`,
+  autocorrect, bold in the middle of a word, checkboxes, dragging, the back button and turning the phone.
+- ✅ Changed from the plan: blocks inside a page aren't dragged by long-press, because a long press there
+  selects text on every phone. *Move, duplicate or delete* in the toolbar does it.
+- ✅ Added: the phone's back button closes what's open, then goes back a page. Phase 14 can build on it.
+- ⏳ A real Android phone, including adding a photo.
+- ⏳ Safari on an iPhone. Its keyboard covers the page instead of shrinking it. Folio handles that, but it
+  has only been tried in a simulation.
+- ⏳ One person who hasn't seen Folio.
 
 ### Phase 14: The Android app (size: M)
 **Goal:** install Folio, connect it to your server, and have your notes offline.

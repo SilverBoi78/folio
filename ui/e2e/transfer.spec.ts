@@ -158,7 +158,7 @@ test('an account can add and sign out devices, change its password and look afte
   await manage.getByRole('button', { name: 'Make a new password link for Bea' }).click();
   await expect(manage.getByRole('textbox', { name: 'New password link for Bea' })).toHaveValue(/\/invite\/reset/);
   await manage.getByRole('button', { name: 'Remove Bea' }).click();
-  await expect(manage).toContainText('Click again to delete Bea’s account');
+  await expect(manage).toContainText('Press again to delete Bea’s account');
   await manage.getByRole('button', { name: 'Really remove Bea?' }).click();
   await expect(manage.getByText('bea ·')).toBeHidden();
 

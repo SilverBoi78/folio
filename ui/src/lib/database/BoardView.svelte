@@ -2,6 +2,8 @@
   import { Plus } from '@lucide/svelte';
   import PageIcon from '../components/PageIcon.svelte';
   import { tick } from 'svelte';
+  import { device } from '../touch/device.svelte';
+  import { hold, type HoldOptions } from '../touch/hold';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import type { DatabaseModel } from './model.svelte';
@@ -99,11 +101,46 @@
     if (drag.column !== column || e.target === e.currentTarget) drag = { ...drag, column, before: null };
   }
 
-  async function drop(e: DragEvent) {
-    e.preventDefault();
+  let boardEl = $state<HTMLElement>();
+  const holding: HoldOptions = {
+    pick: (target) => target.closest<HTMLElement>('[data-card]'),
+    hold: (card) => (ui.menu = { pageId: card.dataset.card!, anchor: card, inTree: false }),
+    drag: {
+      start: (card) => {
+        if (readonly) return false;
+        drag = { id: card.dataset.card!, column: columnOf(card), before: null };
+        return true;
+      },
+      move: (x, y) => {
+        const section = [...(boardEl?.children ?? [])].find((el) => x < el.getBoundingClientRect().right) as HTMLElement | undefined;
+        if (!drag || !section) return;
+        const column = columnOf(section);
+        const cards = [...section.querySelectorAll<HTMLElement>('[data-card]')];
+        const below = cards.find((card) => {
+          const rect = card.getBoundingClientRect();
+          return y < rect.top + rect.height / 2;
+        });
+        drag = { ...drag, column, before: below?.dataset.card ?? null };
+      },
+      drop: () => void finish(),
+      cancel: () => (drag = null),
+      scroller: () => boardEl?.closest<HTMLElement>('.db-scroll'),
+    },
+  };
+
+  function columnOf(el: HTMLElement): string | null {
+    return el.closest<HTMLElement>('[data-column]')?.dataset.column || null;
+  }
+
+  async function finish() {
     const target = drag;
     drag = null;
     if (target) await moveCard(target.id, target.column, target.before);
+  }
+
+  async function drop(e: DragEvent) {
+    e.preventDefault();
+    await finish();
   }
 
   async function onCardKeydown(e: KeyboardEvent, row: DbRow, column: string | null) {
@@ -158,7 +195,7 @@
     {/if}
   </div>
 {:else}
-  <div class="board" role="list" aria-label="{view.name} columns">
+  <div class="board" role="list" aria-label="{view.name} columns" bind:this={boardEl} use:hold={holding}>
     {#each columns as column (column.id ?? '')}
       {@const cards = cardsBy.get(column.id) ?? []}
       <section
@@ -166,6 +203,7 @@
         class:drop={drag?.column === column.id}
         role="listitem"
         aria-label={column.name}
+        data-column={column.id ?? ''}
         ondragover={(e) => overColumn(e, column.id)}
         ondrop={drop}
       >
@@ -186,7 +224,7 @@
               class:dragging={drag?.id === row.id}
               class:drop-before={drag && drag.before === row.id && drag.before !== drag.id && drag.column === column.id}
               data-card={row.id}
-              draggable={!readonly}
+              draggable={!readonly && !device.touch}
               role="button"
               tabindex="0"
               aria-label={displayTitle(page)}
@@ -275,6 +313,17 @@
     gap: 8px;
     min-height: 28px;
     padding: 0 4px;
+  }
+
+  :global([data-phone]) .column {
+    width: min(280px, 78vw);
+  }
+
+  :global([data-touch]) .card {
+    min-height: 44px;
+    justify-content: center;
+    user-select: none;
+    -webkit-touch-callout: none;
   }
 
   .none {

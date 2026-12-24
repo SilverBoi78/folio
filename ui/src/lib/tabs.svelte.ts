@@ -6,6 +6,7 @@ export interface Place {
 
 export interface Tab {
   id: number;
+  from: number | null;
   place: Place;
   back: Place[];
   forward: Place[];
@@ -35,9 +36,10 @@ export class Tabs {
     this.activeId = (this.list[active] ?? this.list[0]).id;
   }
 
-  go(place: Place) {
-    if (samePlace(place, this.place)) return;
+  go(place: Place): boolean {
+    if (samePlace(place, this.place)) return false;
     this.#change((t) => ({ ...t, place, back: [...t.back, t.place].slice(-HISTORY_LIMIT), forward: [] }));
+    return true;
   }
 
   amend(place: Place) {
@@ -58,7 +60,7 @@ export class Tabs {
   }
 
   add(place: Place, select = true) {
-    const tab = this.#tab(place);
+    const tab = { ...this.#tab(place), from: select ? this.activeId : null };
     const at = this.#index(this.activeId) + 1;
     this.list = [...this.list.slice(0, at), tab, ...this.list.slice(at)];
     if (select) this.activeId = tab.id;
@@ -87,6 +89,14 @@ export class Tabs {
     this.list = rest;
   }
 
+  leave(): boolean {
+    const { id, from } = this.active;
+    if (from === null || !this.list.some((t) => t.id === from)) return false;
+    this.close(id);
+    this.select(from);
+    return true;
+  }
+
   closeOthers(id: number) {
     for (const t of this.list) if (t.id !== id) this.close(t.id);
   }
@@ -113,7 +123,7 @@ export class Tabs {
   }
 
   #tab(place: Place): Tab {
-    return { id: this.#nextId++, place, back: [], forward: [] };
+    return { id: this.#nextId++, from: null, place, back: [], forward: [] };
   }
 
   #index(id: number): number {

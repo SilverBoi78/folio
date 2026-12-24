@@ -71,7 +71,7 @@
       copied = true;
     } catch {
       linkInput?.select();
-      ui.notify('Press Ctrl+C to copy the link.');
+      ui.notify('Folio can’t reach the clipboard. Copy the selected link yourself.');
     }
   }
 
@@ -178,7 +178,7 @@
 
     <div class="actions">
       <button class="secondary danger" disabled={busy} onclick={leave}>
-        <LogOut size={15} />{confirmLeave ? 'Click again to leave' : 'Leave workspace'}
+        <LogOut size={15} />{confirmLeave ? 'Leave for good?' : 'Leave workspace'}
       </button>
     </div>
   {/if}

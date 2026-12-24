@@ -76,7 +76,7 @@ export const DueDate = Node.create<DueDateOptions>({
         dom.dateTime = date;
         dom.textContent = valid ? dueLabel(date, now) : date;
         dom.dataset.state = valid ? dueState(date, now) : 'later';
-        dom.title = valid ? `Due ${longDate(date)}. Click to change.` : 'Click to pick a date';
+        dom.title = valid ? `Due ${longDate(date)}. Press to change.` : 'Press to pick a date';
       };
       let date: string = node.attrs.date ?? '';
       render(date);

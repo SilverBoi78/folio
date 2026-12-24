@@ -275,6 +275,7 @@ export interface Abilities {
   privateNotes: boolean;
   manyServers: boolean;
   mirror: boolean;
+  backButton: boolean;
 }
 
 export interface WebSession {

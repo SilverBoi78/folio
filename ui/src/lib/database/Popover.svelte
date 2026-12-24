@@ -2,6 +2,8 @@
   import { autoUpdate, type Placement, type VirtualElement } from '@floating-ui/dom';
   import { onMount, type Snippet } from 'svelte';
   import { placeAt } from '../floating';
+  import { device } from '../touch/device.svelte';
+  import { sheet } from '../touch/sheet';
 
   interface Props {
     anchor: HTMLElement | VirtualElement;
@@ -16,9 +18,11 @@
   let el: HTMLDivElement;
 
   onMount(() => {
-    const place = () =>
-      placeAt(anchor, el, placement);
-    const stop = autoUpdate(anchor, el, place);
+    if (device.phone) {
+      el.focus();
+      return;
+    }
+    const stop = autoUpdate(anchor, el, () => placeAt(anchor, el, placement));
     const first = el.querySelector<HTMLElement>('[data-autofocus]') ?? el.querySelector<HTMLElement>('input, select, button');
     first?.focus();
     return stop;
@@ -40,7 +44,7 @@
 </script>
 
 <button class="menu-backdrop" tabindex="-1" aria-label="Close {label}" onclick={close}></button>
-<div class="menu popover" role="dialog" tabindex="-1" aria-label={label} style:width bind:this={el} onkeydown={onKeydown}>
+<div class="menu popover" role="dialog" tabindex="-1" aria-label={label} style:width use:sheet={close} bind:this={el} onkeydown={onKeydown}>
   {@render children()}
 </div>
 

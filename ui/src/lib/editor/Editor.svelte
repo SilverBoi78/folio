@@ -33,6 +33,7 @@
     Type,
     Underline,
     Unlink,
+    X,
   } from '@lucide/svelte';
   import { Editor, type JSONContent } from '@tiptap/core';
   import type { Node as PMNode } from '@tiptap/pm/model';
@@ -56,6 +57,10 @@
   import { slashItems, templateItems, type SlashIcon, type SlashItem, type TemplateRef } from './slash';
   import { templateVarsKey } from './templateVars';
   import { placeAt } from '../floating';
+  import { device } from '../touch/device.svelte';
+  import { dockIn } from '../touch/dock';
+  import { layer } from '../touch/layers';
+  import TouchBar from './TouchBar.svelte';
   import type * as Y from 'yjs';
   import './editor.css';
 
@@ -71,6 +76,7 @@
     isTemplate: boolean;
     onOpenTag: (tag: string) => void;
     editable: boolean;
+    dock?: HTMLElement | null;
     presence?: Presence | null;
     onExitTop?: () => void;
     onOutline?: (headings: Heading[]) => void;
@@ -88,6 +94,7 @@
     isTemplate,
     onOpenTag,
     editable,
+    dock = null,
     presence = null,
     onExitTop,
     onOutline,
@@ -96,6 +103,9 @@
 
   type Menu<T> = { items: T[]; index: number; rect: DOMRect | null; run: (item: T) => void };
 
+  const touch = device.touch;
+  let writing = $state(false);
+  let touchBar = $state<ReturnType<typeof TouchBar>>();
   let host: HTMLDivElement;
   let formatMenu: HTMLDivElement;
   let tableMenu: HTMLDivElement;
@@ -134,6 +144,7 @@
     link: FileSymlink,
     database: Database,
     template: LayoutTemplate,
+    due: CalendarDays,
   };
 
   let handleBlock: { node: PMNode; pos: number } | null = null;
@@ -260,7 +271,7 @@
   }
 
   function placeMenu(rect: DOMRect | null | undefined, el: HTMLElement | undefined) {
-    if (!rect || !el) return;
+    if (!rect || !el || touch) return;
     placeAt({ getBoundingClientRect: () => rect }, el, 'bottom-start', 6);
   }
 
@@ -273,6 +284,7 @@
         doc,
         resolveImageUrl: (id) => backend.attachmentUrl(id),
         onImageFiles: (ed, files, pos) => void insertImages(ed, files, pos),
+        touch,
         dragHandle: handleEl,
         onHandleNode: (node, pos) => (handleBlock = node ? { node, pos } : null),
         formatMenu,
@@ -343,9 +355,10 @@
             .marks()
             .find((m) => m.type.name === 'link');
           if (!link?.attrs.href) return false;
-          backend.openExternal(link.attrs.href).catch(() => showNotice("Couldn't open that link."));
+          openLink(link.attrs.href);
           return true;
         },
+        ...(touch ? touchProps : {}),
         handleKeyDown: (view, event) => {
           if (event.key !== 'ArrowUp' || !onExitTop) return false;
           const { empty } = view.state.selection;
@@ -364,6 +377,10 @@
         outlineTimer = setTimeout(() => onOutline?.(outlineOf(ed.state.doc)), OUTLINE_DELAY_MS);
       },
     });
+    if (touch) {
+      ed.on('focus', () => (writing = true));
+      ed.on('blur', () => (writing = false));
+    }
     editor = ed;
     onOutline?.(outlineOf(ed.state.doc));
     const stopReady = backend.onAttachmentReady((id) => {
@@ -469,7 +486,7 @@
   }
 
   export function focusEnd() {
-    if (!editor) return;
+    if (!editor || (touch && !editor.isEmpty)) return;
     editor.view.focus();
     editor.commands.focus('end');
   }
@@ -482,6 +499,7 @@
 
   export function goTo(pos: number) {
     elementAt(pos)?.scrollIntoView({ block: 'start' });
+    if (touch) return;
     editor?.commands.setTextSelection(pos + 1);
     editor?.view.focus();
   }
@@ -500,7 +518,7 @@
     dom.scrollIntoView({ block: 'center' });
     dom.classList.add('revealed');
     setTimeout(() => dom.classList.remove('revealed'), 1600);
-    editor.chain().focus().setTextSelection(pos + 2).run();
+    if (!touch) editor.chain().focus().setTextSelection(pos + 2).run();
   }
 
   function nodeAnchor(pos: number): VirtualElement {
@@ -537,6 +555,68 @@
     }
   }
 
+  const CARET_ROOM = 56;
+  const touchProps = {
+    scrollMargin: { top: 24, bottom: CARET_ROOM, left: 0, right: 0 },
+    scrollThreshold: { top: 24, bottom: CARET_ROOM, left: 0, right: 0 },
+    handleDOMEvents: {
+      mousedown: (view: Editor['view'], event: MouseEvent) => {
+        if (view.hasFocus() || !linkUnder(event)) return false;
+        event.preventDefault();
+        return true;
+      },
+      click: (view: Editor['view'], event: MouseEvent) => {
+        const found = view.hasFocus() ? null : linkUnder(event);
+        if (!found) return false;
+        event.preventDefault();
+        if (found.dataset.tag) onOpenTag(found.dataset.tag);
+        else openLink(found.getAttribute('href') ?? '');
+        return true;
+      },
+    },
+  };
+
+  function linkUnder(event: MouseEvent): HTMLElement | null {
+    return (event.target as HTMLElement).closest<HTMLElement>('a[href], [data-tag]');
+  }
+
+  function openLink(href: string) {
+    if (href) backend.openExternal(href).catch(() => showNotice("Couldn't open that link."));
+  }
+
+  function checkWithoutKeyboard(e: Event) {
+    const box = e.target as HTMLInputElement;
+    const item = box.type === 'checkbox' ? box.closest<HTMLElement>('li[data-type="taskItem"]') : null;
+    if (!touch || !item || !editor?.isEditable || editor.view.hasFocus()) return;
+    e.stopPropagation();
+    const pos = editor.view.posAtDOM(item, 0) - 1;
+    if (editor.state.doc.nodeAt(pos)?.type.name === 'taskItem') {
+      editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'checked', box.checked));
+    }
+  }
+
+  $effect(() => {
+    void device.height;
+    void linkMenu;
+    void slash;
+    void dueMenu;
+    if (!touch || !untrack(() => writing)) return;
+    const frame = requestAnimationFrame(() => {
+      const ed = editor;
+      if (ed && !ed.isDestroyed) ed.view.dispatch(ed.state.tr.scrollIntoView());
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  $effect(() => {
+    if (slash || linkMenu || dueMenu) touchBar?.closePanel();
+  });
+
+  function cancelLink() {
+    linkEditing = false;
+    editor?.commands.focus();
+  }
+
   function startLinkEdit() {
     linkValue = editor?.getAttributes('link').href ?? '';
     linkEditing = true;
@@ -546,17 +626,19 @@
     e.preventDefault();
     if (!editor) return;
     const href = linkValue.trim();
-    const chain = editor.chain().focus().extendMarkRange('link');
-    if (href) chain.setLink({ href: /^[a-z][a-z0-9+.-]*:/i.test(href) ? href : `https://${href}` }).run();
-    else chain.unsetLink().run();
+    const address = /^[a-z][a-z0-9+.-]*:/i.test(href) ? href : `https://${href}`;
+    const chain = editor.chain().focus();
+    if (!href) chain.extendMarkRange('link').unsetLink().run();
+    else if (editor.state.selection.empty && !editor.isActive('link')) {
+      chain.insertContent([{ type: 'text', text: href, marks: [{ type: 'link', attrs: { href: address } }] }, { type: 'text', text: ' ' }]).run();
+    } else chain.extendMarkRange('link').setLink({ href: address }).run();
     linkEditing = false;
   }
 
   function onLinkKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      linkEditing = false;
-      editor?.commands.focus();
+      cancelLink();
     }
   }
 
@@ -581,7 +663,7 @@
   }
 </script>
 
-<div class="editor-host" bind:this={host}></div>
+<div class="editor-host" onchangecapture={checkWithoutKeyboard} bind:this={host}></div>
 
 <input
   class="visually-hidden"
@@ -594,37 +676,45 @@
   onchange={onFilePicked}
 />
 
+{#snippet linkForm()}
+  <form class="link-form" novalidate onsubmit={applyLink}>
+    <!-- svelte-ignore a11y_autofocus -->
+    <input
+      type="url"
+      placeholder="Paste or type a link"
+      aria-label="Link address"
+      bind:value={linkValue}
+      onkeydown={onLinkKeydown}
+      autofocus
+    />
+    {#if isActive('link')}
+      <button
+        type="button"
+        title="Open link"
+        aria-label="Open link"
+        onclick={() => linkValue && openLink(linkValue)}><ExternalLink size={15} /></button
+      >
+      <button
+        type="button"
+        title="Remove link"
+        aria-label="Remove link"
+        onclick={() => {
+          editor?.chain().focus().extendMarkRange('link').unsetLink().run();
+          linkEditing = false;
+        }}><Unlink size={15} /></button
+      >
+    {/if}
+    {#if touch}
+      <button type="submit" class="done">Done</button>
+      <button type="button" aria-label="Cancel" onclick={cancelLink}><X size={18} /></button>
+    {/if}
+  </form>
+{/snippet}
+
 <div class="floating-parking">
   <div class="toolbar" bind:this={formatMenu} role="toolbar" aria-label="Text formatting">
-    {#if linkEditing}
-      <form class="link-form" onsubmit={applyLink}>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input
-          type="url"
-          placeholder="Paste or type a link"
-          aria-label="Link address"
-          bind:value={linkValue}
-          onkeydown={onLinkKeydown}
-          autofocus
-        />
-        {#if isActive('link')}
-          <button
-            type="button"
-            title="Open link"
-            aria-label="Open link"
-            onclick={() => linkValue && backend.openExternal(linkValue)}><ExternalLink size={15} /></button
-          >
-          <button
-            type="button"
-            title="Remove link"
-            aria-label="Remove link"
-            onclick={() => {
-              editor?.chain().focus().extendMarkRange('link').unsetLink().run();
-              linkEditing = false;
-            }}><Unlink size={15} /></button
-          >
-        {/if}
-      </form>
+    {#if linkEditing && !touch}
+      {@render linkForm()}
     {:else}
       <button
         type="button"
@@ -691,82 +781,114 @@
   </div>
 </div>
 
-{#if slash}
-  <div class="menu slash-menu" role="listbox" aria-label="Insert a block" bind:this={slashMenu}>
-    {#each slash.items as item, i (item.id)}
-      {@const Icon = SLASH_ICONS[item.icon]}
-      <button
-        type="button"
-        role="option"
-        aria-selected={i === slash.index}
-        data-index={i}
-        onmousedown={(e) => e.preventDefault()}
-        onmouseenter={() => slash && (slash.index = i)}
-        onclick={() => slash?.run(item)}
-      >
-        <span class="menu-icon"><Icon size={16} /></span>
-        <span class="menu-title">{item.title}</span>
-        {#if item.icon === 'template'}<small class="menu-hint">{item.hint}</small>{:else if item.hint}<kbd>{item.hint}</kbd>{/if}
-      </button>
-    {:else}
-      <p class="menu-empty">No matching blocks</p>
-    {/each}
-  </div>
-{/if}
+{#snippet suggestions()}
+  {#if slash}
+    <div class="menu slash-menu" role="listbox" aria-label="Insert a block" bind:this={slashMenu}>
+      {#each slash.items as item, i (item.id)}
+        {@const Icon = SLASH_ICONS[item.icon]}
+        <button
+          type="button"
+          role="option"
+          aria-selected={i === slash.index}
+          data-index={i}
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => slash && (slash.index = i)}
+          onclick={() => slash?.run(item)}
+        >
+          <span class="menu-icon"><Icon size={16} /></span>
+          <span class="menu-title">{item.title}</span>
+          {#if item.icon === 'template'}<small class="menu-hint">{item.hint}</small>{:else if item.hint}<kbd>{item.hint}</kbd>{/if}
+        </button>
+      {:else}
+        <p class="menu-empty">No matching blocks</p>
+      {/each}
+    </div>
+  {/if}
 
-{#if linkMenu}
-  <div class="menu link-menu" role="listbox" aria-label="Link to a page" bind:this={linkMenuEl}>
-    {#each linkMenu.items as item, i (item.kind === 'page' ? item.id : 'create')}
-      <button
-        type="button"
-        role="option"
-        aria-selected={i === linkMenu.index}
-        data-index={i}
-        onmousedown={(e) => e.preventDefault()}
-        onmouseenter={() => linkMenu && (linkMenu.index = i)}
-        onclick={() => linkMenu?.run(item)}
-      >
-        {#if item.kind === 'page'}
-          <span class="menu-icon emo">{#if item.icon}{item.icon}{:else}<FileText size={16} />{/if}</span>
-          <span class="menu-title">
-            <span class="menu-name"
-              >{#each highlightIndices(item.title, item.indices) as part, j (j)}{#if part.hit}<b>{part.text}</b
-                  >{:else}{part.text}{/if}{/each}</span
-            >
-            {#if item.path}<small>{item.path}</small>{/if}
-          </span>
-        {:else}
-          <span class="menu-icon"><FilePlus size={16} /></span>
-          <span class="menu-title">
-            <span class="menu-name">Create “{item.title}”</span>
-            <small>New page inside this one</small>
-          </span>
-        {/if}
-      </button>
-    {:else}
-      <p class="menu-empty">No other pages yet. Type a name to create one.</p>
-    {/each}
-  </div>
-{/if}
+  {#if linkMenu}
+    <div class="menu link-menu" role="listbox" aria-label="Link to a page" bind:this={linkMenuEl}>
+      {#each linkMenu.items as item, i (item.kind === 'page' ? item.id : 'create')}
+        <button
+          type="button"
+          role="option"
+          aria-selected={i === linkMenu.index}
+          data-index={i}
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => linkMenu && (linkMenu.index = i)}
+          onclick={() => linkMenu?.run(item)}
+        >
+          {#if item.kind === 'page'}
+            <span class="menu-icon emo">{#if item.icon}{item.icon}{:else}<FileText size={16} />{/if}</span>
+            <span class="menu-title">
+              <span class="menu-name"
+                >{#each highlightIndices(item.title, item.indices) as part, j (j)}{#if part.hit}<b>{part.text}</b
+                    >{:else}{part.text}{/if}{/each}</span
+              >
+              {#if item.path}<small>{item.path}</small>{/if}
+            </span>
+          {:else}
+            <span class="menu-icon"><FilePlus size={16} /></span>
+            <span class="menu-title">
+              <span class="menu-name">Create “{item.title}”</span>
+              <small>New page inside this one</small>
+            </span>
+          {/if}
+        </button>
+      {:else}
+        <p class="menu-empty">No other pages yet. Type a name to create one.</p>
+      {/each}
+    </div>
+  {/if}
 
-{#if dueMenu?.items.length}
-  <div class="menu due-menu" role="listbox" aria-label="Pick a due date" bind:this={dueMenuEl}>
-    {#each dueMenu.items as item, i (`${item.date}|${item.label}`)}
-      <button
-        type="button"
-        role="option"
-        aria-selected={i === dueMenu.index}
-        data-index={i}
-        onmousedown={(e) => e.preventDefault()}
-        onmouseenter={() => dueMenu && (dueMenu.index = i)}
-        onclick={() => dueMenu?.run(item)}
-      >
-        <span class="menu-icon"><CalendarDays size={16} /></span>
-        <span class="menu-title">{item.label}</span>
-        {#if item.hint !== item.label}<small class="menu-hint">{item.hint}</small>{/if}
-      </button>
-    {/each}
+  {#if dueMenu?.items.length}
+    <div class="menu due-menu" role="listbox" aria-label="Pick a due date" bind:this={dueMenuEl}>
+      {#each dueMenu.items as item, i (`${item.date}|${item.label}`)}
+        <button
+          type="button"
+          role="option"
+          aria-selected={i === dueMenu.index}
+          data-index={i}
+          onmousedown={(e) => e.preventDefault()}
+          onmouseenter={() => dueMenu && (dueMenu.index = i)}
+          onclick={() => dueMenu?.run(item)}
+        >
+          <span class="menu-icon"><CalendarDays size={16} /></span>
+          <span class="menu-title">{item.label}</span>
+          {#if item.hint !== item.label}<small class="menu-hint">{item.hint}</small>{/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#if touch}
+  <div
+    class="dock-panel"
+    role="presentation"
+    onmousedown={(e) => !(e.target as HTMLElement).closest('input') && e.preventDefault()}
+    use:dockIn={dock}
+  >
+    {#if editable && (writing || linkEditing)}
+      {@render suggestions()}
+      {#if linkEditing}
+        <div class="toolbar docked" role="toolbar" aria-label="Link">{@render linkForm()}</div>
+      {:else if editor}
+        <TouchBar
+          {editor}
+          {tick}
+          {items}
+          icons={SLASH_ICONS}
+          onLink={startLinkEdit}
+          onImage={() => fileInput.click()}
+          onOpenLink={openLink}
+          {onOpenTag}
+          bind:this={touchBar}
+        />
+      {/if}
+    {/if}
   </div>
+{:else}
+  {@render suggestions()}
 {/if}
 
 {#if dueEdit}
@@ -784,7 +906,7 @@
 {#if menuBlockPos !== null}
   <button class="menu-backdrop" tabindex="-1" aria-label="Close block menu" onclick={closeBlockMenu}></button>
   <!-- svelte-ignore a11y_interactive_supports_focus -->
-  <div class="menu block-menu" role="menu" aria-label="Block options" bind:this={blockMenu} onkeydown={onMenuKeydown}>
+  <div class="menu block-menu" role="menu" aria-label="Block options" use:layer={closeBlockMenu} bind:this={blockMenu} onkeydown={onMenuKeydown}>
     <button type="button" role="menuitem" onclick={() => blockAction('up')}
       ><ArrowUp size={15} />Move up<kbd>Alt+Shift+↑</kbd></button
     >

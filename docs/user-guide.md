@@ -153,6 +153,22 @@ workspaces from that server.
 - On an iPhone or iPad, add Folio to the Home Screen if you keep notes on it. Safari deletes what websites
   store after a week without a visit. Anything already sent to the server is safe either way.
 
+## On a phone or tablet
+
+Open your server's address in your phone's browser. Everything above works there too, with these differences:
+
+- **The bar at the bottom** has Start, Search, New, Today and Pages. Hold **New** to pick a template or make
+  a database.
+- **Pages:** tap **Pages**, or swipe right. Hold a page to see its menu, or hold and drag it to move it. Cards
+  on a board move the same way.
+- **Writing:** a toolbar sits above the keyboard. **+** adds headings, checklists, tables and images, and
+  **T** changes the line you're on. Slide the toolbar sideways for indent, undo and **Move, duplicate or
+  delete**. Typing `/`, `[[`, `#` and `@` works as on a computer.
+- **Reading:** checkboxes, links and tags work with a tap and don't bring up the keyboard.
+- **Closing things:** pull a menu down, tap beside it, or use the phone's back button. When nothing is open,
+  back returns to the page you were on before.
+- **Tabs:** pages opened in a new tab are in a list behind the number at the top.
+
 ## Moving notes around
 
 **Copy or move pages**, in the workspace menu, works between any two workspaces: from My Notes to a

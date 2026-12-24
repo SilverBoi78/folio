@@ -4,6 +4,7 @@
   import type { SearchHit } from '../backend';
   import { message } from '../errors';
   import { highlightTerms } from '../search/fuzzy';
+  import { device } from '../touch/device.svelte';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import Keys from './Keys.svelte';
@@ -107,6 +108,8 @@
         aria-controls="search-results"
         spellcheck="false"
         autocomplete="off"
+        autocapitalize="none"
+        enterkeyhint="search"
       />
     </div>
 
@@ -114,7 +117,7 @@
       <p class="note error" role="alert">Search didn't work: {failed}</p>
     {:else if !query.trim()}
       <p class="note">Finds words anywhere in your pages, including the start of words: <b>gard</b> finds “garden”.</p>
-      <p class="note">To jump to a page by its title, press <Keys combo="Ctrl+K" /> from anywhere.</p>
+      {#if !device.touch}<p class="note">To jump to a page by its title, press <Keys combo="Ctrl+K" /> from anywhere.</p>{/if}
     {:else if searched !== null}
       <p class="note" role="status">
         {#if shown.length}{shown.length === LIMIT ? `The first ${LIMIT}` : shown.length}

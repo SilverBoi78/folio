@@ -2,6 +2,7 @@
   import { RotateCcw, Trash, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { placeAt } from '../floating';
+  import { sheet } from '../touch/sheet';
   import { getAppUi } from '../ui.svelte';
   import { displayTitle } from '../workspace/workspace.svelte';
   import PageIcon from './PageIcon.svelte';
@@ -57,9 +58,9 @@
   }
 </script>
 
-<button class="backdrop" tabindex="-1" aria-label="Close trash" onclick={onClose}></button>
+<button class="backdrop menu-shade" tabindex="-1" aria-label="Close trash" onclick={onClose}></button>
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="panel" role="dialog" aria-labelledby="trash-title" tabindex="-1" bind:this={panel} onkeydown={onKeydown}>
+<div class="panel pull-up" role="dialog" aria-labelledby="trash-title" tabindex="-1" use:sheet={onClose} bind:this={panel} onkeydown={onKeydown}>
   <header>
     <h2 id="trash-title">Trash</h2>
     <button class="icon-btn" aria-label="Close" onclick={onClose}><X size={16} /></button>
@@ -99,7 +100,7 @@
       <footer>
         <p>Subpages go with their parent. Deleting forever can't be undone.</p>
         <button class="empty" class:confirm={confirming === '*'} onclick={emptyTrash}>
-          {confirming === '*' ? 'Click again to empty' : 'Empty trash'}
+          {confirming === '*' ? 'Empty it for good?' : 'Empty trash'}
         </button>
       </footer>
     {/if}

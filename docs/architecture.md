@@ -118,6 +118,14 @@ Styles are only values: `tokens.css` sets the same variables for each style and 
 desk (sidebar and tab strip), `--bg` is the sheet the page is on, and the active tab and sidebar row take
 the sheet's color. `ui/e2e/contrast.spec.ts` checks the text colors on each surface in every combination.
 
+`ui/src/lib/touch` holds what phones and tablets need. `device` knows whether the screen is touched, whether
+it's phone-sized and whether the keyboard is open, and sets `data-touch`, `data-phone` and `data-covered` on
+the root element, which `touch.css` and the components use. `data-covered` is for iPhones, where the keyboard
+covers the page instead of shrinking it. `hold` turns a long press into a menu or a drag, `swipe` opens and
+closes the sidebar, and `sheet` closes a menu that's pulled down. Everything that opens over the page registers
+with `layers.ts`, so the back button (`backButton.ts`) closes the newest one first. While you write on a touch
+screen, `TouchBar.svelte` replaces the block handle and the selection menu.
+
 The sidebar's page list is virtualized (`PageTree.svelte`): it renders only the rows near the
 viewport, so a workspace with 10,000 pages starts as fast as one with ten. It is a single ARIA
 `tree` with one tab stop and arrow-key navigation.
@@ -200,6 +208,6 @@ a draft GitHub release. [CONTRIBUTING.md](../CONTRIBUTING.md) explains how to ma
 | `crates/core/fixtures` | Files shared by the Rust and TypeScript tests (the golden page, queries, tree cycles), so both sides agree. |
 | `crates/core/tests/perf.rs` | Timing of a 10,000-page store. Ignored by default. |
 | `ui/src/**/*.test.ts` | vitest unit tests. |
-| `ui/e2e-web` | Playwright against a real server with the web app: offline, several tabs, two people, signing out. Runs in Chromium, Firefox and, in CI, WebKit. |
-| `ui/e2e` | Playwright against a production build with `MockBackend`: flows, an axe accessibility audit of every view, color contrast in every theme, and performance budgets (`perf.spec.ts`). |
+| `ui/e2e-web` | Playwright against a real server with the web app: offline, several tabs, two people, a phone, signing out. Runs in Chromium, Firefox and, in CI, WebKit. |
+| `ui/e2e` | Playwright against a production build with `MockBackend`: flows, an axe accessibility audit of every view, color contrast in every theme, touch on a 360 px phone (`touch.spec.ts`), and performance budgets (`perf.spec.ts`). |
 | `apps/desktop/src-tauri/src/lib.rs` | IPC tests through Tauri's mock runtime, including the desktop commands against a live server. |

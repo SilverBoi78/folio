@@ -6,9 +6,14 @@
   import { printPage } from '../portability';
   import { browserKey } from '../shortcuts';
   import type { SaveState, SyncedDoc } from '../sync/SyncedDoc';
+  import { BackButton } from '../touch/backButton';
+  import { device } from '../touch/device.svelte';
+  import { openLayer, watchLayers } from '../touch/layers';
+  import { swipe } from '../touch/swipe';
   import { AppUi, setAppUi } from '../ui.svelte';
   import type { Workspace } from '../workspace/workspace.svelte';
   import AccountDialog from './AccountDialog.svelte';
+  import BottomBar from './BottomBar.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
   import ManageAccountDialog from './ManageAccountDialog.svelte';
   import ShareDialog from './ShareDialog.svelte';
@@ -60,7 +65,6 @@
   setAppUi(ui);
   ui.flushPage = async () => pageDoc?.flush();
 
-  const NARROW_QUERY = '(max-width: 760px)';
   const SIDEBAR_KEY = 'folio.sidebar';
   const SIDEBAR_WIDTH_KEY = 'folio.sidebarWidth';
   const SIDEBAR_WIDTH = 256;
@@ -68,7 +72,7 @@
   const SIDEBAR_MAX = 420;
   const RESIZE_STEP = 16;
 
-  let narrow = $state(window.matchMedia?.(NARROW_QUERY).matches ?? false);
+  let narrow = $derived(device.compact);
   let sidebarPinned = $state(readSidebarPreference());
   let sidebarWidth = $state(readSidebarWidth());
   let resizing = $state(false);
@@ -93,12 +97,7 @@
   );
 
   onMount(() => {
-    const media = window.matchMedia?.(NARROW_QUERY);
-    const onChange = (e: MediaQueryListEvent) => {
-      narrow = e.matches;
-      drawerOpen = false;
-    };
-    media?.addEventListener('change', onChange);
+    const stopBack = ui.can.backButton ? followBackButton() : () => {};
     const root = document.documentElement;
     let screenTheme: string | null = null;
     const beforePrint = () => {
@@ -120,13 +119,22 @@
       .then((i) => (info = i))
       .catch(() => (info = null));
     return () => {
-      media?.removeEventListener('change', onChange);
+      stopBack();
       window.removeEventListener('beforeprint', beforePrint);
       window.removeEventListener('afterprint', afterPrint);
       unsubscribe();
       stopIndex();
       stopProblems();
     };
+  });
+
+  $effect(() => {
+    void narrow;
+    drawerOpen = false;
+  });
+
+  $effect(() => {
+    if (narrow && drawerOpen) return openLayer(() => (drawerOpen = false));
   });
 
   $effect(() => {
@@ -145,6 +153,8 @@
 
   $effect(() => {
     void ui.currentId;
+    void ui.tasksOpen;
+    void ui.dialog;
     if (narrow) drawerOpen = false;
   });
 
@@ -177,6 +187,17 @@
     if (!step) return;
     e.preventDefault();
     resizeSidebar(sidebarWidth + step);
+  }
+
+  function followBackButton(): () => void {
+    const button = new BackButton({ back: () => ui.stepBack(), forward: () => ui.stepForward() });
+    const steps = { opened: () => button.opened(), closed: () => button.closed() };
+    ui.onStep = (opened) => (opened ? steps.opened() : steps.closed());
+    const stops = [button.start(), watchLayers(steps)];
+    return () => {
+      ui.onStep = () => {};
+      for (const stop of stops) stop();
+    };
   }
 
   function openTrash() {
@@ -337,8 +358,10 @@
     {/if}
   {/if}
 
-  <main class="main" bind:this={main}>
-    <TabStrip {sidebarVisible} onShowSidebar={toggleSidebar} />
+  <main class="main" bind:this={main} use:swipe={{ towards: 'right', run: () => narrow && (drawerOpen = true) }}>
+    {#if !device.phone}
+      <TabStrip {sidebarVisible} onShowSidebar={toggleSidebar} />
+    {/if}
     <div class="sheet">
       <TopBar {saveState} onRetrySave={retrySave} />
       {#if ui.searchQuery !== null}
@@ -358,6 +381,10 @@
         <StartView />
       {/if}
     </div>
+    <div class="dock" bind:this={ui.dock}></div>
+    {#if device.phone && !device.keyboard}
+      <BottomBar pagesOpen={drawerOpen} onPages={toggleSidebar} />
+    {/if}
   </main>
 
   {#if ui.palette}
@@ -494,6 +521,20 @@
     border: 0;
     padding: 0;
     background: var(--scrim);
+  }
+
+  :global([data-phone]) .sheet {
+    margin: 0;
+    border-radius: 0 0 var(--radius-sheet) var(--radius-sheet);
+  }
+
+  :global([data-phone]) .drawer-scrim {
+    animation: scrim-in var(--dur) var(--ease-out);
+  }
+
+  .dock {
+    flex: none;
+    min-width: 0;
   }
 
   @media (max-width: 760px) {

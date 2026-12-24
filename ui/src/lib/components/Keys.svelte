@@ -1,5 +1,6 @@
 <script lang="ts">
   import { keyParts } from '../shortcuts';
+  import { device } from '../touch/device.svelte';
 
   interface Props {
     combo: string;
@@ -8,7 +9,7 @@
   let { combo }: Props = $props();
 </script>
 
-<span class="keys">{#each keyParts(combo) as part, i (i)}<kbd>{part.trim() || part}</kbd>{/each}</span>
+{#if !device.touch}<span class="keys">{#each keyParts(combo) as part, i (i)}<kbd>{part.trim() || part}</kbd>{/each}</span>{/if}
 
 <style>
   .keys {

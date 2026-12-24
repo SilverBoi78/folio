@@ -261,3 +261,39 @@ test('signing this browser out from another device ends it here', async ({ page,
   await expect(page.getByText('Your sign-in has ended')).toBeVisible({ timeout: 15_000 });
   await other.close();
 });
+
+test('on a phone, sign in, write a page and find it on another device', async ({ browser, browserName }) => {
+  test.skip(browserName === 'firefox', 'Firefox can’t pretend to be a phone');
+  const phone = await browser.newContext({
+    baseURL: 'http://localhost:4180',
+    viewport: { width: 360, height: 740 },
+    screen: { width: 360, height: 740 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await phone.newPage();
+  const ann = await account(page);
+  await page.goto('/');
+  await page.getByLabel('Username').tap();
+  await page.keyboard.type(ann);
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).tap();
+  const bar = page.getByRole('navigation', { name: 'Main' });
+  await bar.getByRole('button', { name: 'New' }).tap({ timeout: 15_000 });
+  await expect(title(page)).toBeFocused();
+  await page.keyboard.type('Shopping');
+  await page.keyboard.press('Enter');
+  await page.getByRole('toolbar', { name: 'Writing' }).getByRole('button', { name: 'Checklist' }).tap();
+  await page.keyboard.type('Oat milk');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+  const other = await context(browser);
+  const desk = await other.newPage();
+  await signIn(desk, ann);
+  await row(desk, 'Shopping').click();
+  await expect(editor(desk).getByRole('listitem')).toContainText('Oat milk');
+  await editor(desk).getByRole('checkbox').check();
+  await expect(editor(page).getByRole('checkbox')).toBeChecked();
+  await other.close();
+  await phone.close();
+});

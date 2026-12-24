@@ -2,6 +2,8 @@
   import { Search } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { placeAt } from '../floating';
+  import { device } from '../touch/device.svelte';
+  import { sheet } from '../touch/sheet';
   import { EMOJI_GROUPS, randomEmoji, searchEmoji } from './emoji';
 
   interface Props {
@@ -18,7 +20,7 @@
 
   onMount(() => {
     placeAt(anchor, panel, 'bottom-start', 6);
-    panel.querySelector('input')?.focus();
+    (device.phone ? panel : panel.querySelector('input'))?.focus();
   });
 
   function onKeydown(e: KeyboardEvent) {
@@ -32,9 +34,9 @@
   }
 </script>
 
-<button class="backdrop" tabindex="-1" aria-label="Close icon picker" onclick={onClose}></button>
+<button class="backdrop menu-shade" tabindex="-1" aria-label="Close icon picker" onclick={onClose}></button>
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="picker" role="dialog" aria-label="Choose an icon" tabindex="-1" bind:this={panel} onkeydown={onKeydown}>
+<div class="picker pull-up" role="dialog" aria-label="Choose an icon" tabindex="-1" use:sheet={onClose} bind:this={panel} onkeydown={onKeydown}>
   <div class="bar">
     <label class="search">
       <Search size={14} />
@@ -152,7 +154,7 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(max(36px, var(--touch-min)), 1fr));
   }
 
   .emoji {

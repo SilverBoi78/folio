@@ -6,6 +6,7 @@
   import Shell from './lib/components/Shell.svelte';
   import SignIn from './lib/components/SignIn.svelte';
   import UpdateBanner from './lib/components/UpdateBanner.svelte';
+  import { device } from './lib/touch/device.svelte';
   import { setUpdates, Updates } from './lib/updates.svelte';
   import { welcome } from './lib/workspace/starter';
   import { Workspace } from './lib/workspace/workspace.svelte';
@@ -119,7 +120,7 @@
     const next = await Workspace.open(folio.open(id));
     if (next.info.kind === 'local' || session?.isNew(id)) {
       try {
-        await welcome(next);
+        await welcome(next, { touch: device.touch, mirror: folio.can.mirror });
       } catch (e) {
         console.error('Folio: the welcome pages could not be added', e);
       }

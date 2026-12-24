@@ -143,7 +143,7 @@
       await navigator.clipboard.writeText(url);
       copied = url;
     } catch {
-      ui.notify('Select the link and press Ctrl+C to copy it.');
+      ui.notify('Folio can’t reach the clipboard. Select the link and copy it yourself.');
     }
   }
 
@@ -217,7 +217,7 @@
             {/if}
           </li>
           {#if removing === p.user.id}
-            <li class="hint">Click again to delete {p.user.name}’s account and the workspaces only they use.</li>
+            <li class="hint">Press again to delete {p.user.name}’s account and the workspaces only they use.</li>
           {/if}
         {/each}
       </ul>

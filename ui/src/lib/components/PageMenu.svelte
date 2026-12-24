@@ -20,6 +20,7 @@
   } from '@lucide/svelte';
   import { onMount, type Component } from 'svelte';
   import { placeAt } from '../floating';
+  import { sheet } from '../touch/sheet';
   import { getAppUi, READ_ONLY_ACTIONS, type PageAction } from '../ui.svelte';
   import { databaseOf } from '../workspace/pages';
   import Keys from './Keys.svelte';
@@ -111,7 +112,7 @@
 
 <button class="menu-backdrop" tabindex="-1" aria-label="Close menu" onclick={close}></button>
 <!-- svelte-ignore a11y_interactive_supports_focus -->
-<div class="menu page-menu" role="menu" aria-label="Page options" bind:this={menu} onkeydown={onKeydown}>
+<div class="menu page-menu" role="menu" aria-label="Page options" use:sheet={close} bind:this={menu} onkeydown={onKeydown}>
   {#each items as item (item.action)}
     <button type="button" role="menuitem" class:danger={item.danger} onclick={() => ui.run(item.action, pageId, anchor)}>
       <item.icon size={15} />{item.label}

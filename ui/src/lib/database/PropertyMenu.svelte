@@ -117,7 +117,7 @@
     onclick={() => {
       if (confirmDelete) run(() => deleteProperty(model.doc, live.id));
       else confirmDelete = true;
-    }}><Trash size={15} />{confirmDelete ? 'Click again to delete it from every row' : 'Delete property'}</button
+    }}><Trash size={15} />{confirmDelete ? 'Delete it from every row?' : 'Delete property'}</button
   >
 </Popover>
 
