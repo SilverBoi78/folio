@@ -47,6 +47,11 @@
     ]
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["folio"]
+      }
+    },
     "updater": {
       "pubkey": "",
       "endpoints": [],

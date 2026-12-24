@@ -8,7 +8,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use folio_core::export::{self, Format};
 use folio_core::hub::WORK_BUDGET;
-use folio_core::{Backlink, DbRow, Query, SearchHit, TagCount, TaskEntry, import};
+use folio_core::{Backlink, DbRow, Query, SearchHit, TagCount, TaskEntry, import, transfer};
 
 use crate::mirror::{Mirror, MirrorError, MirrorStatus};
 use crate::workspaces::{WorkspaceInfo, WorkspaceState};
@@ -534,6 +534,106 @@ pub async fn import_folder<R: Runtime>(
         root_id: report.root,
         skipped: report.skipped,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferRequest {
+    pages: Option<Vec<String>>,
+    with_inner: bool,
+}
+
+impl TransferRequest {
+    fn select(&self) -> transfer::Request<'_> {
+        transfer::Request {
+            pages: self.pages.as_deref(),
+            with_inner: self.with_inner,
+            ..transfer::Request::default()
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferCheck {
+    pages: usize,
+    links_left: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferResult {
+    pages: usize,
+    links_left: usize,
+    images_missing: usize,
+    root_ids: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn check_transfer(
+    workspace_id: String,
+    request: TransferRequest,
+    state: State<'_, AppState>,
+) -> CommandResult<TransferCheck> {
+    let ws = state.workspaces.get(&workspace_id)?;
+    let check = blocking(move || transfer::check(place(&ws), &request.select())).await??;
+    Ok(TransferCheck {
+        pages: check.pages,
+        links_left: check.links_left,
+    })
+}
+
+#[tauri::command]
+pub async fn transfer_pages(
+    workspace_id: String,
+    request: TransferRequest,
+    target_id: String,
+    parent: Option<String>,
+    wrap_in: Option<String>,
+    remove: bool,
+    state: State<'_, AppState>,
+) -> CommandResult<TransferResult> {
+    let from = state.workspaces.get(&workspace_id)?;
+    let to = state.workspaces.get(&target_id)?;
+    to.check_writable()?;
+    if remove {
+        from.check_writable()?;
+        if from.id == to.id {
+            return Err(CommandError::BadRequest(
+                "those pages are already in this workspace".into(),
+            ));
+        }
+    }
+    let attachments = state.attachments.clone();
+    blocking(move || {
+        let request = transfer::Request {
+            parent: parent.as_deref(),
+            wrap_in: wrap_in.as_deref(),
+            ..request.select()
+        };
+        let copied = transfer::copy(place(&from), place(&to), &request)?;
+        if remove {
+            transfer::trash_originals(place(&from), &copied)?;
+        }
+        Ok(TransferResult {
+            pages: copied.pages,
+            links_left: copied.links_left,
+            images_missing: copied
+                .images
+                .iter()
+                .filter(|id| !matches!(attachments.mime(id), Ok(Some(_))))
+                .count(),
+            root_ids: copied.roots,
+        })
+    })
+    .await?
+}
+
+fn place(ws: &WorkspaceState) -> transfer::Place<'_> {
+    transfer::Place {
+        hub: &ws.hub,
+        workspace: &ws.id,
+    }
 }
 
 #[tauri::command]

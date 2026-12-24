@@ -11,8 +11,10 @@ import type {
   Backend,
   Backlink,
   CreatedInvite,
+  CreatedLink,
   DbQuery,
   DbRow,
+  Device,
   ExportFormat,
   ExportResult,
   Folio,
@@ -21,12 +23,17 @@ import type {
   Member,
   MirrorStatus,
   NewAccount,
+  Person,
   Role,
   SearchHit,
   ServerCheck,
   SyncStatus,
   TagCount,
   TaskEntry,
+  TransferCheck,
+  TransferResult,
+  TransferSelection,
+  TransferTarget,
   UpdateInfo,
   UpdateProgress,
   User,
@@ -138,6 +145,74 @@ export class TauriFolio implements Folio {
   async createInvite(workspaceId: string, role: Role): Promise<CreatedInvite> {
     const invite = await invoke<{ url: string; role: Role | null; expires_at: number }>('create_invite', { workspaceId, role });
     return { url: invite.url, role: invite.role, expiresAt: invite.expires_at };
+  }
+
+  takeOpenedLink(): Promise<string | null> {
+    return invoke<string | null>('take_opened_link');
+  }
+
+  onLinkOpened(listener: () => void): () => void {
+    return subscribe('link-opened', () => listener());
+  }
+
+  checkTransfer(workspaceId: string, selection: TransferSelection): Promise<TransferCheck> {
+    return invoke<TransferCheck>('check_transfer', { workspaceId, request: selection });
+  }
+
+  transferPages(workspaceId: string, selection: TransferSelection, target: TransferTarget): Promise<TransferResult> {
+    return invoke<TransferResult>('transfer_pages', {
+      workspaceId,
+      request: selection,
+      targetId: target.workspaceId,
+      parent: target.parent,
+      wrapIn: target.wrapIn,
+      remove: target.remove,
+    });
+  }
+
+  async devices(accountId: string): Promise<Device[]> {
+    const list = await invoke<{ id: string; name: string | null; created_at: number; last_seen_at: number; current: boolean }[]>(
+      'devices',
+      { accountId },
+    );
+    return list.map((d) => ({ id: d.id, name: d.name, createdAt: d.created_at, lastSeenAt: d.last_seen_at, current: d.current }));
+  }
+
+  async signOutDevice(accountId: string, deviceId: string): Promise<void> {
+    await invoke('sign_out_device', { accountId, deviceId });
+  }
+
+  createDeviceLink(accountId: string): Promise<CreatedLink> {
+    return createLink('create_device_link', { accountId });
+  }
+
+  async changePassword(accountId: string, current: string, password: string): Promise<void> {
+    await invoke('change_password', { accountId, current, password });
+  }
+
+  async deleteAccount(accountId: string, password: string): Promise<void> {
+    await invoke('delete_account', { accountId, password });
+  }
+
+  async people(accountId: string): Promise<Person[]> {
+    const list = await invoke<{ user: User; admin: boolean; created_at: number; last_seen_at: number | null }[]>('people', { accountId });
+    return list.map((p) => ({ user: p.user, admin: p.admin, createdAt: p.created_at, lastSeenAt: p.last_seen_at }));
+  }
+
+  invitePerson(accountId: string): Promise<CreatedLink> {
+    return createLink('invite_person', { accountId });
+  }
+
+  createResetLink(accountId: string, userId: string): Promise<CreatedLink> {
+    return createLink('create_reset_link', { accountId, userId });
+  }
+
+  async setAdmin(accountId: string, userId: string, admin: boolean): Promise<void> {
+    await invoke('set_admin', { accountId, userId, admin });
+  }
+
+  async removePerson(accountId: string, userId: string): Promise<void> {
+    await invoke('remove_person', { accountId, userId });
   }
 
   async setWindowTheme(theme: 'dark' | 'light'): Promise<void> {
@@ -305,6 +380,11 @@ export class TauriBackend implements Backend {
   #args(args: Record<string, unknown> = {}): Record<string, unknown> {
     return { workspaceId: this.workspaceId, ...args };
   }
+}
+
+async function createLink(command: string, args: Record<string, string>): Promise<CreatedLink> {
+  const link = await invoke<{ url: string; expires_at: number }>(command, args);
+  return { url: link.url, expiresAt: link.expires_at };
 }
 
 function subscribe<T>(event: string, listener: (payload: T) => void): () => void {

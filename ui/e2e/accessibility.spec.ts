@@ -100,8 +100,21 @@ test('the server, sign-in and share dialogs pass an accessibility audit', async 
   await signIn.getByRole('button', { name: 'Sign in' }).click();
   const done = page.getByRole('dialog', { name: "You're signed in" });
   await expectNoViolations(page, 'signed in');
-  await done.getByRole('button', { name: 'Team notes' }).click();
-  await expect(done).toBeHidden();
+  await done.getByRole('button', { name: 'Choose what to bring' }).click();
+  const transfer = page.getByRole('dialog', { name: 'Copy or move pages' });
+  await transfer.getByRole('radio', { name: 'Let me choose' }).click();
+  await transfer.getByRole('checkbox', { name: 'Templates' }).check();
+  await expectNoViolations(page, 'copy or move pages');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+,');
+  await page.getByRole('button', { name: 'Manage…' }).click();
+  await page.getByRole('button', { name: 'Add a device' }).click();
+  await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible();
+  await expectNoViolations(page, 'account');
+  await page.keyboard.press('Escape');
+  await sidebar(page).getByRole('button', { name: /Switch workspace/ }).click();
+  await page.getByRole('dialog', { name: 'Workspaces' }).getByRole('button', { name: /Team notes/ }).click();
+  await expect(sidebar(page).getByRole('button', { name: /Switch workspace/ })).toContainText('Team notes');
 
   await addPeer(page);
   await page.getByRole('button', { name: /^(New page|Create your first page)$/ }).first().click();

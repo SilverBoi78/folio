@@ -1,6 +1,8 @@
 mod accounts;
 mod commands;
+mod links;
 mod mirror;
+mod people;
 mod updates;
 mod workspaces;
 
@@ -18,6 +20,7 @@ use serde::Serialize;
 use tauri::http::{Response, StatusCode, header};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime};
+use tauri_plugin_deep_link::DeepLinkExt;
 
 use accounts::{Accounts, Keychain, TokenStore};
 use workspaces::{Kind, Registry, SharedMeta, WorkspaceState, Workspaces};
@@ -133,12 +136,26 @@ impl AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = with_commands(Builder::default())
+    let mut builder = with_commands(Builder::default());
+    if std::env::var_os(DATA_DIR_VAR).is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            links::show_window(app);
+        }));
+    }
+    let app = builder
+        .plugin(tauri_plugin_deep_link::init())
+        .manage(links::OpenedLink::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .setup(|app| {
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                links::receive(app.handle(), &urls);
+            }
+            let handle = app.handle().clone();
+            app.deep_link()
+                .on_open_url(move |event| links::receive(&handle, &event.urls()));
             let data_dir = match std::env::var_os(DATA_DIR_VAR) {
                 Some(dir) => PathBuf::from(dir),
                 None => app.path().app_data_dir()?,
@@ -294,7 +311,20 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::export_page,
             commands::export_workspace,
             commands::import_folder,
+            commands::check_transfer,
+            commands::transfer_pages,
             commands::print_page,
+            links::take_opened_link,
+            people::devices,
+            people::sign_out_device,
+            people::create_device_link,
+            people::change_password,
+            people::delete_account,
+            people::people,
+            people::invite_person,
+            people::create_reset_link,
+            people::set_admin,
+            people::remove_person,
             accounts::workspaces,
             accounts::accounts,
             accounts::check_server,
@@ -1212,6 +1242,225 @@ mod tests {
             serde_json::json!([])
         );
         assert!(state.tokens.get(&account_id).unwrap().is_none());
+    }
+
+    fn page_uuid(n: usize) -> String {
+        format!("0199a0c4-0000-7000-8000-{n:012}")
+    }
+
+    #[test]
+    fn my_notes_move_to_a_server_and_come_back() {
+        const PAGES: usize = 1_000;
+        let TestApp { app, window, _dir } = app();
+        let state = app.state::<AppState>();
+        let server = live_server();
+        let hash = folio_server::accounts::hash_password("correct horse").unwrap();
+        server.user("ann", &hash);
+        let account = json(
+            &window,
+            "sign_in",
+            serde_json::json!({ "address": server.url, "username": "ann", "password": "correct horse" }),
+        );
+        let account_id = account["id"].as_str().unwrap().to_owned();
+        let shared = json(
+            &window,
+            "create_shared_workspace",
+            serde_json::json!({ "accountId": account_id, "name": "Everywhere" }),
+        );
+        let shared = shared.as_str().unwrap().to_owned();
+
+        let local = state.workspaces.get(&state.local_id).unwrap();
+        let ids: Vec<String> = (0..PAGES).map(page_uuid).collect();
+        let titles: Vec<String> = (0..PAGES).map(|n| format!("Page {n}")).collect();
+        let pages: Vec<(&str, &str)> = ids
+            .iter()
+            .zip(&titles)
+            .map(|(id, title)| (id.as_str(), title.as_str()))
+            .collect();
+        {
+            let mut hub = lock(&local.hub);
+            hub.apply_update(&state.local_id, &meta_update(&pages), None)
+                .unwrap();
+            for (n, id) in ids.iter().enumerate() {
+                let link = ids.get(n + 1).map(String::as_str);
+                hub.apply_update(id, &page_update(&format!("Words {n}"), link), None)
+                    .unwrap();
+            }
+        }
+
+        let started = std::time::Instant::now();
+        let moved = json(
+            &window,
+            "transfer_pages",
+            serde_json::json!({
+                "workspaceId": state.local_id,
+                "request": { "pages": null, "withInner": true },
+                "targetId": shared,
+                "parent": null,
+                "wrapIn": null,
+                "remove": true,
+            }),
+        );
+        eprintln!("moved {PAGES} pages in {:?}", started.elapsed());
+        assert_eq!(moved["pages"], PAGES);
+        assert_eq!(moved["linksLeft"], 0);
+        wait_until("every page is on the server", || {
+            state
+                .workspaces
+                .find(&shared)
+                .and_then(|w| w.meta().status)
+                .is_some_and(|s| s.state == folio_sync::State::Synced)
+                && server.stored_titles(&shared).len() == PAGES
+        });
+        let stored: i64 = server
+            .state
+            .db
+            .with(|c| {
+                c.query_row(
+                    "SELECT COUNT(DISTINCT doc_id) FROM (SELECT doc_id FROM docs WHERE workspace_id = ?1
+                     UNION SELECT doc_id FROM doc_updates WHERE workspace_id = ?1)",
+                    [&shared],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(stored as usize, PAGES + 1, "each page and the page list");
+        let left =
+            folio_core::export::load_entries(lock(&local.hub).store(), &state.local_id).unwrap();
+        assert!(left.iter().all(|e| e.trashed_at.is_some()));
+
+        let target = state.workspaces.get(&shared).unwrap();
+        let there = folio_core::export::load_entries(lock(&target.hub).store(), &shared).unwrap();
+        let first = there.iter().find(|e| e.title == "Page 0").unwrap();
+        let back = json(
+            &window,
+            "transfer_pages",
+            serde_json::json!({
+                "workspaceId": shared,
+                "request": { "pages": [first.id], "withInner": false },
+                "targetId": state.local_id,
+                "parent": null,
+                "wrapIn": null,
+                "remove": false,
+            }),
+        );
+        assert_eq!(back["pages"], 1);
+        assert_eq!(back["linksLeft"], 1);
+
+        json(
+            &window,
+            "sign_out",
+            serde_json::json!({ "accountId": account_id }),
+        );
+        let id = back["rootIds"][0].as_str().unwrap();
+        let doc = lock(&local.hub).store().load(id).unwrap();
+        let text = folio_core::extract::page_content(&doc).unwrap().body;
+        assert!(
+            text.contains("Words 0") && text.contains("Page 1"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn accounts_can_be_managed_from_the_app() {
+        let first = app();
+        let window = &first.window;
+        let server = live_server();
+        let hash = folio_server::accounts::hash_password("correct horse").unwrap();
+        let ann = server.user("ann", &hash);
+        let bea = server.user("bea", &hash);
+        server
+            .state
+            .db
+            .with(|c| folio_server::people::set_admin(c, "ann", true))
+            .unwrap();
+        let account = json(
+            window,
+            "sign_in",
+            serde_json::json!({ "address": server.url, "username": "ann", "password": "correct horse" }),
+        );
+        assert_eq!(account["admin"], true);
+        let id = account["id"].as_str().unwrap();
+        let of = |extra: serde_json::Value| {
+            let mut args = serde_json::json!({ "accountId": id });
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            args
+        };
+
+        let devices = json(window, "devices", of(serde_json::json!({})));
+        assert_eq!(devices[0]["current"], true);
+        let people = json(window, "people", of(serde_json::json!({})));
+        assert_eq!(people.as_array().unwrap().len(), 2);
+
+        let link = json(
+            window,
+            "create_reset_link",
+            of(serde_json::json!({ "userId": bea })),
+        );
+        let link = link["url"].as_str().unwrap();
+        let details = json(
+            window,
+            "invite_details",
+            serde_json::json!({ "link": link }),
+        );
+        assert_eq!(details["kind"], "reset");
+        assert_eq!(details["user"]["username"], "bea");
+        let accepted = json(
+            window,
+            "accept_invite",
+            serde_json::json!({ "link": link, "password": "beas new one" }),
+        );
+        assert_ne!(accepted["accountId"], id);
+
+        let device = json(window, "create_device_link", of(serde_json::json!({})));
+        let other = app();
+        let link = device["url"].as_str().unwrap();
+        json(
+            &other.window,
+            "accept_invite",
+            serde_json::json!({ "link": link }),
+        );
+        let there = json(&other.window, "accounts", serde_json::json!({}));
+        assert_eq!(there[0]["user"]["username"], "ann");
+        assert_eq!(there[0]["admin"], true);
+
+        json(
+            window,
+            "change_password",
+            of(serde_json::json!({ "current": "correct horse", "password": "anns new one" })),
+        );
+        wait_until("the other device is signed out", || {
+            json(&other.window, "accounts", serde_json::json!({}))[0]["status"]["state"]
+                == "signed-out"
+        });
+        let wrong = invoke(
+            window,
+            "delete_account",
+            InvokeBody::Json(of(serde_json::json!({ "password": "correct horse" }))),
+            HeaderMap::new(),
+        )
+        .unwrap_err();
+        assert!(wrong.as_str().unwrap().contains("password"), "{wrong}");
+        json(
+            window,
+            "set_admin",
+            of(serde_json::json!({ "userId": bea, "admin": true })),
+        );
+        json(
+            window,
+            "delete_account",
+            of(serde_json::json!({ "password": "anns new one" })),
+        );
+        let left = json(window, "accounts", serde_json::json!({}));
+        assert!(left.as_array().unwrap().iter().all(|a| a["id"] != id));
+        let gone = server
+            .state
+            .db
+            .with(|c| folio_server::accounts::get_user(c, &ann))
+            .unwrap();
+        assert!(gone.is_none());
     }
 
     fn app_with_updater(updater: serde_json::Value) -> App<MockRuntime> {

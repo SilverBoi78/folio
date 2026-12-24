@@ -353,10 +353,20 @@ function workspaceCommands({ ui }: CommandContext): Command[] {
       id: 'join-invite',
       group,
       icon: Link2,
-      title: 'Join with an invite link…',
-      keywords: ['invite', 'accept', 'link', 'team', 'shared'],
+      title: 'Use an invite or sign-in link…',
+      keywords: ['join', 'accept', 'device', 'password', 'reset', 'team', 'shared'],
       run: () => {
         ui.dialog = { kind: 'invite' };
+      },
+    },
+    {
+      id: 'transfer',
+      group,
+      icon: ArrowLeftRight,
+      title: 'Copy or move pages to another workspace…',
+      keywords: ['import', 'transfer', 'upload', 'server', 'bring', 'offline', 'duplicate'],
+      run: () => {
+        ui.dialog = { kind: 'transfer' };
       },
     },
     {

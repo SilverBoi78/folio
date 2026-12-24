@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use folio_core::transfer::{self, Place};
 use folio_core::{AttachmentStore, DocHub, DocStore, extract};
 use folio_protocol::api::{Me, Role};
 use folio_server::{AppState, Config, State as ServerState, accounts, auth, workspaces};
@@ -511,6 +512,100 @@ async fn edits_made_before_the_app_starts_upload_when_it_connects() {
     a.reconnect(&server, &ann_token);
     until("the server has the page", || {
         server.stored_text(&ws, "p") == "kept on this device"
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn moving_notes_to_a_server_survives_being_cut_off_halfway() {
+    const PAGES: usize = 1_500;
+    let mut server = Server::start().await;
+    let (ann, ann_token) = server.user("ann");
+    let ws = server.workspace(&ann, &[]);
+    let mut a = Device::connect(&server, &ann_token);
+    let shared = a.wait_for_workspace(&ws).await;
+
+    let notes = Mutex::new(DocHub::new(DocStore::open_in_memory().unwrap()));
+    let meta = Doc::new();
+    let pages = meta.get_or_insert_map("pages");
+    for n in 0..PAGES {
+        let id = format!("note-{n}");
+        pages.insert(
+            &mut meta.transact_mut(),
+            id.as_str(),
+            MapPrelim::from([
+                ("title", Any::from(format!("Note {n}"))),
+                ("order", Any::from("a0")),
+                ("kind", Any::from("page")),
+            ]),
+        );
+        let doc = Doc::new();
+        let text = doc.get_or_insert_text("content");
+        text.insert(&mut doc.transact_mut(), 0, &format!("words {n}"));
+        let update = doc
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default());
+        notes
+            .lock()
+            .unwrap()
+            .apply_update(&id, &update, None)
+            .unwrap();
+    }
+    let update = meta
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
+    notes
+        .lock()
+        .unwrap()
+        .apply_update("mine", &update, None)
+        .unwrap();
+
+    let from = Place {
+        hub: &notes,
+        workspace: "mine",
+    };
+    let to = Place {
+        hub: &shared,
+        workspace: &ws,
+    };
+    let copied = transfer::copy(from, to, &transfer::Request::default()).unwrap();
+    assert_eq!(copied.pages, PAGES);
+    transfer::trash_originals(from, &copied).unwrap();
+
+    let stored = |server: &Server| -> usize {
+        server
+            .state
+            .db
+            .with(|c| {
+                c.query_row(
+                    "SELECT COUNT(*) FROM (SELECT doc_id FROM docs WHERE workspace_id = ?1
+                     UNION SELECT doc_id FROM doc_updates WHERE workspace_id = ?1)",
+                    [&ws],
+                    |r| r.get::<_, i64>(0),
+                )
+            })
+            .unwrap() as usize
+    };
+    until("some pages have arrived", || stored(&server) > 20).await;
+    server.pause().await;
+    let halfway = stored(&server);
+    assert!(halfway < PAGES, "the upload was still going: {halfway}");
+    a.engine.stop();
+    server.resume().await;
+    a.reconnect(&server, &ann_token);
+    until("the rest arrives", || {
+        stored(&server) == PAGES + 1 && a.status(&ws) == Some(State::Synced)
+    })
+    .await;
+
+    let b = Device::connect(&server, &ann_token);
+    b.wait_for_workspace(&ws).await;
+    until("another device has every page once", || {
+        let tree = b.tree(&ws);
+        tree.len() == PAGES
+            && tree
+                .iter()
+                .all(|(id, title, _)| b.text(&ws, id) == title.replace("Note", "words"))
     })
     .await;
 }

@@ -214,12 +214,18 @@ pub async fn logout(
 
 pub async fn me(Extract(state): Extract<AppState>, session: Session) -> Result<Json<Me>, ApiError> {
     let user_id = session.user.id.clone();
-    let workspaces = state
+    let (admin, workspaces) = state
         .db
-        .call(move |c| workspaces_of(c, &user_id).map_err(Error::from))
+        .call(move |c| {
+            Ok::<_, Error>((
+                crate::people::is_admin(c, &user_id)?,
+                workspaces_of(c, &user_id)?,
+            ))
+        })
         .await?;
     Ok(Json(Me {
         user: session.user,
+        admin,
         workspaces,
     }))
 }
@@ -272,7 +278,7 @@ impl crate::State {
         })
     }
 
-    fn check_throttle(&self, username: &str) -> Result<(), ApiError> {
+    pub(crate) fn check_throttle(&self, username: &str) -> Result<(), ApiError> {
         let failures = self
             .login_failures
             .lock()
@@ -289,7 +295,7 @@ impl crate::State {
         }
     }
 
-    fn record_failure(&self, username: &str) {
+    pub(crate) fn record_failure(&self, username: &str) {
         let mut failures = self
             .login_failures
             .lock()
@@ -301,7 +307,7 @@ impl crate::State {
         entry.0 += 1;
     }
 
-    fn clear_failures(&self, username: &str) {
+    pub(crate) fn clear_failures(&self, username: &str) {
         let mut failures = self
             .login_failures
             .lock()

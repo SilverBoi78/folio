@@ -123,13 +123,14 @@ the others.
   on your own network gives you an address ending in `#pin=` and a long code: paste all of it. The
   code is the fingerprint of the server's own certificate, so Folio knows it's talking to that
   computer and nothing in between.
-- **Join a workspace:** open the invite link you were sent, or paste it into **Join with an invite
-  link** in the same menu.
+- **Use a link:** open the link you were sent and click **Open in Folio**, or paste it into **Use a
+  link** in the same menu. Invites, sign-in links for a new device and new-password links all work
+  this way.
 - **Make a shared workspace:** **New shared workspace** in the same menu.
 - **Invite people:** **Share** at the top right. Owners choose whether each person can edit or only
   view, and can remove people.
 
-Your own notes, under **My Notes**, never leave your computer. Each shared workspace is kept separate:
+**My Notes** stays on your computer until you copy or move pages out of it. Each shared workspace is kept separate:
 pages, search, tags and tasks don't mix between workspaces.
 
 When someone else is on the same page, you see their cursor with their name, and their initials at
@@ -138,6 +139,38 @@ the top of the page. The sidebar lists who's here right now.
 **Working offline:** keep writing. Folio saves everything on your computer, and sends your changes when
 the connection comes back. If two people changed the same page in the meantime, both sets of changes
 are kept. The cloud icon under the workspace name says whether everything has reached the server.
+
+## Moving notes around
+
+**Copy or move pages**, in the workspace menu, works between any two workspaces: from My Notes to a
+server, from a server back to My Notes, or from one server to another. For a single page, use **Copy or
+move to…** in its **⋯** menu. Folio also offers it right after you add a server.
+
+- Take everything, or pick pages from a list. A page can bring the pages inside it.
+- Put them at the top level, inside a page, or in a new workspace.
+- **Copy** leaves the originals alone; the copies change separately from then on. **Move** puts the
+  originals in the trash, so you can still get them back.
+- Links between pages that go together keep working. Links to pages you leave behind become plain
+  text. Folio says how many before you start.
+- Images, tasks, due dates and databases go along.
+
+You can do this offline. The pages are saved on your computer first and reach the server when there's a
+connection, even if Folio is closed in between.
+
+## Your devices and account
+
+**Settings › Servers and accounts › Manage…** shows everything about your account on a server:
+
+- **Add a device** makes a link and a QR code that sign in another device as you, without typing a
+  password. It works once and lasts 10 minutes. Anyone who has it can sign in as you, so don't share it.
+- **Your devices** lists where you're signed in. Sign out one you lost or no longer use.
+- **Change password** signs out your other devices.
+- **Delete account** removes your account and the workspaces only you use. If other people depend on
+  a workspace you own, make one of them an owner first.
+- **People on this server** is there if you run the server: invite someone, make a new-password link
+  for someone who forgot theirs, remove people, and choose who else can manage the server.
+
+**Forgot your password?** Ask whoever runs the server for a new-password link.
 
 ## Your files
 

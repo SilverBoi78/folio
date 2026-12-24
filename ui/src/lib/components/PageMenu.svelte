@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     ArrowDown,
+    ArrowLeftRight,
     ArrowUp,
     AppWindow,
     Database,
@@ -73,6 +74,7 @@
     } else if (kind === 'page' && !databaseOf(ui.workspace.byId, pageId) && ui.workspace.journalId !== pageId) {
       list.push({ action: 'make-template', label: 'Use as template', icon: LayoutTemplate });
     }
+    if (ui.folio) list.push({ action: 'transfer', label: 'Copy or move to…', icon: ArrowLeftRight });
     list.push(
       { action: 'export-markdown', label: 'Export as Markdown', icon: FileDown },
       { action: 'export-html', label: 'Export as HTML', icon: FileCode },

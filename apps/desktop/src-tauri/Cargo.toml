@@ -23,8 +23,10 @@ keyring = "4"
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
+tauri-plugin-deep-link = "2"
 tauri-plugin-dialog.workspace = true
 tauri-plugin-opener.workspace = true
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-updater = "2"
 thiserror.workspace = true
 tokio = { version = "1", features = ["net", "time"] }

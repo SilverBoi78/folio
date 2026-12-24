@@ -7,7 +7,10 @@ use rusqlite_migration::{M, Migrations};
 
 use crate::{Error, Result};
 
-const MIGRATION_LIST: &[M<'static>] = &[M::up(include_str!("../migrations/0001_server.sql"))];
+const MIGRATION_LIST: &[M<'static>] = &[
+    M::up(include_str!("../migrations/0001_server.sql")),
+    M::up(include_str!("../migrations/0002_people.sql")),
+];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_LIST);
 
 #[derive(Clone)]

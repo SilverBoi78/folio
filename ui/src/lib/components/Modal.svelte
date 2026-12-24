@@ -8,20 +8,25 @@
     onClose: () => void;
     children: Snippet;
     size?: 'small' | 'medium' | 'large';
+    step?: string;
   }
 
-  let { title, onClose, children, size = 'small' }: Props = $props();
+  let { title, onClose, children, size = 'small', step = '' }: Props = $props();
   let panel: HTMLElement;
   const titleId = `modal-${Math.random().toString(36).slice(2)}`;
   let returnFocus: HTMLElement | null = null;
 
   onMount(() => {
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    void tick().then(() => {
-      const first = panel.querySelector<HTMLElement>('input:not([disabled]), select, textarea, [data-autofocus]');
-      (first ?? panel).focus();
-    });
     return () => returnFocus?.focus?.();
+  });
+
+  $effect(() => {
+    void step;
+    void tick().then(() => {
+      const first = panel?.querySelector<HTMLElement>('input:not([disabled]), select, textarea, [data-autofocus]');
+      (first ?? panel)?.focus();
+    });
   });
 
   function onKeydown(e: KeyboardEvent) {
@@ -32,7 +37,20 @@
     }
     trapTab(panel, e);
   }
+
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (panel.contains(document.activeElement)) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      panel.focus();
+    }
+  }
 </script>
+
+<svelte:window onkeydown={onWindowKeydown} />
 
 <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
   <div

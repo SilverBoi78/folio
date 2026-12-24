@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use folio_protocol::api::Role;
 use folio_protocol::{API_PREFIX, PROTOCOL_VERSION};
 use folio_server::config::CONFIG_FILE;
-use folio_server::{Config, Db, State, accounts, backup, invites, workspaces};
+use folio_server::{Config, Db, State, accounts, backup, invites, people, workspaces};
 
 #[derive(Parser)]
 #[command(
@@ -75,6 +75,12 @@ enum UserCommand {
     },
     #[command(about = "List accounts")]
     List,
+    #[command(about = "Let an account manage the server's people from the app")]
+    Admin {
+        username: String,
+        #[arg(long, help = "Take it away instead")]
+        remove: bool,
+    },
     #[command(about = "Set a new password and sign the account out everywhere")]
     Passwd {
         username: String,
@@ -239,6 +245,19 @@ fn user(data: &Path, command: UserCommand) -> anyhow::Result<()> {
                 .with(|c| accounts::insert_user(c, &username, &name, &hash))
                 .map_err(api)?;
             println!("Added {} ({})", user.username, user.name);
+            if db.with(|c| people::make_first_admin(c, &user.id))? {
+                println!("This account can manage the server's people from Folio's settings.");
+            }
+        }
+        UserCommand::Admin { username, remove } => {
+            let username = username.trim().to_lowercase();
+            if !db.with(|c| people::set_admin(c, &username, !remove))? {
+                bail!("there's no account called {username}");
+            }
+            println!(
+                "{username} {} manage the server's people.",
+                if remove { "can no longer" } else { "can now" }
+            );
         }
         UserCommand::List => {
             let users = db.with(|c| accounts::list_users(c))?;

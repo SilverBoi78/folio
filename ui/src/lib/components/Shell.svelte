@@ -9,6 +9,7 @@
   import type { Workspace } from '../workspace/workspace.svelte';
   import AccountDialog from './AccountDialog.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
+  import ManageAccountDialog from './ManageAccountDialog.svelte';
   import ShareDialog from './ShareDialog.svelte';
   import ShortcutsDialog from './ShortcutsDialog.svelte';
   import PageMenu from './PageMenu.svelte';
@@ -21,6 +22,7 @@
   import TabStrip from './TabStrip.svelte';
   import TasksView from './TasksView.svelte';
   import TopBar from './TopBar.svelte';
+  import TransferDialog from './TransferDialog.svelte';
   import TrashPanel from './TrashPanel.svelte';
 
   interface Props {
@@ -30,8 +32,10 @@
     workspace: Workspace;
     workspaces?: WorkspaceInfo[];
     notice?: string | null;
+    link?: string | null;
     onSwitch?: (id: string) => Promise<void>;
     onNoticeShown?: () => void;
+    onLinkShown?: () => void;
   }
 
   let {
@@ -41,8 +45,10 @@
     workspace,
     workspaces = [],
     notice = null,
+    link = null,
     onSwitch = async () => {},
     onNoticeShown = () => {},
+    onLinkShown = () => {},
   }: Props = $props();
   // svelte-ignore state_referenced_locally
   const ui = new AppUi(workspace, {
@@ -51,6 +57,7 @@
     switchTo: (id) => onSwitch(id),
   });
   setAppUi(ui);
+  ui.flushPage = async () => pageDoc?.flush();
 
   const NARROW_QUERY = '(max-width: 760px)';
   const SIDEBAR_KEY = 'folio.sidebar';
@@ -125,6 +132,13 @@
     if (notice) {
       ui.notify(notice);
       onNoticeShown();
+    }
+  });
+
+  $effect(() => {
+    if (link) {
+      ui.dialog = { kind: 'invite', link };
+      onLinkShown();
     }
   });
 
@@ -366,8 +380,14 @@
   {/if}
   {#if ui.dialog && ui.dialog.kind === 'share'}
     <ShareDialog onClose={() => (ui.dialog = null)} />
+  {:else if ui.dialog && ui.dialog.kind === 'transfer'}
+    <TransferDialog dialog={ui.dialog} onClose={() => (ui.dialog = null)} />
+  {:else if ui.dialog && ui.dialog.kind === 'account'}
+    <ManageAccountDialog account={ui.dialog.account} onClose={() => (ui.dialog = null)} />
   {:else if ui.dialog}
-    <AccountDialog dialog={ui.dialog} onClose={() => (ui.dialog = null)} />
+    {#key ui.dialog}
+      <AccountDialog dialog={ui.dialog} onClose={() => (ui.dialog = null)} />
+    {/key}
   {/if}
   {#if trashAnchor}
     <TrashPanel anchor={trashAnchor} onClose={() => (trashAnchor = null)} />

@@ -128,6 +128,7 @@ Exec=$APP %U
 Icon=$icon
 Terminal=false
 Categories=Office;
+MimeType=x-scheme-handler/folio;
 StartupWMClass=Folio
 EOF
 if command -v update-desktop-database >/dev/null 2>&1; then

@@ -30,6 +30,12 @@ pub enum Error {
 
     #[error("invalid attachment id")]
     InvalidAttachmentId,
+
+    #[error("there are no pages to copy")]
+    NothingToCopy,
+
+    #[error("the page you chose to put them in isn't there anymore")]
+    NoSuchPlace,
 }
 
 impl Error {

@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use folio_protocol::api::{
-    AcceptInvite, AcceptedInvite, ApiError, CreatedInvite, InviteInfo, InviteSummary, LoginRequest,
-    Me, Member, NewInvite, Role, ServerInfo, SessionResponse, SetRole, SignupRequest, Workspace,
-    WorkspaceName, WorkspaceSummary,
+    AcceptInvite, AcceptedInvite, ApiError, ChangePassword, ConfirmPassword, CreatedInvite,
+    CreatedLink, Device, InviteInfo, InviteSummary, LoginRequest, Me, Member, NewInvite, Person,
+    Role, ServerInfo, SessionResponse, SetAdmin, SetRole, SignupRequest, Workspace, WorkspaceName,
+    WorkspaceSummary,
 };
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
@@ -118,6 +119,63 @@ impl Client {
 
     pub async fn me(&self) -> Result<Me> {
         self.json(Method::GET, "/me", None::<&()>).await
+    }
+
+    pub async fn devices(&self) -> Result<Vec<Device>> {
+        self.json(Method::GET, "/me/devices", None::<&()>).await
+    }
+
+    pub async fn sign_out_device(&self, id: &str) -> Result<()> {
+        self.empty(Method::DELETE, &format!("/me/devices/{id}"), None::<&()>)
+            .await
+    }
+
+    pub async fn create_device_link(&self) -> Result<CreatedLink> {
+        self.json(Method::POST, "/me/device-link", None::<&()>)
+            .await
+    }
+
+    pub async fn change_password(&self, current: &str, password: &str) -> Result<()> {
+        let body = ChangePassword {
+            current: current.to_owned(),
+            password: password.to_owned(),
+        };
+        self.empty(Method::POST, "/me/password", Some(&body)).await
+    }
+
+    pub async fn delete_account(&self, password: &str) -> Result<()> {
+        let body = ConfirmPassword {
+            password: password.to_owned(),
+        };
+        self.empty(Method::DELETE, "/me", Some(&body)).await
+    }
+
+    pub async fn people(&self) -> Result<Vec<Person>> {
+        self.json(Method::GET, "/people", None::<&()>).await
+    }
+
+    pub async fn invite_person(&self) -> Result<CreatedInvite> {
+        self.json(Method::POST, "/people/invites", None::<&()>)
+            .await
+    }
+
+    pub async fn create_reset_link(&self, user: &str) -> Result<CreatedLink> {
+        self.json(Method::POST, &format!("/people/{user}/reset"), None::<&()>)
+            .await
+    }
+
+    pub async fn set_admin(&self, user: &str, admin: bool) -> Result<()> {
+        self.empty(
+            Method::PATCH,
+            &format!("/people/{user}"),
+            Some(&SetAdmin { admin }),
+        )
+        .await
+    }
+
+    pub async fn remove_person(&self, user: &str) -> Result<()> {
+        self.empty(Method::DELETE, &format!("/people/{user}"), None::<&()>)
+            .await
     }
 
     pub async fn create_workspace(&self, name: &str) -> Result<WorkspaceSummary> {

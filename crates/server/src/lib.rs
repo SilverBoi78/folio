@@ -8,6 +8,7 @@ pub mod docs;
 mod error;
 pub mod invites;
 pub mod lan;
+pub mod people;
 pub mod sync;
 pub mod tls;
 pub mod workspaces;
@@ -110,7 +111,33 @@ pub fn router(state: AppState) -> Router {
         .route(&format!("{API}/signup"), post(auth::signup))
         .route(&format!("{API}/login"), post(auth::login))
         .route(&format!("{API}/logout"), post(auth::logout))
-        .route(&format!("{API}/me"), get(auth::me))
+        .route(
+            &format!("{API}/me"),
+            get(auth::me).delete(people::delete_me),
+        )
+        .route(&format!("{API}/me/password"), post(people::change_password))
+        .route(
+            &format!("{API}/me/device-link"),
+            post(people::create_device_link),
+        )
+        .route(&format!("{API}/me/devices"), get(people::list_devices))
+        .route(
+            &format!("{API}/me/devices/{{id}}"),
+            delete(people::sign_out_device),
+        )
+        .route(&format!("{API}/people"), get(people::list_people))
+        .route(
+            &format!("{API}/people/invites"),
+            post(people::invite_person),
+        )
+        .route(
+            &format!("{API}/people/{{id}}"),
+            patch(people::change_person).delete(people::remove_person),
+        )
+        .route(
+            &format!("{API}/people/{{id}}/reset"),
+            post(people::create_reset_link),
+        )
         .route(
             &format!("{API}/workspaces"),
             post(workspaces::create_workspace),

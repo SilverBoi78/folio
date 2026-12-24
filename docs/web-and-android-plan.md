@@ -1,6 +1,6 @@
 # Folio on the web and on Android: Build Plan
 
-*Written 2026-12-24. Status: agreed, nothing here is built yet. It continues the phases in
+*Written 2026-12-24. Status: Phase 11 is built. The rest isn't started. It continues the phases in
 [PLAN.md](../PLAN.md), which ends at Phase 10.*
 
 ## The goal
@@ -52,7 +52,7 @@ a certificate. The Android app can use pins like the desktop app does.
 | Accounts on the web | One server and one account per address | It is that server's web app. The desktop and Android apps still handle several servers |
 | Android app | The same Tauri app, with desktop-only parts switched off | No second codebase |
 | Moving notes | Copy or move anything, in any direction: a page, a page with everything inside it, or a whole workspace, between this device and any server | People start offline and add a server later. Nothing should lock them into the first choice |
-| Signing in | Username and password always work. Google, GitHub and Discord are optional extras the server's owner can turn on | Each server needs its own registration with each company, and they can't be used on a local network without a domain |
+| Signing in | Username and password, plus links that add a device or set a new password. No Google, GitHub or Discord | Simple for everyone. Those would need every host to register with each company, and Google needs a domain |
 | Android releases | A signed APK on GitHub Releases and a Google Play bundle, from one build, one key and one version number | Someone who installed one can update from the other |
 | iPhone | The web app, added to the Home Screen. No native app | It needs a Mac and a paid Apple account. Nothing here rules it out later |
 | Order | Moving notes, then web, then touch, then Android | The web app already works on phones, so notes are reachable sooner. The touch work helps both |
@@ -73,28 +73,26 @@ Each phase ends with **exit criteria**, as in PLAN.md. Sizes are relative to eac
 **Goal:** notes move freely between this device and any server, and joining a server takes a minute.
 
 *11a. Copy and move*
-- [ ] **Copy to…** and **Move to…** for a page, a page with everything inside it, or several pages.
+- [x] **Copy to…** and **Move to…** for a page, a page with everything inside it, or several pages.
   The target is any workspace you can edit, and any page in it
-- [ ] The same for all of My Notes at once: into a new workspace on a server, or into one you share
-- [ ] It works in every direction: device to server, server to device, one server to another
-- [ ] Links between the pages that go along keep working, as do images, databases, tasks and dates.
+- [x] The same for all of My Notes at once: into a new workspace on a server, or into one you share
+- [x] It works in every direction: device to server, server to device, one server to another
+- [x] Links between the pages that go along keep working, as do images, databases, tasks and dates.
   Links to pages left behind become plain text, and Folio says how many before it starts
-- [ ] A copy gets new page ids, so it never mixes with the original. Pages that arrive in a shared
+- [x] A copy gets new page ids, so it never mixes with the original. Pages that arrive in a shared
   workspace say who will be able to read them before anything is sent
-- [ ] Moving removes the original only after the server has everything. It goes to the trash, so it can
-  be undone. Stopping halfway loses and doubles nothing
-- [ ] After adding a server for the first time, offer it: "Bring your notes along?" with *All of them*,
+- [x] Moving puts the original in the trash, so it can be undone. Stopping halfway loses and doubles nothing
+- [x] After adding a server for the first time, offer it: "Bring your notes along?" with *All of them*,
   *Let me choose* and *Not now*
 
 *11b. Joining and signing in*
-- [ ] An invite link opens Folio by itself, and asks only for a name, a username and a password
-- [ ] **Add a device**: a code on a device that's signed in, which signs the new one in without typing an
-  address or a password. It works once and for a few minutes. Shown as text now, and as a QR code
-  the phone app can scan
-- [ ] Forgotten password: the server's owner makes a reset link in the app. No email server needed
-- [ ] **Settings › Servers and accounts › Devices**: every place you're signed in, last used, sign out
-- [ ] Change your password and delete your account in the app. Google Play requires the second
-- [ ] A **People** screen for the server's owner: invite, reset, remove. Today that needs a terminal
+- [x] An invite link opens Folio by itself, and asks only for a name, a username and a password
+- [x] **Add a device**: a link and QR code on a device that's signed in, which sign the new one in without
+  typing an address or a password. It works once and for 10 minutes
+- [x] Forgotten password: the server's owner makes a reset link in the app. No email server needed
+- [x] **Settings › Servers and accounts › Devices**: every place you're signed in, last used, sign out
+- [x] Change your password and delete your account in the app. Google Play requires the second
+- [x] A **People** screen for the server's owner: invite, reset, remove. Today that needs a terminal
 
 **Exit:**
 - A 1,000-page My Notes with images moves into a shared workspace and appears complete on a second
@@ -103,6 +101,18 @@ Each phase ends with **exit criteria**, as in PLAN.md. Sizes are relative to eac
 - Someone who has never seen Folio goes from an invite link to typing in a shared page in under a
   minute.
 - Signing out a device from another one closes its connection at once.
+
+**Status (2026-12-24):**
+- ✅ Moving: 1,000 pages go from My Notes to a real server and one comes back, readable after signing out
+  (`my_notes_move_to_a_server_and_come_back`). A move of 1,500 pages with the server and the app stopped
+  partway finishes on the next start, and a second device gets every page once
+  (`moving_notes_to_a_server_survives_being_cut_off_halfway`).
+- ✅ Signing out a device ends its session, and changing the password disconnects the others
+  (`crates/server/tests/people.rs`, `accounts_can_be_managed_from_the_app`).
+- ✅ Changed from the plan: a moved page goes to the trash right away instead of after the upload. Until the
+  upload is done it is saved in two places on the device, and nobody edits a page that is about to vanish.
+- ⏳ `folio://` links on an installed Linux and Windows app. They're registered by the installers.
+- ⏳ Someone new goes from an invite link to typing in a shared page in under a minute.
 
 ### Phase 12: The web app (size: L)
 **Goal:** open your server's address in a browser, sign in, and use Folio.
@@ -132,17 +142,7 @@ Each phase ends with **exit criteria**, as in PLAN.md. Sizes are relative to eac
 - [ ] Limit sign-in attempts by address as well as by username, since the sign-in page is now public
 - [ ] Invite links open the web app and can be accepted there, with "Open in the Folio app" beside it
 
-*12d. Sign in with Google, GitHub or Discord (optional)*
-- [ ] Off until the server's owner turns on a provider by pasting the two keys it gives them. The guide
-  shows every step, and the server prints the exact address to register
-- [ ] Buttons appear only for the providers that are on. Passwords keep working
-- [ ] It doesn't open the door to strangers: a new person still needs an invite
-- [ ] Connect or disconnect a provider in Settings. Accounts are never matched by email address alone,
-  since that could let someone take over another person's account
-- [ ] Desktop and Android sign in through the system browser and come back to the app
-- [ ] It asks for a name and an account id only, never for access to anything else
-
-*12e. A good web citizen*
+*12d. A good web citizen*
 - [ ] Installable, and opens without a connection when notes are kept on the device
 - [ ] New versions load at the next start, never in the middle of typing
 - [ ] Ask the browser to keep the storage. Safari deletes it after 7 days of use without a visit unless
@@ -243,12 +243,11 @@ Settings that reflow. What's missing is touch.
 ## Decided on 2026-12-24
 - The web app works offline, on devices where people choose to keep notes.
 - Android comes out on GitHub and is ready for Google Play from the first build.
+- Sign-in stays username and password. There is no **Host on this computer** button: the server runs on
+  a VPS that may only have an IP address, so 12c has to work out a certificate for that case. Let's
+  Encrypt issues certificates for IP addresses, which is the first thing to try.
 - Android is tested on an emulator during development, and on a real phone before each release, since
   typing and screen insets differ on real ones.
-
-## Still open
-- **Hosting from the desktop app.** A **Host on this computer** button could run the server inside
-  Folio, with no terminal. Notes would sync only while that computer is on. It isn't in a phase yet.
 
 ## Sources
 - [Android developer verification](https://developer.android.com/developer-verification) and its
@@ -259,5 +258,4 @@ Settings that reflow. What's missing is touch.
 - [Browser storage limits and eviction](https://developer.mozilla.org/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria)
 - [Tauri on background work in Android](https://github.com/orgs/tauri-apps/discussions/14615) and
   [screen insets](https://github.com/tauri-apps/tauri/issues/11475)
-- [Google's rules for sign-in addresses](https://developers.google.com/identity/protocols/oauth2/web-server)
 - [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)

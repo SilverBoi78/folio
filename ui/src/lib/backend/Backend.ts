@@ -38,6 +38,7 @@ export interface AccountInfo {
   server: string;
   serverName: string;
   user: User;
+  admin: boolean;
   status: SyncStatus;
   remembered: boolean;
 }
@@ -48,7 +49,11 @@ export interface ServerCheck {
   openSignup: boolean;
 }
 
+export type LinkKind = 'join' | 'device' | 'reset';
+
 export interface InviteDetails {
+  kind: LinkKind;
+  user: User | null;
   server: string;
   serverName: string;
   workspace: { id: string; name: string } | null;
@@ -65,7 +70,7 @@ export interface NewAccount {
   password: string;
 }
 
-export type AcceptAs = { accountId: string } | { account: NewAccount };
+export type AcceptAs = { accountId: string } | { account: NewAccount } | { password: string } | { device: true };
 
 export interface Accepted {
   accountId: string;
@@ -82,6 +87,50 @@ export interface CreatedInvite {
   url: string;
   role: Role | null;
   expiresAt: number;
+}
+
+export interface CreatedLink {
+  url: string;
+  expiresAt: number;
+}
+
+export interface Device {
+  id: string;
+  name: string | null;
+  createdAt: number;
+  lastSeenAt: number;
+  current: boolean;
+}
+
+export interface Person {
+  user: User;
+  admin: boolean;
+  createdAt: number;
+  lastSeenAt: number | null;
+}
+
+export interface TransferSelection {
+  pages: string[] | null;
+  withInner: boolean;
+}
+
+export interface TransferTarget {
+  workspaceId: string;
+  parent: string | null;
+  wrapIn: string | null;
+  remove: boolean;
+}
+
+export interface TransferCheck {
+  pages: number;
+  linksLeft: number;
+}
+
+export interface TransferResult {
+  pages: number;
+  linksLeft: number;
+  imagesMissing: number;
+  rootIds: string[];
 }
 
 export interface UpdateInfo {
@@ -274,6 +323,34 @@ export interface Folio {
   removeMember(workspaceId: string, userId: string): Promise<void>;
 
   createInvite(workspaceId: string, role: Role): Promise<CreatedInvite>;
+
+  takeOpenedLink(): Promise<string | null>;
+
+  onLinkOpened(listener: () => void): () => void;
+
+  checkTransfer(workspaceId: string, selection: TransferSelection): Promise<TransferCheck>;
+
+  transferPages(workspaceId: string, selection: TransferSelection, target: TransferTarget): Promise<TransferResult>;
+
+  devices(accountId: string): Promise<Device[]>;
+
+  signOutDevice(accountId: string, deviceId: string): Promise<void>;
+
+  createDeviceLink(accountId: string): Promise<CreatedLink>;
+
+  changePassword(accountId: string, current: string, password: string): Promise<void>;
+
+  deleteAccount(accountId: string, password: string): Promise<void>;
+
+  people(accountId: string): Promise<Person[]>;
+
+  invitePerson(accountId: string): Promise<CreatedLink>;
+
+  createResetLink(accountId: string, userId: string): Promise<CreatedLink>;
+
+  setAdmin(accountId: string, userId: string, admin: boolean): Promise<void>;
+
+  removePerson(accountId: string, userId: string): Promise<void>;
 
   setWindowTheme(theme: 'dark' | 'light'): Promise<void>;
 }

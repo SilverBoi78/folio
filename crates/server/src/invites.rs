@@ -6,15 +6,16 @@ use axum::response::Html;
 use folio_core::html::escape;
 use folio_core::{ids, time};
 use folio_protocol::api::{
-    AcceptInvite, AcceptedInvite, CreatedInvite, InviteInfo, InviteSummary, NewInvite, Role, User,
-    WorkspaceRef, WorkspaceSummary,
+    AcceptInvite, AcceptedInvite, CreatedInvite, InviteInfo, InviteSummary, LinkKind, NewInvite,
+    Role, SessionResponse, User, WorkspaceRef, WorkspaceSummary,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::auth::{MaybeSession, Session, random_hex, role_from, secret_hash};
+use crate::auth::{MaybeSession, Session, create_session, random_hex, role_from, secret_hash};
 use crate::error::JsonBody;
+use crate::people::{self, Pass};
 use crate::workspaces::{add_member, require, role_of};
-use crate::{ApiError, AppState, Error};
+use crate::{ApiError, AppState, Error, accounts};
 
 pub const DEFAULT_DAYS: u32 = 7;
 pub const MAX_DAYS: u32 = 30;
@@ -131,7 +132,7 @@ pub fn invite_url(state: &AppState, code: &str) -> String {
 fn invite_gone() -> ApiError {
     ApiError::not_found(
         "invite-not-found",
-        "This invite link has expired or has already been used. Ask for a new one.",
+        "This link has expired or has already been used. Ask for a new one.",
     )
 }
 
@@ -231,16 +232,95 @@ pub async fn revoke_invite(
     Ok(StatusCode::NO_CONTENT)
 }
 
+enum Link {
+    Invite(Invite),
+    Pass(Pass),
+}
+
+fn find_link(conn: &Connection, code: &str) -> Result<Option<Link>, Error> {
+    if let Some(pass) = people::find_pass(conn, code)? {
+        return Ok(Some(Link::Pass(pass)));
+    }
+    Ok(find_valid(conn, code)?.map(Link::Invite))
+}
+
+async fn use_pass(
+    state: &AppState,
+    code: String,
+    pass: Pass,
+    req: AcceptInvite,
+    lifetime: i64,
+) -> Result<AcceptedInvite, ApiError> {
+    let new_hash = match (pass.kind, req.password) {
+        (LinkKind::Reset, Some(password)) => {
+            accounts::check_password(&password)?;
+            Some(state.hash_password(password).await?)
+        }
+        (LinkKind::Reset, None) => {
+            return Err(ApiError::bad_request(
+                "password-needed",
+                "Choose a new password.",
+            ));
+        }
+        _ => None,
+    };
+    let user = pass.user;
+    let (signed_in, resets) = (user.clone(), new_hash.is_some());
+    let token = state
+        .db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            if !people::use_pass(&tx, &code)? {
+                return Err(invite_gone());
+            }
+            if let Some(hash) = new_hash {
+                tx.execute(
+                    "UPDATE users SET password_hash = ?2 WHERE id = ?1",
+                    [&user.id, &hash],
+                )?;
+                tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&user.id])?;
+                tx.execute("DELETE FROM passes WHERE user_id = ?1", [&user.id])?;
+            }
+            let token = create_session(&tx, &user.id, req.device.as_deref(), lifetime)?;
+            tx.commit()?;
+            Ok::<_, ApiError>(token)
+        })
+        .await?;
+    if resets {
+        state.clear_failures(&signed_in.username);
+        state.hub.kick_user(&signed_in.id, None);
+    }
+    Ok(AcceptedInvite {
+        session: Some(SessionResponse {
+            token,
+            user: signed_in,
+        }),
+        workspace: None,
+    })
+}
+
 pub async fn invite_info(
     Extract(state): Extract<AppState>,
     Path(code): Path<String>,
 ) -> Result<Json<InviteInfo>, ApiError> {
-    let invite = state
-        .db
-        .call(move |c| find_valid(c, &code).map_err(Error::from))
-        .await?
-        .ok_or_else(invite_gone)?;
+    let found = state.db.call(move |c| find_link(c, &code)).await?;
+    let invite = match found {
+        Some(Link::Pass(pass)) => {
+            return Ok(Json(InviteInfo {
+                kind: pass.kind,
+                user: Some(pass.user),
+                workspace: None,
+                role: None,
+                invited_by: None,
+                expires_at: pass.expires_at,
+            }));
+        }
+        Some(Link::Invite(invite)) => invite,
+        None => return Err(invite_gone()),
+    };
     Ok(Json(InviteInfo {
+        kind: LinkKind::Join,
+        user: None,
         workspace: invite.workspace,
         role: invite.role,
         invited_by: invite.invited_by.map(|u| u.name),
@@ -261,6 +341,14 @@ pub async fn accept_invite(
             .map_err(|e| ApiError::bad_request("bad-request", e.to_string()))?
     };
     let lifetime = state.config.session_ms();
+    let lookup = code.clone();
+    match state.db.call(move |c| find_link(c, &lookup)).await? {
+        Some(Link::Pass(pass)) => {
+            return use_pass(&state, code, pass, req, lifetime).await.map(Json);
+        }
+        Some(Link::Invite(_)) => {}
+        None => return Err(invite_gone()),
+    }
     let account = match (&session, req.account) {
         (Some(_), _) => None,
         (None, Some(account)) => Some(state.prepare_account(account).await?),
@@ -322,47 +410,73 @@ pub async fn invite_page(
     Extract(state): Extract<AppState>,
     Path(code): Path<String>,
 ) -> Result<Html<String>, ApiError> {
-    let invite = state
-        .db
-        .call(move |c| find_valid(c, &code).map_err(Error::from))
-        .await?;
+    let lookup = code.clone();
+    let found = state.db.call(move |c| find_link(c, &lookup)).await?;
     let server = escape(&state.config.base_url());
-    let body = match invite {
-        Some(invite) => {
-            let what = match (&invite.workspace, invite.role) {
+    let heading = match &found {
+        Some(Link::Pass(pass)) if pass.kind == LinkKind::Reset => {
+            format!("Choose a new password for {}", escape(&pass.user.name))
+        }
+        Some(Link::Pass(pass)) => {
+            format!("Sign in to Folio as {}", escape(&pass.user.name))
+        }
+        Some(Link::Invite(invite)) => {
+            let by = match &invite.invited_by {
+                Some(user) => format!("{} invited you", escape(&user.name)),
+                None => "You're invited".to_owned(),
+            };
+            match (&invite.workspace, invite.role) {
                 (Some(w), Some(role)) => format!(
-                    "to join <strong>{}</strong> as {} {}",
+                    "{by} to join <strong>{}</strong> as {} {}",
                     escape(&w.name),
                     if role == Role::Editor { "an" } else { "a" },
                     role.as_str()
                 ),
-                _ => "to make an account".to_owned(),
-            };
-            let by = invite
-                .invited_by
-                .map(|u| format!("{} invited you", escape(&u.name)))
-                .unwrap_or_else(|| "You're invited".to_owned());
-            format!(
-                "<h1>{by} {what}</h1>\
-                 <p>Open Folio, click the workspace name at the top of the sidebar, choose \
-                 <strong>Join with an invite link</strong>, and paste this page's address. \
-                 Folio signs you in or makes your account, and opens the workspace.</p>\
-                 <p class=\"muted\">Server: {server}</p>"
-            )
+                _ => format!("{by} to make an account"),
+            }
         }
-        None => "<h1>This invite has expired</h1>\
-                 <p>It was already used or it's more than a few days old. Ask whoever sent it for a new link.</p>"
-            .to_owned(),
+        None => String::new(),
+    };
+    let body = if found.is_some() {
+        let link = invite_url(&state, &code);
+        format!(
+            "<h1>{heading}</h1>\
+             <p><a class=\"open\" href=\"folio://open?link={}\">Open in Folio</a></p>\
+             <p>If nothing opens, copy this link, then in Folio click the workspace name at the top \
+             of the sidebar and choose <strong>Use a link</strong>.</p>\
+             <p><code>{}</code></p>\
+             <p class=\"muted\">Server: {server}</p>",
+            percent_encode(&link),
+            escape(&link)
+        )
+    } else {
+        "<h1>This link has expired</h1>\
+         <p>It was already used or it's too old. Ask whoever sent it for a new one.</p>"
+            .to_owned()
     };
     Ok(Html(format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <meta name=\"referrer\" content=\"no-referrer\"><title>Folio invite</title>\
+         <meta name=\"referrer\" content=\"no-referrer\"><title>Folio</title>\
          <style>body{{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 16px;\
-         color:#e6e6e6;background:#141414}}h1{{font-size:1.4rem;font-weight:600}}.muted{{color:#8f8f8f}}\
-         @media (prefers-color-scheme: light){{body{{color:#1a1a1a;background:#fafafa}}.muted{{color:#666}}}}</style>\
+         color:#e9eceb;background:#161819}}h1{{font-size:1.4rem;font-weight:600}}.muted{{color:#9aa3a3}}\
+         .open{{display:inline-block;padding:10px 18px;border-radius:8px;background:#8fcdea;color:#10181c;\
+         font-weight:600;text-decoration:none}}code{{overflow-wrap:anywhere;font-size:.85rem}}\
+         @media (prefers-color-scheme: light){{body{{color:#181c1d;background:#fdfefe}}.muted{{color:#5a6566}}\
+         .open{{background:#146189;color:#fff}}}}</style>\
          </head><body>{body}</body></html>"
     )))
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State as Extract};
 use axum::http::StatusCode;
-use folio_core::{ids, time};
+use folio_core::{AttachmentStore, ids, time};
 use folio_protocol::api::{Member, Role, SetRole, Workspace, WorkspaceName, WorkspaceSummary};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -106,6 +106,29 @@ fn owners(tx: &Transaction<'_>, workspace: &str) -> rusqlite::Result<i64> {
     )
 }
 
+pub fn delete(tx: &Transaction<'_>, workspace: &str) -> rusqlite::Result<Vec<String>> {
+    let orphans = tx
+        .prepare(
+            "SELECT hash FROM attachments a WHERE workspace_id = ?1 AND NOT EXISTS (
+                 SELECT 1 FROM attachments b WHERE b.hash = a.hash AND b.workspace_id <> ?1)",
+        )?
+        .query_map([workspace], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    tx.execute("DELETE FROM workspaces WHERE id = ?1", [workspace])?;
+    Ok(orphans)
+}
+
+pub fn remove_files(files: &AttachmentStore, orphans: &[String]) {
+    for hash in orphans {
+        if let Ok(path) = files.file(hash)
+            && let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("could not remove {}: {e}", path.display());
+        }
+    }
+}
+
 fn last_owner_error() -> ApiError {
     ApiError::conflict(
         "last-owner",
@@ -193,23 +216,9 @@ pub async fn delete_workspace(
         .call(move |c| {
             require(c, &workspace, &session.user.id, Role::Owner)?;
             let tx = c.transaction()?;
-            let orphans: Vec<String> = tx
-                .prepare(
-                    "SELECT hash FROM attachments a WHERE workspace_id = ?1 AND NOT EXISTS (
-                         SELECT 1 FROM attachments b WHERE b.hash = a.hash AND b.workspace_id <> ?1)",
-                )?
-                .query_map([&workspace], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            tx.execute("DELETE FROM workspaces WHERE id = ?1", [&workspace])?;
+            let orphans = delete(&tx, &workspace)?;
             tx.commit()?;
-            for hash in orphans {
-                if let Ok(path) = files.file(&hash)
-                    && let Err(e) = std::fs::remove_file(&path)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    tracing::warn!("could not remove {}: {e}", path.display());
-                }
-            }
+            remove_files(&files, &orphans);
             Ok::<_, ApiError>(())
         })
         .await?;

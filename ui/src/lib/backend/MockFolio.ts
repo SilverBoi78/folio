@@ -4,19 +4,27 @@ import type {
   AccountInfo,
   Backend,
   CreatedInvite,
+  CreatedLink,
+  Device,
   Folio,
   InviteDetails,
   Member,
   NewAccount,
+  Person,
   Role,
   ServerCheck,
   SyncStatus,
+  TransferCheck,
+  TransferResult,
+  TransferSelection,
+  TransferTarget,
   UpdateInfo,
   UpdateProgress,
   WorkspaceInfo,
 } from './Backend';
 import { MockBackend, type MockPeer, type MockSeed } from './MockBackend';
 import { isPinned } from '../sync/address';
+import { checkTransfer, transferPages } from './mockTransfer';
 
 const SERVER_NAME = 'Folio server';
 const SYNCED: SyncStatus = { state: 'synced', message: null, retryInMs: null };
@@ -31,6 +39,10 @@ export class MockFolio implements Folio {
   #serverWorkspaces: { name: string; role: Role }[] = [{ name: 'Team notes', role: 'owner' }];
   #workspaceListeners = new Set<() => void>();
   #accountListeners = new Set<() => void>();
+  #linkListeners = new Set<() => void>();
+  #openedLink: string | null = null;
+  #devices: Device[] = [];
+  #people: Person[] = [];
 
   #problem: string | null;
   #notices: string[];
@@ -148,11 +160,27 @@ export class MockFolio implements Folio {
   async inviteDetails(link: string): Promise<InviteDetails> {
     const [withoutPin, pin] = link.trim().split('#');
     const match = /^(.*)\/invite\/([A-Za-z0-9]+)\s*$/.exec(withoutPin);
-    if (!match) throw new Error("That doesn't look like a Folio invite link. It ends with /invite/ and a code.");
+    if (!match) throw new Error("That doesn't look like a Folio link. It ends with /invite/ and a code.");
     const server = normalize(pin ? `${match[1]}#${pin}` : match[1]);
     const code = match[2];
+    if (code.startsWith('device') || code.startsWith('reset')) {
+      return {
+        kind: code.startsWith('device') ? 'device' : 'reset',
+        user: { id: 'u-ann', username: 'ann', name: 'Ann' },
+        server,
+        serverName: SERVER_NAME,
+        workspace: null,
+        role: null,
+        invitedBy: null,
+        expiresAt: Date.now() + WEEK_MS,
+        accountId: null,
+        alreadyMember: false,
+      };
+    }
     const workspaceId = `invite-${code}`;
     return {
+      kind: 'join',
+      user: null,
       server,
       serverName: SERVER_NAME,
       workspace: { id: workspaceId, name: 'Book club' },
@@ -166,10 +194,16 @@ export class MockFolio implements Folio {
 
   async acceptInvite(link: string, as: AcceptAs): Promise<Accepted> {
     const details = await this.inviteDetails(link);
+    if (details.user) {
+      if ('password' in as && as.password.length < 8) throw new Error('Passwords need at least 8 characters.');
+      return { accountId: (await this.signIn(details.server, details.user.username, 'by link')).id, workspaceId: null };
+    }
     const account =
       'accountId' in as
         ? this.#accounts.find((a) => a.id === as.accountId)
-        : this.#addAccount(details.server, as.account.username, as.account.name);
+        : 'account' in as
+          ? this.#addAccount(details.server, as.account.username, as.account.name)
+          : undefined;
     if (!account) throw new Error('that account is no longer signed in');
     const id = details.workspace!.id;
     if (!this.#spaces.has(id)) {
@@ -226,6 +260,87 @@ export class MockFolio implements Folio {
     return { url: `${server}/invite/${code}`, role, expiresAt: Date.now() + WEEK_MS };
   }
 
+  async takeOpenedLink(): Promise<string | null> {
+    const link = this.#openedLink;
+    this.#openedLink = null;
+    return link;
+  }
+
+  onLinkOpened(listener: () => void): () => void {
+    this.#linkListeners.add(listener);
+    return () => this.#linkListeners.delete(listener);
+  }
+
+  openLink(link: string) {
+    this.#openedLink = link;
+    for (const listener of this.#linkListeners) listener();
+  }
+
+  checkTransfer(workspaceId: string, selection: TransferSelection): Promise<TransferCheck> {
+    return checkTransfer(this.#space(workspaceId), selection);
+  }
+
+  async transferPages(workspaceId: string, selection: TransferSelection, target: TransferTarget): Promise<TransferResult> {
+    return transferPages(this.#space(workspaceId), this.#space(target.workspaceId), selection, target);
+  }
+
+  async devices(): Promise<Device[]> {
+    return this.#devices.map((d) => ({ ...d }));
+  }
+
+  async signOutDevice(_accountId: string, deviceId: string): Promise<void> {
+    this.#devices = this.#devices.filter((d) => d.id !== deviceId);
+  }
+
+  async createDeviceLink(accountId: string): Promise<CreatedLink> {
+    return this.#link(accountId, 'device', 10 * 60_000);
+  }
+
+  async changePassword(_accountId: string, current: string, password: string): Promise<void> {
+    if (current === 'wrong') throw new Error("That isn't your current password.");
+    if (password.length < 8) throw new Error('Passwords need at least 8 characters.');
+    this.#devices = this.#devices.filter((d) => d.current);
+  }
+
+  async deleteAccount(accountId: string, password: string): Promise<void> {
+    if (password === 'wrong') throw new Error("That isn't your current password.");
+    await this.signOut(accountId);
+  }
+
+  async people(): Promise<Person[]> {
+    return this.#people.map((p) => ({ ...p }));
+  }
+
+  async invitePerson(accountId: string): Promise<CreatedLink> {
+    return this.#link(accountId, 'join', WEEK_MS);
+  }
+
+  async createResetLink(accountId: string): Promise<CreatedLink> {
+    return this.#link(accountId, 'reset', WEEK_MS / 7);
+  }
+
+  async setAdmin(_accountId: string, userId: string, admin: boolean): Promise<void> {
+    if (!admin && !this.#people.some((p) => p.admin && p.user.id !== userId)) {
+      throw new Error('Someone has to be able to run this server. Let another person manage it first.');
+    }
+    this.#people = this.#people.map((p) => (p.user.id === userId ? { ...p, admin } : p));
+  }
+
+  async removePerson(_accountId: string, userId: string): Promise<void> {
+    this.#people = this.#people.filter((p) => p.user.id !== userId);
+  }
+
+  #link(accountId: string, kind: string, lifetime: number): CreatedLink {
+    const server = this.#accounts.find((a) => a.id === accountId)?.server ?? 'https://notes.example.com';
+    return { url: `${server}/invite/${kind}${Math.random().toString(16).slice(2, 10)}`, expiresAt: Date.now() + lifetime };
+  }
+
+  #space(id: string): MockBackend {
+    const backend = this.#spaces.get(id);
+    if (!backend) throw new Error("that workspace isn't on this device anymore");
+    return backend;
+  }
+
   async setWindowTheme(): Promise<void> {}
 
   async peer(workspaceId: string, peer: MockPeer): Promise<number> {
@@ -256,9 +371,20 @@ export class MockFolio implements Folio {
       server,
       serverName: SERVER_NAME,
       user: { id: `u-${handle}`, username: handle, name: name?.trim() || handle.charAt(0).toUpperCase() + handle.slice(1) },
+      admin: handle === 'ann',
       status: { ...SYNCED },
       remembered: true,
     };
+    const now = Date.now();
+    const bea = { id: 'u-bea', username: 'bea', name: 'Bea' };
+    this.#devices = [
+      { id: 'd-here', name: 'Folio on laptop', createdAt: now, lastSeenAt: now, current: true },
+      { id: 'd-old', name: 'Folio on old-pc', createdAt: now - WEEK_MS, lastSeenAt: now - WEEK_MS / 7, current: false },
+    ];
+    this.#people = [
+      { user: account.user, admin: account.admin, createdAt: now, lastSeenAt: now },
+      { user: bea, admin: false, createdAt: now - WEEK_MS, lastSeenAt: null },
+    ];
     this.#accounts.push(account);
     return account;
   }

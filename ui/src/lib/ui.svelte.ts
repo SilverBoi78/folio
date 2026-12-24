@@ -1,6 +1,6 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
-import type { Folio, TagCount, TaskEntry, WorkspaceInfo } from './backend';
+import type { AccountInfo, Folio, TagCount, TaskEntry, WorkspaceInfo } from './backend';
 import { dropTarget, stepTarget, type DropZone } from './components/tree';
 import { today } from './dates';
 import { message } from './errors';
@@ -24,7 +24,9 @@ export type Dialog =
   | { kind: 'sign-in' }
   | { kind: 'invite'; link?: string }
   | { kind: 'new-workspace' }
-  | { kind: 'share' };
+  | { kind: 'share' }
+  | { kind: 'account'; account: AccountInfo }
+  | { kind: 'transfer'; pageId?: string; from?: string; to?: string };
 
 export interface AppUiOptions {
   folio?: Folio | null;
@@ -50,7 +52,8 @@ export type PageAction =
   | 'print'
   | 'make-template'
   | 'unmake-template'
-  | 'use-template';
+  | 'use-template'
+  | 'transfer';
 
 export class AppUi {
   tabs: Tabs;
@@ -66,6 +69,7 @@ export class AppUi {
   palette = $state<'pages' | 'commands' | null>(null);
   scrollTops = new Map<string, number>();
   returning = false;
+  flushPage: () => Promise<void> = async () => {};
   titleHidden = $state(false);
   tags = $state.raw<TagCount[]>([]);
   tagFilter = $state<string | null>(null);
@@ -125,6 +129,10 @@ export class AppUi {
 
   switchTo(id: string): Promise<void> {
     return this.#switchTo(id);
+  }
+
+  async flush(): Promise<void> {
+    await Promise.all([this.workspace.meta.flush(), this.flushPage()]);
   }
 
   guard(): boolean {
@@ -447,6 +455,9 @@ export class AppUi {
       case 'use-template':
         await this.newFromTemplate(pageId);
         break;
+      case 'transfer':
+        this.dialog = { kind: 'transfer', pageId, from: ws.info.id };
+        break;
       case 'delete-forever': {
         const removed = this.currentId === pageId || ws.ancestors(this.currentId ?? '').some((p) => p.id === pageId);
         await ws.deleteForever(pageId);
@@ -461,7 +472,7 @@ export class AppUi {
   }
 }
 
-export const READ_ONLY_ACTIONS: PageAction[] = ['open-in-new-tab', 'export-markdown', 'export-html', 'print'];
+export const READ_ONLY_ACTIONS: PageAction[] = ['open-in-new-tab', 'export-markdown', 'export-html', 'print', 'transfer'];
 
 export function setAppUi(ui: AppUi) {
   setContext(KEY, ui);

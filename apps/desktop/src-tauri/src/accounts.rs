@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use folio_core::AttachmentStore;
 use folio_protocol::api::{
-    AcceptInvite, CreatedInvite, Me, Member, Role, ServerInfo, SessionResponse, SignupRequest,
-    User, WorkspaceRef,
+    AcceptInvite, CreatedInvite, LinkKind, Me, Member, Role, ServerInfo, SessionResponse,
+    SignupRequest, User, WorkspaceRef,
 };
 use folio_sync::{Client, Engine, Event, Host, State as SyncState, Status, Target};
 use serde::{Deserialize, Serialize};
@@ -128,6 +128,7 @@ pub struct AccountInfo {
     pub server: String,
     pub server_name: String,
     pub user: User,
+    pub admin: bool,
     pub status: Status,
     pub remembered: bool,
 }
@@ -143,6 +144,8 @@ pub struct ServerCheck {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InviteDetails {
+    pub kind: LinkKind,
+    pub user: Option<User>,
     pub server: String,
     pub server_name: String,
     pub workspace: Option<WorkspaceRef>,
@@ -277,8 +280,9 @@ pub fn apply_me<R: Runtime>(
         .filter(|w| !taken.contains(&w.id))
         .cloned()
         .collect();
-    let changed = record.user != me.user || record.workspaces != wanted;
+    let changed = record.user != me.user || record.admin != me.admin || record.workspaces != wanted;
     record.user = me.user.clone();
+    record.admin = me.admin;
     record.workspaces = wanted.clone();
     if changed && let Err(e) = accounts.registry.save(&state.data_dir) {
         eprintln!("folio: couldn't save the account list: {e}");
@@ -472,6 +476,7 @@ fn account_infos(state: &AppState) -> CommandResult<Vec<AccountInfo>> {
                 server: r.server.clone(),
                 server_name: r.server_name.clone(),
                 user: r.user.clone(),
+                admin: r.admin,
                 status: live.map_or_else(|| Live::signed_out().status, |l| l.status.clone()),
                 remembered: live.is_some_and(|l| l.remembered),
             }
@@ -486,7 +491,10 @@ fn account_info(state: &AppState, id: &str) -> CommandResult<AccountInfo> {
         .ok_or_else(|| CommandError::BadRequest("that account is no longer signed in".into()))
 }
 
-fn client_for(state: &AppState, account: &str) -> CommandResult<(Client, Option<Engine>)> {
+pub(crate) fn client_for(
+    state: &AppState,
+    account: &str,
+) -> CommandResult<(Client, Option<Engine>)> {
     let accounts = state
         .accounts
         .lock()
@@ -563,6 +571,7 @@ async fn add_account<R: Runtime>(
                 server: client.server().to_owned(),
                 server_name: info.name.clone(),
                 user: session.user.clone(),
+                admin: false,
                 workspaces: Vec::new(),
             }),
         }
@@ -665,13 +674,24 @@ pub async fn sign_out<R: Runtime>(
     account_id: String,
     state: State<'_, AppState>,
 ) -> CommandResult<()> {
+    if let Some(client) = forget_account(&app, &state, &account_id).await? {
+        let _ = tokio_timeout(client.logout()).await;
+    }
+    Ok(())
+}
+
+pub(crate) async fn forget_account<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    account_id: &str,
+) -> CommandResult<Option<Client>> {
     let (live, record) = {
         let mut accounts = state
             .accounts
             .lock()
             .map_err(|_| CommandError::StorePoisoned)?;
-        let live = accounts.live.remove(&account_id);
-        let record = accounts.registry.account(&account_id).cloned();
+        let live = accounts.live.remove(account_id);
+        let record = accounts.registry.account(account_id).cloned();
         accounts.registry.accounts.retain(|a| a.id != account_id);
         accounts.registry.save(&state.data_dir)?;
         (live, record)
@@ -681,7 +701,7 @@ pub async fn sign_out<R: Runtime>(
             if state
                 .workspaces
                 .find(&ws.id)
-                .is_some_and(|w| w.meta().account.as_deref() == Some(account_id.as_str()))
+                .is_some_and(|w| w.meta().account.as_deref() == Some(account_id))
             {
                 state.workspaces.remove(&ws.id);
             }
@@ -691,19 +711,17 @@ pub async fn sign_out<R: Runtime>(
         }
     }
     let tokens = state.tokens.clone();
-    let key = account_id.clone();
+    let key = account_id.to_owned();
     let _ = tauri::async_runtime::spawn_blocking(move || tokens.delete(&key)).await;
-    if let Some(live) = live {
+    let client = live.and_then(|live| {
         if let Some(engine) = live.engine {
             engine.stop();
         }
-        if let Some(client) = live.client {
-            let _ = tokio_timeout(client.logout()).await;
-        }
-    }
-    emit(&app, ACCOUNTS_EVENT, ());
-    emit(&app, WORKSPACES_EVENT, ());
-    Ok(())
+        live.client
+    });
+    emit(app, ACCOUNTS_EVENT, ());
+    emit(app, WORKSPACES_EVENT, ());
+    Ok(client)
 }
 
 async fn tokio_timeout<F: std::future::Future>(f: F) -> Option<F::Output> {
@@ -727,7 +745,7 @@ pub async fn invite_details(
 ) -> CommandResult<InviteDetails> {
     let (server, code) = folio_sync::parse_invite(&link).ok_or_else(|| {
         CommandError::BadRequest(
-            "That doesn't look like a Folio invite link. It ends with /invite/ and a code.".into(),
+            "That doesn't look like a Folio link. It ends with /invite/ and a code.".into(),
         )
     })?;
     let client = Client::new(&server)?;
@@ -749,6 +767,8 @@ pub async fn invite_details(
         .as_ref()
         .is_some_and(|w| state.workspaces.find(&w.id).is_some());
     Ok(InviteDetails {
+        kind: invite.kind,
+        user: invite.user,
         server: client.server().to_owned(),
         server_name: info.name,
         workspace: invite.workspace,
@@ -766,6 +786,7 @@ pub async fn accept_invite<R: Runtime>(
     link: String,
     account_id: Option<String>,
     account: Option<NewAccount>,
+    password: Option<String>,
     state: State<'_, AppState>,
 ) -> CommandResult<Accepted> {
     let (server, code) = folio_sync::parse_invite(&link)
@@ -781,23 +802,20 @@ pub async fn accept_invite<R: Runtime>(
             workspace_id: accepted.workspace.map(|w| w.id),
         });
     }
-    let Some(account) = account else {
-        return Err(CommandError::BadRequest(
-            "Sign in or make an account to accept this invite.".into(),
-        ));
-    };
     let client = Client::new(&server)?;
     let info = client.server_info().await?;
     let accepted = client
         .accept_invite(
             &code,
             &AcceptInvite {
-                account: Some(SignupRequest {
+                account: account.map(|account| SignupRequest {
                     username: account.username.trim().to_owned(),
                     name: account.name.filter(|n| !n.trim().is_empty()),
                     password: account.password,
                     device: Some(device_name()),
                 }),
+                password,
+                device: Some(device_name()),
             },
         )
         .await?;

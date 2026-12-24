@@ -263,6 +263,14 @@ impl Hub {
         }
     }
 
+    pub fn kick_user(&self, user: &str, except_session: Option<&str>) {
+        for peer in self.lock().peers.values() {
+            if peer.user == user && Some(peer.session.as_str()) != except_session {
+                peer.kick.notify_one();
+            }
+        }
+    }
+
     pub fn shutdown(&self) {
         for peer in self.lock().peers.values() {
             peer.kick.notify_one();

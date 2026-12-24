@@ -80,7 +80,21 @@ folio-server user add yourname
 folio-server serve
 ```
 
-The rest of this guide is about running Folio on a VPS. [Make your account](#3-make-your-account),
+### On a VPS without a domain
+
+The same setup works on a VPS that only has an IP address: Folio trusts the server's own certificate by
+its fingerprint, over the internet as well. Run the install script there, open port 8443 in the
+provider's firewall, and check the address it prints. If it shows a private address, put the public one in
+`folio.toml` and restart the server:
+
+```toml
+public_url = "https://203.0.113.9:8443"
+```
+
+`folio-server address` then prints the address to use, with the fingerprint. Browsers can't check a
+fingerprint, so invite pages show a certificate warning there. Pasting the link into Folio always works.
+
+The rest of this guide is about running Folio on a VPS with a domain. [Make your account](#3-make-your-account),
 [Invite people](#4-invite-people), [Settings](#settings) and [Backups](#backups) apply to both.
 
 ## On a VPS: what you need
@@ -250,8 +264,8 @@ Linux, Credential Manager on Windows), so you only sign in once per computer.
 ## 4. Invite people
 
 From the app, a workspace's owner clicks **Share** at the top of the window, picks *Can edit* or *Can
-view*, and copies the link. The person you send it to chooses **Join with an invite link** in Folio's
-workspace menu (or pastes it into **Add a server**) and makes an account or signs in. You can also
+view*, and copies the link. The person you send it to opens it and clicks **Open in Folio** (or pastes it
+into **Use a link** in Folio's workspace menu) and makes an account or signs in. You can also
 make a link from the server:
 
 ```sh
@@ -266,10 +280,14 @@ you pass `--uses` and `--days`.
 *Editors* can change pages. *Viewers* can read them and see who else is there, but the server refuses
 their edits. A workspace always keeps at least one owner.
 
-Other account commands:
+The first account you add can also look after people from the app, in **Settings › Servers and accounts ›
+Manage…**: invite someone, make a new-password link, remove people, and let others manage the server too.
+
+The same from the server:
 
 ```sh
 folio-server user list
+folio-server user admin yourname    # may manage people from the app; --remove takes it away
 folio-server user passwd yourname   # new password, and every device is signed out
 ```
 

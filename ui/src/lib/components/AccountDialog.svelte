@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { Cloud, Link2, LoaderCircle, ShieldCheck, Users } from '@lucide/svelte';
+  import { ArrowLeftRight, Cloud, KeyRound, Link2, LoaderCircle, ShieldCheck, Smartphone, Users } from '@lucide/svelte';
+  import { onMount } from 'svelte';
   import type { AccountInfo, InviteDetails, ServerCheck } from '../backend';
   import { message } from '../errors';
-  import { isPinned, shownServer } from '../sync/address';
+  import { isFolioLink, isPinned, shownServer } from '../sync/address';
   import { getAppUi, type Dialog } from '../ui.svelte';
   import Modal from './Modal.svelte';
 
   interface Props {
-    dialog: Exclude<Dialog, { kind: 'share' }>;
+    dialog: Extract<Dialog, { kind: 'sign-in' | 'invite' | 'new-workspace' }>;
     onClose: () => void;
   }
 
@@ -51,11 +52,22 @@
       case 'signed-in':
         return "You're signed in";
       case 'invite-link':
+        return 'Use a link';
       case 'invite':
-        return 'Join a shared workspace';
+        return step.details.kind === 'device'
+          ? 'Sign in on this device'
+          : step.details.kind === 'reset'
+            ? 'Choose a new password'
+            : step.details.workspace
+              ? 'Join a shared workspace'
+              : 'Make an account';
       case 'new-workspace':
         return 'New shared workspace';
     }
+  });
+
+  onMount(() => {
+    if (link) readLink();
   });
 
   $effect(() => {
@@ -84,12 +96,9 @@
 
   function checkServer(e: SubmitEvent) {
     e.preventDefault();
-    if (/\/invite\/[A-Za-z0-9]+\s*$/.test(address)) {
-      link = address.trim();
-      void attempt(async () => {
-        const details = await folio!.inviteDetails(link);
-        step = { kind: 'invite', link, details, mode: 'new' };
-      });
+    if (isFolioLink(address)) {
+      link = address;
+      readLink();
       return;
     }
     void attempt(async () => {
@@ -120,12 +129,34 @@
     });
   }
 
-  function readInvite(e: SubmitEvent) {
-    e.preventDefault();
+  function readLink(e?: SubmitEvent) {
+    e?.preventDefault();
     void attempt(async () => {
       const details = await folio!.inviteDetails(link);
       step = { kind: 'invite', link: link.trim(), details, mode: 'new' };
     });
+  }
+
+  function acceptForUser(e?: SubmitEvent) {
+    e?.preventDefault();
+    if (step.kind !== 'invite') return;
+    const { details, link: signInLink } = step;
+    void attempt(async () => {
+      const { accountId: id } = await folio!.acceptInvite(signInLink, details.kind === 'reset' ? { password } : { device: true });
+      password = '';
+      await finishSignIn(id);
+    });
+  }
+
+  async function finishSignIn(id: string) {
+    const account = (await folio!.accounts()).find((a) => a.id === id);
+    if (account) step = { kind: 'signed-in', account };
+    else onClose();
+  }
+
+  function bringNotes() {
+    const from = ui.workspaces.find((w) => w.kind === 'local')?.id;
+    ui.dialog = { kind: 'transfer', from };
   }
 
   function accept(e?: SubmitEvent) {
@@ -143,7 +174,7 @@
       );
       password = '';
       if (accepted.workspaceId) await openWorkspace(accepted.workspaceId);
-      else onClose();
+      else await finishSignIn(accepted.accountId);
     });
   }
 
@@ -169,7 +200,7 @@
   }
 </script>
 
-<Modal {title} {onClose}>
+<Modal {title} {onClose} step={step.kind}>
   {#if !folio}
     <p>Shared workspaces aren't available here.</p>
   {:else if step.kind === 'server'}
@@ -184,7 +215,7 @@
       </label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button type="button" class="link" onclick={() => (step = { kind: 'invite-link' })}>I have an invite link</button>
+        <button type="button" class="link" onclick={() => (step = { kind: 'invite-link' })}>I have a link</button>
         <button class="primary" disabled={busy || !address.trim()}>
           {#if busy}<LoaderCircle size={15} />{/if}Continue
         </button>
@@ -243,23 +274,48 @@
         {/each}
       </div>
     {:else}
-      <p>You're not in any shared workspaces on this server yet. Make one, or ask someone for an invite link.</p>
+      <p>You're not in any workspaces on this server yet. Make one, or ask someone for an invite link.</p>
     {/if}
+    <div class="card bring">
+      <b>Bring your notes along?</b>
+      <span class="hint">My Notes is only on this device. Copy or move any of it to the server to have it everywhere.</span>
+      <button class="secondary" onclick={bringNotes}><ArrowLeftRight size={15} />Choose what to bring</button>
+    </div>
     <div class="actions">
       <button class="link" onclick={() => (step = { kind: 'new-workspace' })}>New shared workspace</button>
-      <button class="primary" onclick={onClose}>Done</button>
+      <button class="primary" data-autofocus onclick={onClose}>Done</button>
     </div>
   {:else if step.kind === 'invite-link'}
-    <form onsubmit={readInvite}>
-      <p>Paste the invite link someone sent you.</p>
+    <form onsubmit={readLink}>
+      <p>Paste the link you were sent, or one you made with <b>Add a device</b> on your other device.</p>
       <label>
-        Invite link
+        Link
         <input bind:value={link} placeholder="https://notes.example.com/invite/…" spellcheck="false" />
       </label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
         <button class="primary" disabled={busy || !link.trim()}>
           {#if busy}<LoaderCircle size={15} />{/if}Continue
+        </button>
+      </div>
+    </form>
+  {:else if step.kind === 'invite' && step.details.user}
+    {@const d = step.details}
+    <div class="card">
+      <span>{#if d.kind === 'reset'}<KeyRound size={15} />{:else}<Smartphone size={15} />{/if} <b>{d.user?.name}</b></span>
+      <span class="hint">{d.user?.username} on {shownServer(d.server)}</span>
+    </div>
+    <form onsubmit={acceptForUser}>
+      {#if d.kind === 'reset'}
+        <label>New password <input type="password" bind:value={password} autocomplete="new-password" minlength="8" /></label>
+        <p class="hint">At least 8 characters. Your other devices will need it too.</p>
+      {:else}
+        <p>This signs you in here. Your workspaces on that server will show up on this device.</p>
+      {/if}
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      <div class="actions">
+        <button class="primary" data-autofocus disabled={busy || (d.kind === 'reset' && password.length < 8)}>
+          {#if busy}<LoaderCircle size={15} />{/if}{d.kind === 'reset' ? 'Save and sign in' : 'Sign in'}
         </button>
       </div>
     </form>
@@ -279,7 +335,7 @@
     {:else if d.accountId}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button class="primary" disabled={busy} onclick={() => accept()}>
+        <button class="primary" data-autofocus disabled={busy} onclick={() => accept()}>
           {#if busy}<LoaderCircle size={15} />{/if}Join
         </button>
       </div>
@@ -339,9 +395,9 @@
         </div>
       </form>
     {:else}
-      <p>Shared workspaces live on a Folio server. Add one first, or join with an invite link.</p>
+      <p>Shared workspaces live on a Folio server. Add one first, or use an invite link.</p>
       <div class="actions">
-        <button class="secondary" onclick={() => (step = { kind: 'invite-link' })}><Link2 size={15} />Use an invite link</button>
+        <button class="secondary" onclick={() => (step = { kind: 'invite-link' })}><Link2 size={15} />Use a link</button>
         <button class="primary" onclick={() => (step = { kind: 'server' })}>Add a server</button>
       </div>
     {/if}
@@ -374,6 +430,11 @@
     justify-content: flex-start;
   }
 
+  .bring {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
   .card span {
     display: inline-flex;
     align-items: center;
@@ -399,8 +460,8 @@
   }
 
   .tabs button[aria-selected='true'] {
-    background: var(--raised);
-    color: var(--fg);
-    box-shadow: var(--card-shadow);
+    background: var(--active-bg);
+    color: var(--active-fg);
+    box-shadow: var(--row-shadow);
   }
 </style>

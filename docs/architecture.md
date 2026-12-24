@@ -146,6 +146,18 @@ nothing more from that client, so a first sync over a slow link only takes longe
 outbox fills up with other people's edits is disconnected and catches up when it reconnects. See
 [protocol.md](protocol.md).
 
+## Moving pages between workspaces
+
+`transfer.rs` in `crates/core` copies pages from one workspace's store to another's. A page is copied as its
+Yjs state, so nothing about it is lost, then the ids in `pageLink` and `databaseView` nodes are pointed at
+the copies. Links to pages that stay behind become text. The pages are written first and the page list last,
+so a copy that is cut off never shows half a result. Moving is a copy followed by putting the originals in
+the trash. Uploading is ordinary sync, which is why a move works offline and survives a restart. Images are
+shared by every workspace on the device, so only the sync engine has to send them.
+
+`folio://` links arrive in `apps/desktop/src-tauri/src/links.rs`, which passes on only well-formed Folio
+links. The app then shows the same dialog as pasting one, so nothing happens without a click.
+
 ## Updates and releases
 
 The desktop app uses the Tauri updater plugin. Builds made locally or by CI ship with an empty update

@@ -33,7 +33,17 @@ HTTP status. Clients can switch on `error` and show `message`.
 | `POST /login` | anyone | `{username, password, device?}` → `{token, user}` |
 | `POST /signup` | anyone, if `open_signup` | `{username, name?, password, device?}` → `{token, user}` |
 | `POST /logout` | signed in | ends this session |
-| `GET /me` | signed in | `{user, workspaces: [{id, name, role}]}` |
+| `GET /me` | signed in | `{user, admin, workspaces: [{id, name, role}]}` |
+| `DELETE /me` | signed in | `{password}` deletes the account and the workspaces only it uses |
+| `POST /me/password` | signed in | `{current, password}` changes it and ends every other session |
+| `GET /me/devices` | signed in | `[{id, name, created_at, last_seen_at, current}]` |
+| `DELETE /me/devices/{id}` | signed in | ends that session and closes its sockets |
+| `POST /me/device-link` | signed in | a link that signs in one more device → `{url, expires_at}`, 10 minutes |
+| `GET /people` | admin | `[{user, admin, created_at, last_seen_at}]` |
+| `POST /people/invites` | admin | an invite to make an account, without a workspace |
+| `PATCH /people/{id}` | admin | `{admin}` |
+| `DELETE /people/{id}` | admin | deletes that account, like `DELETE /me` |
+| `POST /people/{id}/reset` | admin | a link for choosing a new password → `{url, expires_at}`, 24 hours |
 | `POST /workspaces` | signed in | `{name}` → a new workspace you own |
 | `GET /workspaces/{id}` | member | `{id, name, role, attachment_bytes, attachment_quota}` |
 | `PATCH /workspaces/{id}` | owner | `{name}` renames |
@@ -44,8 +54,8 @@ HTTP status. Clients can switch on `error` and show `message`.
 | `POST /workspaces/{id}/invites` | owner | `{role: editor\|viewer, uses?, days?}` → `{id, code, url, …}` |
 | `GET /workspaces/{id}/invites` | owner | invites that can still be used |
 | `DELETE /workspaces/{id}/invites/{invite}` | owner | revokes one |
-| `GET /invites/{code}` | anyone with the code | `{workspace?, role?, invited_by?, expires_at}` |
-| `POST /invites/{code}/accept` | signed in, or with `{account: {username, name?, password}}` | joins, or makes the account and joins → `{session?, workspace?}` |
+| `GET /invites/{code}` | anyone with the code | `{kind, user?, workspace?, role?, invited_by?, expires_at}`; `kind` is `join`, `device` or `reset` |
+| `POST /invites/{code}/accept` | signed in, or with `{account: {username, name?, password}}` | joins, → `{session?, workspace?}`. A `device` link needs only `{device?}`, a `reset` link `{password}` |
 | `PUT /workspaces/{id}/attachments/{hash}` | editor | uploads an image; `hash` is the BLAKE3 of its bytes |
 | `GET /workspaces/{id}/attachments/{hash}` | member | downloads it (`HEAD` works too) |
 | `GET /api/v1/sync` | signed in | the WebSocket below |
@@ -54,14 +64,18 @@ Rules worth knowing:
 
 - Someone who isn't a member gets `404 workspace-not-found`, the same as for a workspace that doesn't
   exist. A member whose role is too low gets `403 forbidden`.
-- A workspace always keeps at least one owner (`409 last-owner`).
+- A workspace always keeps at least one owner (`409 last-owner`), and a server at least one admin
+  (`409 last-admin`). The first account made with `folio-server user add` is an admin.
+- Device and reset links work once. A newer one for the same person replaces the old one, and only a hash
+  of the code is stored.
 - Attachments are PNG, JPEG, GIF, WebP or AVIF, at most 25 MB each, within the workspace's quota
   (`413 quota-exceeded`). Uploading the same bytes twice is a no-op. Files are shared on disk between
   workspaces, but each workspace can only read the ones uploaded to it.
 - After 10 wrong passwords for one username within 15 minutes, login answers `429 too-many-attempts`
   until the 15 minutes are up.
 
-`GET /invite/{code}` (outside `/api`) is the page an invite link opens in a browser.
+`GET /invite/{code}` (outside `/api`) is the page a link opens in a browser. Its button opens
+`folio://open?link=<the link, encoded>`, which the desktop app is registered for.
 
 ## Sync over WebSocket
 

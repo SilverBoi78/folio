@@ -50,7 +50,7 @@ test('signing in to a server adds its workspaces, kept apart from the private no
   await newPage(page, 'Private diary');
 
   await switcher(page).click();
-  await expect(workspaces(page).getByRole('button', { name: /My Notes/ })).toContainText('Private · never syncs');
+  await expect(workspaces(page).getByRole('button', { name: /My Notes/ })).toContainText('Private · stays here');
   await workspaces(page).getByRole('button', { name: 'Add a server' }).click();
   const add = page.getByRole('dialog', { name: 'Add a server' });
   await add.getByLabel('Server address').fill('nowhere.invalid');
@@ -98,13 +98,14 @@ test('signing in to a server adds its workspaces, kept apart from the private no
 test('an invite link as a viewer opens a read-only workspace', async ({ page }) => {
   await page.goto('/?blank');
   await switcher(page).click();
-  await workspaces(page).getByRole('button', { name: 'Join with an invite link' }).click();
+  await workspaces(page).getByRole('button', { name: 'Use a link' }).click();
+  const paste = page.getByRole('dialog', { name: 'Use a link' });
+  await paste.getByLabel('Link').fill('not a link');
+  await paste.getByRole('button', { name: 'Continue' }).click();
+  await expect(paste.getByRole('alert')).toContainText("doesn't look like a Folio link");
+  await paste.getByLabel('Link').fill('https://notes.example.com/invite/view42');
+  await paste.getByRole('button', { name: 'Continue' }).click();
   const join = page.getByRole('dialog', { name: 'Join a shared workspace' });
-  await join.getByLabel('Invite link').fill('not a link');
-  await join.getByRole('button', { name: 'Continue' }).click();
-  await expect(join.getByRole('alert')).toContainText("doesn't look like a Folio invite link");
-  await join.getByLabel('Invite link').fill('https://notes.example.com/invite/view42');
-  await join.getByRole('button', { name: 'Continue' }).click();
   await expect(join).toContainText('Bea invited you to view this workspace on Folio server.');
   await join.getByRole('tab', { name: 'Make an account' }).click();
   await join.getByLabel('Username').fill('vic');
@@ -124,7 +125,7 @@ test('an invite link as a viewer opens a read-only workspace', async ({ page }) 
   await page.keyboard.press('Control+n');
   await expect(page.locator('.editor-notice')).toHaveText('You can only view this workspace.');
   await page.locator('header.topbar').getByRole('button', { name: 'Page options' }).click();
-  await expect(page.getByRole('menuitem')).toHaveText([/Export as Markdown/, /Export as HTML/, /Print or save as PDF/]);
+  await expect(page.getByRole('menuitem')).toHaveText([/Copy or move to/, /Export as Markdown/, /Export as HTML/, /Print or save as PDF/]);
   await page.keyboard.press('Escape');
 
   const ws = await workspaceId(page, 'Book club');

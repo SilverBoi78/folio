@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CalendarDays, Database, FilePlus, FolderInput, Search } from '@lucide/svelte';
+  import { ArrowLeftRight, CalendarDays, Database, FilePlus, FolderInput, Search } from '@lucide/svelte';
   import { onMount, type Component } from 'svelte';
   import type { TaskEntry } from '../backend';
   import { dueLabel, dueState, longDate, today } from '../dates';
@@ -44,6 +44,17 @@
     { title: 'New database', detail: 'A table or board of pages', icon: Database, run: () => ui.newDatabase() },
     { title: 'Import a folder', detail: 'Markdown files or an Obsidian vault', icon: FolderInput, run: () => importFolder(ui) },
   ];
+  if (ws.shared && ui.folio) {
+    actions.push({
+      title: 'Bring in pages',
+      detail: 'From My Notes or another workspace',
+      icon: ArrowLeftRight,
+      run: () => {
+        const from = ui.workspaces.find((w) => w.kind === 'local')?.id;
+        ui.dialog = { kind: 'transfer', from, to: ws.info.id };
+      },
+    });
+  }
 
   onMount(() => {
     void loadDue();

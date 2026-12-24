@@ -80,6 +80,8 @@ pub struct WorkspaceSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Me {
     pub user: User,
+    #[serde(default)]
+    pub admin: bool,
     pub workspaces: Vec<WorkspaceSummary>,
 }
 
@@ -138,8 +140,21 @@ pub struct InviteSummary {
     pub created_by: Option<User>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkKind {
+    #[default]
+    Join,
+    Device,
+    Reset,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteInfo {
+    #[serde(default)]
+    pub kind: LinkKind,
+    #[serde(default)]
+    pub user: Option<User>,
     pub workspace: Option<WorkspaceRef>,
     pub role: Option<Role>,
     pub invited_by: Option<String>,
@@ -156,12 +171,55 @@ pub struct WorkspaceRef {
 pub struct AcceptInvite {
     #[serde(default)]
     pub account: Option<SignupRequest>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AcceptedInvite {
     pub session: Option<SessionResponse>,
     pub workspace: Option<WorkspaceSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedLink {
+    pub url: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: Option<String>,
+    pub created_at: i64,
+    pub last_seen_at: i64,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub user: User,
+    pub admin: bool,
+    pub created_at: i64,
+    pub last_seen_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangePassword {
+    pub current: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfirmPassword {
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetAdmin {
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

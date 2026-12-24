@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Check, Cloud, HardDrive, Link2, Plus, Server } from '@lucide/svelte';
+  import { ArrowLeftRight, Check, Cloud, HardDrive, Link2, Plus, Server } from '@lucide/svelte';
   import type { WorkspaceInfo } from '../backend';
   import Popover from '../database/Popover.svelte';
+  import { hostOf } from '../sync/address';
   import { describeSync, roleLabel } from '../sync/status';
   import { getAppUi } from '../ui.svelte';
 
@@ -32,18 +33,9 @@
     void ui.switchTo(id);
   }
 
-  function dialog(kind: 'sign-in' | 'invite' | 'new-workspace') {
+  function dialog(kind: 'sign-in' | 'invite' | 'new-workspace' | 'transfer') {
     onClose();
     ui.dialog = { kind };
-  }
-
-  function hostOf(server: string | null): string {
-    if (!server) return 'Server';
-    try {
-      return new URL(server).host;
-    } catch {
-      return server;
-    }
   }
 </script>
 
@@ -52,7 +44,7 @@
   {#each local as w (w.id)}
     <button type="button" aria-current={w.id === ui.workspace.info.id ? 'true' : undefined} onclick={() => pick(w.id)}>
       <HardDrive size={16} />
-      <span class="text"><span class="name">{w.name}</span><small>Private · never syncs</small></span>
+      <span class="text"><span class="name">{w.name}</span><small>Private · stays here</small></span>
       {#if w.id === ui.workspace.info.id}<Check size={15} />{/if}
     </button>
   {/each}
@@ -72,8 +64,9 @@
   {/each}
   <div class="actions">
     <button type="button" onclick={() => dialog('new-workspace')}><Plus size={16} />New shared workspace</button>
-    <button type="button" onclick={() => dialog('invite')}><Link2 size={16} />Join with an invite link</button>
+    <button type="button" onclick={() => dialog('invite')}><Link2 size={16} />Use a link</button>
     <button type="button" onclick={() => dialog('sign-in')}><Server size={16} />Add a server</button>
+    <button type="button" onclick={() => dialog('transfer')}><ArrowLeftRight size={16} />Copy or move pages</button>
   </div>
 </Popover>
 

@@ -24,13 +24,16 @@
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let repairs = $state<string[]>([]);
+  let link = $state<string | null>(null);
   let switching: Promise<void> = Promise.resolve();
 
   onMount(() => {
     const stop = folio.onWorkspacesChanged(() => void refreshList());
+    const stopLinks = folio.onLinkOpened(() => void readLink());
     void start();
     return () => {
       stop();
+      stopLinks();
       void workspace?.close();
     };
   });
@@ -47,10 +50,15 @@
       const saved = readCurrent();
       await open(list.some((w) => w.id === saved) ? saved! : localId);
       repairs = await folio.startupNotices();
+      await readLink();
       void updates.start();
     } catch (e) {
       error = message(e);
     }
+  }
+
+  async function readLink() {
+    link = (await folio.takeOpenedLink().catch(() => null)) ?? link;
   }
 
   async function refreshList() {
@@ -124,8 +132,10 @@
       {workspace}
       {workspaces}
       {notice}
+      {link}
       onSwitch={(id) => switchTo(id)}
       onNoticeShown={() => (notice = null)}
+      onLinkShown={() => (link = null)}
     />
   {/key}
 {:else if error}

@@ -226,6 +226,16 @@ impl DocStore {
         index::backlinks(&self.conn, page_id)
     }
 
+    pub fn link_targets(&self, page_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT target_id FROM links WHERE source_id = ?1")?;
+        let targets = stmt
+            .query_map([page_id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(targets)
+    }
+
     pub fn tags(&self) -> Result<Vec<TagCount>> {
         index::tags(&self.conn)
     }

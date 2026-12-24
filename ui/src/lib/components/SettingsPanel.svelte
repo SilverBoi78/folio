@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    ArrowLeftRight,
     CalendarDays,
     CircleHelp,
     Download,
@@ -182,7 +183,12 @@
     }
   }
 
-  function openDialog(kind: 'sign-in' | 'invite') {
+  function manage(account: AccountInfo) {
+    onClose();
+    ui.dialog = { kind: 'account', account };
+  }
+
+  function openDialog(kind: 'sign-in' | 'invite' | 'transfer') {
     onClose();
     ui.dialog = { kind };
   }
@@ -405,7 +411,7 @@
         <section data-section="servers" aria-labelledby="servers-title">
           <h3 id="servers-title">Servers and accounts</h3>
           <p class="lead">
-            Share workspaces with friends through a Folio server you or someone you know runs. Your own notes stay on this device.
+            Reach your notes from other devices and share them, through a Folio server you or someone you know runs. My Notes stays on this device until you copy or move pages to a server.
           </p>
           {#each accounts as account (account.id)}
             {@const line = describeSync(account.status)}
@@ -417,6 +423,8 @@
               </span>
               {#if account.status.state === 'signed-out'}
                 <button type="button" class="btn" onclick={() => openDialog('sign-in')}>Sign in again</button>
+              {:else}
+                <button type="button" class="btn" title="Devices, password and people" onclick={() => manage(account)}>Manage…</button>
               {/if}
               <button
                 type="button"
@@ -437,7 +445,8 @@
           {/each}
           <div class="actions">
             <button type="button" class="btn" onclick={() => openDialog('sign-in')}><Server size={14} />Add a server…</button>
-            <button type="button" class="btn" onclick={() => openDialog('invite')}><Link2 size={14} />Join with an invite link…</button>
+            <button type="button" class="btn" onclick={() => openDialog('invite')}><Link2 size={14} />Use a link…</button>
+            <button type="button" class="btn" onclick={() => openDialog('transfer')}><ArrowLeftRight size={14} />Copy or move pages…</button>
           </div>
         </section>
       {/if}

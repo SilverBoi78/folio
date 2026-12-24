@@ -121,6 +121,8 @@ pub struct AccountRecord {
     pub server_name: String,
     pub user: User,
     #[serde(default)]
+    pub admin: bool,
+    #[serde(default)]
     pub workspaces: Vec<WorkspaceSummary>,
 }
 
@@ -351,6 +353,7 @@ mod tests {
                 username: id.into(),
                 name: id.into(),
             },
+            admin: false,
             workspaces: workspaces
                 .iter()
                 .map(|w| WorkspaceSummary {
