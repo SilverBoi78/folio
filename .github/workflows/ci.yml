@@ -14,20 +14,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
-    name: Lint and test
+  interface:
+    name: Interface and web app
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
-
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: clippy
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
 
@@ -44,22 +39,45 @@ jobs:
         working-directory: ui
       - run: npm run test:e2e --workspace ui
 
-      - run: npm run build --workspace ui
-
+      - run: cargo clippy -p folio-web --target wasm32-unknown-unknown --locked -- -D warnings
       - run: npm run build:web --workspace ui
-      - run: npx playwright install --with-deps firefox webkit
-        working-directory: ui
-      - run: npm run test:web --workspace ui
       - uses: actions/upload-artifact@v4
         with:
           name: web-app
           path: ui/dist-web
           if-no-files-found: error
           retention-days: 3
+      - run: npx playwright install --with-deps firefox webkit
+        working-directory: ui
+      - run: npm run test:web --workspace ui
+
+  check:
+    name: Lint and test
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
 
       - run: cargo fmt --all --check
+      - run: npm ci
+      - run: npm run build --workspace ui
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy -p folio-web --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo test --workspace --locked
 
   install-scripts:
@@ -82,7 +100,7 @@ jobs:
 
   server-windows:
     name: Server (Windows)
-    needs: check
+    needs: [interface, check]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,7 +124,7 @@ jobs:
 
   server:
     name: Server (static Linux binary)
-    needs: check
+    needs: [interface, check]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -136,7 +154,7 @@ jobs:
 
   docker:
     name: Server (Docker image)
-    needs: check
+    needs: [interface, check]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -151,7 +169,7 @@ jobs:
 
   android:
     name: Android app
-    needs: check
+    needs: [interface, check]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -182,7 +200,7 @@ jobs:
 
   bundle:
     name: Installers (${{ matrix.name }})
-    needs: check
+    needs: [interface, check]
     strategy:
       fail-fast: false
       matrix:
