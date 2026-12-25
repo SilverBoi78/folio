@@ -72,6 +72,7 @@ test('a 5k-block page types without lag', async ({ page }) => {
 test('a 500-row database scrolls smoothly', async ({ page }) => {
   const names = page.locator('[data-row] .title-text');
   await page.goto('/?blank');
+  await expect(page.getByRole('main')).toBeVisible();
   await page.evaluate(() =>
     (window as unknown as { folioMock: { seedDatabase: (t: string, n: number) => Promise<string> } }).folioMock.seedDatabase(
       'Big list',

@@ -22,6 +22,7 @@ const row = (page: Page, name: string) => tree(page).getByRole('treeitem', { nam
 
 async function keyboard(page: Page, open: boolean) {
   await page.setViewportSize({ width: WIDTH, height: open ? HEIGHT - KEYBOARD : HEIGHT });
+  await expect(main(page)).toHaveCount(open ? 0 : 1);
 }
 
 async function middle(of: Locator): Promise<{ x: number; y: number }> {
@@ -155,6 +156,7 @@ test('format selected words and edit links', async ({ page }) => {
   await page.getByLabel('Link address').fill('example.com/read');
   await page.getByRole('button', { name: 'Done' }).tap();
   await expect(content(page).locator('a')).toHaveAttribute('href', 'https://example.com/read');
+  await expect(content(page)).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowLeft');
   await expect(page.getByRole('button', { name: 'Open example.com/read' })).toBeVisible();
