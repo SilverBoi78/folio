@@ -169,6 +169,59 @@ impl Host for TestHost {
     }
 }
 
+struct Relay {
+    addr: String,
+    frozen: tokio::sync::watch::Sender<bool>,
+}
+
+impl Relay {
+    async fn to(server: &Server) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (frozen, freeze) = tokio::sync::watch::channel(false);
+        let target = server.addr.clone();
+        tokio::spawn(async move {
+            while let Ok((near, _)) = listener.accept().await {
+                let far = tokio::net::TcpStream::connect(&target).await.unwrap();
+                let (near_in, near_out) = near.into_split();
+                let (far_in, far_out) = far.into_split();
+                let old = *freeze.borrow();
+                tokio::spawn(pass_on(near_in, far_out, freeze.clone(), old));
+                tokio::spawn(pass_on(far_in, near_out, freeze.clone(), old));
+            }
+        });
+        Self { addr, frozen }
+    }
+}
+
+async fn pass_on(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    mut freeze: tokio::sync::watch::Receiver<bool>,
+    unaffected: bool,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buffer = vec![0; 16 * 1024];
+    loop {
+        tokio::select! {
+            changed = freeze.changed(), if !unaffected => {
+                if changed.is_ok() && *freeze.borrow() {
+                    std::future::pending::<()>().await;
+                }
+                return;
+            }
+            read = from.read(&mut buffer) => match read {
+                Ok(n) if n > 0 => {
+                    if to.write_all(&buffer[..n]).await.is_err() {
+                        return;
+                    }
+                }
+                _ => return,
+            },
+        }
+    }
+}
+
 struct Device {
     host: Arc<TestHost>,
     engine: Engine,
@@ -177,6 +230,10 @@ struct Device {
 
 impl Device {
     fn connect(server: &Server, token: &str) -> Self {
+        Self::connect_to(&server.url(), token)
+    }
+
+    fn connect_to(url: &str, token: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let host = Arc::new(TestHost {
             hubs: Mutex::new(HashMap::new()),
@@ -184,7 +241,7 @@ impl Device {
             recorded: Mutex::new(Recorded::default()),
             _dir: dir,
         });
-        let client = Client::new(&server.url()).unwrap().with_token(token);
+        let client = Client::new(url).unwrap().with_token(token);
         let engine = Engine::start(client, host.clone());
         Self {
             host,
@@ -819,6 +876,45 @@ async fn a_workspace_made_while_connecting_is_not_forgotten() {
         a.engine.refresh();
         a.wait_for_workspace(&ws).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_that_died_while_the_device_slept_is_noticed_on_waking() {
+    let server = Server::start().await;
+    let (ann, token) = server.user("ann");
+    let ws = server.workspace(&ann, &[]);
+    let relay = Relay::to(&server).await;
+    let phone = Device::connect_to(&format!("http://{}", relay.addr), &token);
+    phone.wait_for_workspace(&ws).await;
+    until("synced", || phone.status(&ws) == Some(State::Synced)).await;
+
+    phone.engine.reconnect();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(
+        phone.account(),
+        Some(State::Synced),
+        "a good connection stays"
+    );
+
+    relay.frozen.send(true).unwrap();
+    phone.add_page(&ws, "written-asleep", "Written asleep", None);
+    phone.engine.reconnect();
+    let woke = Instant::now();
+    until("the edit arrives over a new connection", || {
+        let (meta, _) = server
+            .state
+            .db
+            .with(|c| folio_server::docs::load(c, &folio_protocol::DocKey::new(&ws, &ws).unwrap()))
+            .unwrap();
+        extract::page_entries(&meta)
+            .is_some_and(|pages| pages.iter().any(|p| p.id == "written-asleep"))
+    })
+    .await;
+    assert!(
+        woke.elapsed() < Duration::from_secs(12),
+        "{:?}",
+        woke.elapsed()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

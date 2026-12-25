@@ -181,6 +181,25 @@ as `call(method, json, bytes)`.
 - **Building:** `npm run build:web -w ui` compiles `crates/web`, runs `crates/web-build` and writes
   `ui/dist-web`. The server's `build.rs` packs that folder into the binary if it's there.
 
+## The Android app
+
+It's the same Tauri app as on a computer, with the same UI, `crates/core` and `crates/sync`. The Android
+project is in `apps/desktop/src-tauri/gen/android` and is edited by hand where needed. What differs:
+
+- **`phone.rs`** replaces `files.rs`, and talks to **`PhonePlugin.kt`** for whatever only Android can do:
+  choosing where to save or what to import, printing, the size of the status bar, and the color of its icons.
+  There is no mirror and no updater.
+- **Sign-in tokens** (`Tokens.kt`) are encrypted with a key that never leaves Android's keystore. Notes and
+  tokens are kept out of Google's app backup.
+- **Sending bytes.** Android's WebView can't pass binary to Rust, only text. `rawBody` in `TauriBackend.ts`
+  sends base64 there, and `raw_body` in `commands.rs` accepts both.
+- **Screen edges.** `PhonePlugin` sets `--edge-*` on the page, since the WebView's own `env(safe-area-inset-*)`
+  isn't reliable. Styles use `--safe-*`, which is the larger of the two.
+- **Sleeping.** On pause everything is saved. On return the sync engine asks each server for a sign of life and
+  reconnects if none comes within 5 seconds, because Android drops connections without telling the app.
+- **Certificates** come from Android's own store (`crates/sync/src/tls.rs`), plus the fingerprints of servers
+  with their own certificate.
+
 ## Moving pages between workspaces
 
 `transfer.rs` in `crates/core` copies pages from one workspace's store to another's. A page is copied as its

@@ -53,7 +53,7 @@
   .bottom {
     display: flex;
     flex: none;
-    padding: 5px 4px calc(5px + env(safe-area-inset-bottom));
+    padding: 5px 4px calc(5px + var(--safe-bottom));
     touch-action: manipulation;
   }
 

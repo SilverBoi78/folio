@@ -1,8 +1,13 @@
 mod accounts;
 mod commands;
+#[cfg(not(target_os = "android"))]
+mod files;
 mod links;
 mod mirror;
 mod people;
+#[cfg(target_os = "android")]
+mod phone;
+#[cfg(not(target_os = "android"))]
 mod updates;
 mod workspaces;
 
@@ -22,7 +27,12 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime};
 use tauri_plugin_deep_link::DeepLinkExt;
 
-use accounts::{Accounts, Keychain, TokenStore};
+#[cfg(target_os = "android")]
+use phone as files;
+#[cfg(target_os = "android")]
+use phone as updates;
+
+use accounts::{Accounts, TokenStore};
 use workspaces::{Kind, Registry, SharedMeta, WorkspaceState, Workspaces};
 
 const ATTACHMENT_SCHEME: &str = "attachment";
@@ -47,7 +57,7 @@ pub struct AppState {
 pub struct StartupProblem(pub String);
 
 impl AppState {
-    fn open(data_dir: &Path) -> folio_core::Result<Self> {
+    fn open(data_dir: &Path, tokens: Arc<dyn TokenStore>) -> folio_core::Result<Self> {
         let (registry, registry_problem) = Registry::load(data_dir);
         workspaces::sweep_removed(data_dir, &registry);
         let (store, repair) = DocStore::open_checked(data_dir.join("folio.db"))?;
@@ -56,7 +66,7 @@ impl AppState {
             store,
             AttachmentStore::open(data_dir.join("attachments"))?,
             registry,
-            Arc::new(Keychain),
+            tokens,
         )?;
         if let Some(repair) = repair {
             state.notice(workspaces::repair_notice(
@@ -136,19 +146,10 @@ impl AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = with_commands(Builder::default());
-    if std::env::var_os(DATA_DIR_VAR).is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            links::show_window(app);
-        }));
-    }
-    let app = builder
+    let app = platform_plugins(with_commands(Builder::default()))
         .plugin(tauri_plugin_deep_link::init())
         .manage(links::OpenedLink::default())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(updates::Updates::default())
         .setup(|app| {
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 links::receive(app.handle(), &urls);
@@ -162,7 +163,7 @@ pub fn run() {
             };
             let opened = std::fs::create_dir_all(&data_dir)
                 .map_err(folio_core::Error::from)
-                .and_then(|()| AppState::open(&data_dir));
+                .and_then(|()| AppState::open(&data_dir, token_store(app.handle())));
             match opened {
                 Ok(state) => {
                     app.manage(state);
@@ -182,11 +183,55 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Folio failed to start");
 
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            flush_all(app);
+    app.run(|app, event| match event {
+        RunEvent::Exit => flush_all(app),
+        #[cfg(target_os = "android")]
+        RunEvent::WindowEvent {
+            event: tauri::WindowEvent::Suspended,
+            ..
+        } => {
+            let app = app.clone();
+            std::thread::spawn(move || settle(&app));
         }
+        #[cfg(target_os = "android")]
+        RunEvent::WindowEvent {
+            event: tauri::WindowEvent::Resumed,
+            ..
+        } => {
+            if let Some(state) = app.try_state::<AppState>() {
+                accounts::check_connections(&state);
+            }
+        }
+        _ => {}
     });
+}
+
+#[cfg(not(target_os = "android"))]
+fn platform_plugins(mut builder: Builder<tauri::Wry>) -> Builder<tauri::Wry> {
+    if std::env::var_os(DATA_DIR_VAR).is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            links::show_window(app);
+        }));
+    }
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
+}
+
+#[cfg(target_os = "android")]
+fn platform_plugins(builder: Builder<tauri::Wry>) -> Builder<tauri::Wry> {
+    builder.plugin(phone::init())
+}
+
+#[cfg(not(target_os = "android"))]
+fn token_store(_: &AppHandle) -> Arc<dyn TokenStore> {
+    Arc::new(accounts::Keychain)
+}
+
+#[cfg(target_os = "android")]
+fn token_store(app: &AppHandle) -> Arc<dyn TokenStore> {
+    Arc::new(phone::Keystore::new(app))
 }
 
 pub(crate) fn flush_all<R: Runtime>(app: &AppHandle<R>) {
@@ -194,6 +239,13 @@ pub(crate) fn flush_all<R: Runtime>(app: &AppHandle<R>) {
         return;
     };
     accounts::stop_all(&state);
+    settle(app);
+}
+
+fn settle<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
     for ws in state.workspaces.all() {
         {
             let mut hub = lock(&ws.hub);
@@ -305,15 +357,19 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::page_edited_at,
             commands::rebuild_index,
             commands::mirror_status,
-            commands::choose_mirror_folder,
-            commands::stop_mirror,
-            commands::open_mirror_folder,
-            commands::export_page,
-            commands::export_workspace,
-            commands::import_folder,
+            files::choose_mirror_folder,
+            files::stop_mirror,
+            files::open_mirror_folder,
+            files::export_page,
+            files::export_workspace,
+            files::import_folder,
             commands::check_transfer,
             commands::transfer_pages,
-            commands::print_page,
+            files::print_page,
+            #[cfg(target_os = "android")]
+            phone::screen_edges,
+            #[cfg(target_os = "android")]
+            phone::set_look,
             links::take_opened_link,
             people::devices,
             people::sign_out_device,
@@ -506,6 +562,41 @@ mod tests {
             .insert(&mut doc.transact_mut(), 0, s);
         doc.transact()
             .encode_state_as_update_v1(&StateVector::default())
+    }
+
+    #[test]
+    fn phones_send_bytes_as_text() {
+        use base64::Engine;
+        let TestApp { window, .. } = app();
+        let update =
+            base64::engine::general_purpose::STANDARD.encode(update_with_text("from a phone"));
+        invoke(
+            &window,
+            "apply_update",
+            InvokeBody::Json(serde_json::json!({ "base64": update })),
+            doc_header(DOC),
+        )
+        .unwrap();
+        let state = invoke(
+            &window,
+            "load_doc",
+            InvokeBody::Json(serde_json::json!({ "docId": DOC })),
+            HeaderMap::new(),
+        )
+        .unwrap();
+        let InvokeResponseBody::Raw(state) = state else {
+            panic!("load_doc answers with bytes");
+        };
+        assert_eq!(text_of(&state), "from a phone");
+        assert!(
+            invoke(
+                &window,
+                "apply_update",
+                InvokeBody::Json(serde_json::json!({ "base64": "not base64!" })),
+                doc_header(DOC),
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1497,7 +1588,8 @@ mod tests {
         std::fs::write(dir.path().join("folio.db"), b"not a database at all").unwrap();
         std::fs::write(dir.path().join("accounts.json"), b"{ not json").unwrap();
 
-        let state = AppState::open(dir.path()).unwrap();
+        let state =
+            AppState::open(dir.path(), Arc::new(accounts::MemoryTokens::default())).unwrap();
         let notices = std::mem::take(&mut *state.notices.lock().unwrap());
         assert_eq!(notices.len(), 2, "{notices:?}");
         assert!(
@@ -1523,7 +1615,8 @@ mod tests {
                 .any(|n| n.starts_with("accounts.json.damaged-")),
             "{names:?}"
         );
-        let state = AppState::open(dir.path()).unwrap();
+        let state =
+            AppState::open(dir.path(), Arc::new(accounts::MemoryTokens::default())).unwrap();
         assert!(state.notices.lock().unwrap().is_empty());
     }
 }

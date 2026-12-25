@@ -102,6 +102,13 @@
   const backend = ws.backend;
   let panel: HTMLElement;
   let body: HTMLElement;
+  let tabs: HTMLElement;
+
+  $effect(() => {
+    void current;
+    const tab = tabs.querySelector<HTMLElement>('[aria-current="true"]');
+    if (tab) tabs.scrollTo?.({ left: tab.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2 });
+  });
   let current = $state<SettingsSection>('appearance');
   let sections = $derived(
     (
@@ -290,7 +297,7 @@
     bind:this={panel}
     onkeydown={(e) => trapTab(panel, e)}
   >
-    <nav aria-label="Settings sections">
+    <nav aria-label="Settings sections" bind:this={tabs}>
       <h2 id="settings-title">Settings</h2>
       {#each sections as [id, name, Icon] (id)}
         <button type="button" aria-current={current === id} onclick={() => jump(id)}><Icon size={16} /><span>{name}</span></button>
@@ -563,7 +570,7 @@
             <dt>Version</dt>
             <dd>{info.version}</dd>
             <dt>{ui.can.mirror ? 'Data folder' : 'Notes are kept'}</dt>
-            <dd class="path">{info.dataDir ?? 'In memory (browser preview, nothing is saved)'}</dd>
+            <dd class:path={ui.can.mirror}>{info.dataDir ?? 'In memory (browser preview, nothing is saved)'}</dd>
           </dl>
         {/if}
       </section>
@@ -1064,7 +1071,7 @@
   :global([data-phone]) .settings {
     width: 100%;
     height: 100%;
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    padding: var(--safe-top) 0 var(--safe-bottom);
     border: 0;
     border-radius: 0;
   }
@@ -1078,7 +1085,7 @@
 
   :global([data-phone]) nav h2 {
     position: absolute;
-    top: calc(16px + env(safe-area-inset-top));
+    top: calc(16px + var(--safe-top));
     left: 8px;
   }
 
@@ -1087,7 +1094,7 @@
   }
 
   :global([data-phone]) .close {
-    top: calc(8px + env(safe-area-inset-top));
+    top: calc(8px + var(--safe-top));
     right: 6px;
   }
 

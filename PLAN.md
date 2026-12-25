@@ -526,3 +526,8 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-12-24 | On touch, a toolbar above the keyboard replaces the block handle and the selection menu, and `/`, `[[` and `@` lists open in the same place | Phones put their own menu over a selection, and floating menus end up behind the keyboard |
 | 2026-12-24 | Blocks are moved from the toolbar, not dragged by long-press | A long press in text selects a word on every phone |
 | 2026-12-24 | In a browser on a phone, the back button closes the open menu or sheet, then goes back a page | Android's back button would otherwise leave Folio with a menu open |
+| 2026-12-24 | The Android app is the desktop app's Tauri project, not a second one, and what only Android can do is one small Kotlin plugin | Notes, sync and UI stay one implementation. The project forbids `unsafe`, which rules out calling Android from Rust directly |
+| 2026-12-24 | On waking, the sync engine drops pooled connections and expects an answer from the server within 5 seconds | Android cuts sockets silently while the app sleeps, and Folio looked connected for over a minute without syncing |
+| 2026-12-24 | On Android, bytes travel from the page to Rust as base64 | The WebView can't send binary, so nothing was saved at all. A 12-megapixel photo still appears in under a second |
+| 2026-12-24 | The sheet holding a page uses `overflow: clip`, not `hidden` | Hidden content can still be scrolled by code. Turning a phone with a tall image selected scrolled the top bar off the screen |
+| 2026-12-24 | The Android app id is `io.github.silverboi78.folio` | It can never change after a release, and it needs no domain name |

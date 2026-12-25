@@ -37,9 +37,7 @@ pub(crate) async fn connect(client: Client) -> Result<Socket, Refused> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));
-    let connector = client
-        .pin()
-        .map(|pin| tokio_tungstenite::Connector::Rustls(crate::tls::pinned_config(pin)));
+    let connector = crate::tls::config_for(client.pin()).map(tokio_tungstenite::Connector::Rustls);
     let pinned = client.pin().is_some();
     let socket = match tokio_tungstenite::connect_async_tls_with_config(
         request,

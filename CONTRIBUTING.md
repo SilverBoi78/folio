@@ -34,6 +34,19 @@ To try collaboration on one computer, run the server (see the README), keep `npm
 and start a second copy of the app with its own data folder:
 `FOLIO_DATA_DIR=/tmp/folio-second ./target/debug/folio-desktop`.
 
+### The Android app
+
+You also need JDK 17 or newer, the Android SDK (platform 37, build-tools 36) and NDK 28, with `ANDROID_HOME`,
+`NDK_HOME` and `JAVA_HOME` set.
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+npm run tauri android dev                                          # on a connected phone or emulator
+npm run tauri android build -- --debug --apk --target aarch64      # an APK to copy to a phone
+```
+
+The page inside a debug build can be inspected from `chrome://inspect`.
+
 ## Checks
 
 CI runs all of these, and a pull request should pass them:

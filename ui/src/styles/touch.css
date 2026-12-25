@@ -28,8 +28,8 @@
 }
 
 :root[data-phone] .shell {
-  padding-right: env(safe-area-inset-right);
-  padding-left: env(safe-area-inset-left);
+  padding-right: var(--safe-right);
+  padding-left: var(--safe-left);
 }
 
 :root[data-touch] :is(button, select, input:not([type='checkbox'], [type='radio'])):not(.prose *, .swatch) {
@@ -82,7 +82,7 @@
   width: auto !important;
   height: auto;
   max-height: min(78%, 620px);
-  padding: 22px 8px calc(10px + env(safe-area-inset-bottom));
+  padding: 22px 8px calc(10px + var(--safe-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   border-width: 1px 0 0;
@@ -163,7 +163,7 @@
 }
 
 :root[data-phone] .editor-notice {
-  bottom: calc(80px + env(safe-area-inset-bottom));
+  bottom: calc(80px + var(--safe-bottom));
   width: max-content;
 }
 

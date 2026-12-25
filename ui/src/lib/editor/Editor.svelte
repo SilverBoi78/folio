@@ -609,6 +609,10 @@
   });
 
   $effect(() => {
+    if (device.keyboard) return () => untrack(() => writing) && editor?.commands.blur();
+  });
+
+  $effect(() => {
     if (slash || linkMenu || dueMenu) touchBar?.closePanel();
   });
 

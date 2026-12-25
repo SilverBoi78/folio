@@ -470,7 +470,7 @@
     flex-direction: column;
     min-height: 0;
     margin: 0 var(--desk-gap) var(--desk-gap);
-    overflow: hidden;
+    overflow: clip;
     border-radius: var(--radius-sheet);
     background: var(--bg);
     box-shadow: var(--sheet-shadow);

@@ -99,6 +99,52 @@ pub fn pinned_config(pin: &str) -> Arc<ClientConfig> {
     Arc::new(config)
 }
 
+#[cfg(target_os = "android")]
+const ANDROID_ROOTS: [&str; 2] = [
+    "/apex/com.android.conscrypt/cacerts",
+    "/system/etc/security/cacerts",
+];
+
+#[cfg(target_os = "android")]
+pub fn trusted_config() -> Option<Arc<ClientConfig>> {
+    use rustls::pki_types::pem::PemObject;
+    use std::sync::OnceLock;
+
+    static CONFIG: OnceLock<Option<Arc<ClientConfig>>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore::empty();
+            for folder in ANDROID_ROOTS {
+                for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                    if let Ok(cert) = CertificateDer::from_pem_file(file.path()) {
+                        let _ = roots.add(cert);
+                    }
+                }
+                if !roots.is_empty() {
+                    break;
+                }
+            }
+            let config = ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+            Some(Arc::new(config))
+        })
+        .clone()
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn trusted_config() -> Option<Arc<ClientConfig>> {
+    None
+}
+
+pub fn config_for(pin: Option<&str>) -> Option<Arc<ClientConfig>> {
+    pin.map(pinned_config).or_else(trusted_config)
+}
+
 pub fn certificate_problem(error: &(dyn StdError + 'static), pinned: bool) -> Option<&'static str> {
     let mut next = Some(error);
     while let Some(e) = next {

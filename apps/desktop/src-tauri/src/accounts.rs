@@ -8,15 +8,16 @@ use folio_protocol::api::{
 };
 use folio_sync::{Client, Engine, Event, Host, State as SyncState, Status, Target};
 use serde::{Deserialize, Serialize};
-use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
+use tauri::ipc::{Channel, InvokeResponseBody, Request};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::AppState;
-use crate::commands::{CommandError, CommandResult, header};
+use crate::commands::{CommandError, CommandResult, header, raw_body};
 use crate::workspaces::{
     AccountRecord, Kind, SharedMeta, WorkspaceInfo, WorkspaceState, open_store,
 };
 
+#[cfg(not(target_os = "android"))]
 pub const KEYCHAIN_SERVICE: &str = "net.folio-notes.desktop";
 pub const ACCOUNTS_EVENT: &str = "accounts-changed";
 pub const WORKSPACES_EVENT: &str = "workspaces-changed";
@@ -32,8 +33,10 @@ pub trait TokenStore: Send + Sync {
     fn delete(&self, account: &str) -> Result<(), String>;
 }
 
+#[cfg(not(target_os = "android"))]
 pub struct Keychain;
 
+#[cfg(not(target_os = "android"))]
 impl TokenStore for Keychain {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
         let entry = keyring::Entry::new(KEYCHAIN_SERVICE, account).map_err(|e| e.to_string())?;
@@ -738,6 +741,19 @@ pub async fn reconnect(account_id: String, state: State<'_, AppState>) -> Comman
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+pub fn check_connections(state: &AppState) {
+    if let Ok(accounts) = state.accounts.lock() {
+        for engine in accounts
+            .live
+            .values()
+            .filter_map(|live| live.engine.as_ref())
+        {
+            engine.reconnect();
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn invite_details(
     link: String,
@@ -927,17 +943,13 @@ pub async fn open_presence(
 
 #[tauri::command]
 pub async fn send_presence(request: Request<'_>, state: State<'_, AppState>) -> CommandResult<()> {
-    let InvokeBody::Raw(update) = request.body() else {
-        return Err(CommandError::BadRequest(
-            "send_presence expects raw bytes".into(),
-        ));
-    };
+    let update = raw_body(&request)?;
     let workspace = header(&request, WORKSPACE_HEADER)
         .ok_or_else(|| CommandError::BadRequest(format!("missing {WORKSPACE_HEADER} header")))?;
     let doc = header(&request, DOC_HEADER)
         .ok_or_else(|| CommandError::BadRequest(format!("missing {DOC_HEADER} header")))?;
     if let Some(engine) = engine_for(&state, workspace) {
-        engine.send_presence(workspace, doc, update.clone());
+        engine.send_presence(workspace, doc, update.into_owned());
     }
     Ok(())
 }

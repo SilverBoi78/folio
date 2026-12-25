@@ -250,12 +250,12 @@
 
   :global([data-phone]) .scrim {
     align-items: flex-end;
-    padding: calc(24px + env(safe-area-inset-top)) 0 0;
+    padding: calc(24px + var(--safe-top)) 0 0;
   }
 
   :global([data-phone]) .modal {
     width: 100%;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--safe-bottom);
     border-width: 1px 0 0;
     border-radius: 18px 18px 0 0;
     animation-name: sheet-in;

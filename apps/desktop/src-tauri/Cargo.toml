@@ -15,21 +15,24 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build.workspace = true
 
 [dependencies]
+base64 = "0.22"
 blake3.workspace = true
 folio-core.workspace = true
 folio-protocol.workspace = true
 folio-sync.workspace = true
-keyring = "4"
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-deep-link = "2"
-tauri-plugin-dialog.workspace = true
 tauri-plugin-opener.workspace = true
-tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
-tauri-plugin-updater = "2"
 thiserror.workspace = true
 tokio = { version = "1", features = ["net", "time"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keyring = "4"
+tauri-plugin-dialog.workspace = true
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-updater = "2"
 
 [dev-dependencies]
 folio-server = { path = "../../../crates/server" }

@@ -1,3 +1,4 @@
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use folio_protocol::api::{
@@ -18,7 +19,7 @@ const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone)]
 pub struct Client {
-    http: reqwest::Client,
+    http: Arc<RwLock<reqwest::Client>>,
     server: String,
     base: String,
     pinned: bool,
@@ -31,7 +32,7 @@ impl Client {
         let (base, pin) = crate::split_pin(&server);
         let http = http_client(pin)?;
         Ok(Self {
-            http,
+            http: Arc::new(RwLock::new(http)),
             base: base.to_owned(),
             pinned: pin.is_some(),
             server,
@@ -43,6 +44,12 @@ impl Client {
         Self {
             token: Some(token.into()),
             ..self.clone()
+        }
+    }
+
+    pub fn forget_connections(&self) {
+        if let Ok(fresh) = http_client(self.pin()) {
+            *self.http.write().unwrap_or_else(PoisonError::into_inner) = fresh;
         }
     }
 
@@ -322,7 +329,12 @@ impl Client {
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let url = format!("{}{}{path}", self.base, folio_protocol::API_PREFIX);
-        let mut req = self.http.request(method, url).timeout(REQUEST_TIMEOUT);
+        let http = self
+            .http
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut req = http.request(method, url).timeout(REQUEST_TIMEOUT);
         if let Some(token) = &self.token {
             req = req.bearer_auth(token);
         }
@@ -391,8 +403,8 @@ fn http_client(pin: Option<&str>) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .user_agent(concat!("Folio/", env!("CARGO_PKG_VERSION")));
-    if let Some(pin) = pin {
-        builder = builder.tls_backend_preconfigured((*crate::tls::pinned_config(pin)).clone());
+    if let Some(config) = crate::tls::config_for(pin) {
+        builder = builder.tls_backend_preconfigured((*config).clone());
     }
     builder.build().map_err(|e| Error::Network(e.to_string()))
 }

@@ -2,6 +2,7 @@ import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { toBase64 } from './base64';
 import type {
   AcceptAs,
   Accepted,
@@ -40,9 +41,17 @@ import type {
   WorkspaceInfo,
 } from './Backend';
 
+const EDGES = ['top', 'right', 'bottom', 'left'] as const;
+
+export const onAndroid = () => /Android/.test(navigator.userAgent);
+
 export class TauriFolio implements Folio {
   readonly kind = 'tauri';
-  readonly can = { privateNotes: true, manyServers: true, mirror: true, backButton: false };
+  readonly can = { privateNotes: true, manyServers: true, mirror: !onAndroid(), backButton: onAndroid() };
+
+  constructor() {
+    if (onAndroid()) void showEdges().catch(() => {});
+  }
 
   startupProblem(): Promise<string | null> {
     return invoke<string | null>('startup_problem');
@@ -216,8 +225,8 @@ export class TauriFolio implements Folio {
     await invoke('remove_person', { accountId, userId });
   }
 
-  async setWindowTheme(theme: 'dark' | 'light'): Promise<void> {
-    await getCurrentWindow().setTheme(theme);
+  setWindowTheme(theme: 'dark' | 'light'): Promise<void> {
+    return showTheme(theme);
   }
 }
 
@@ -226,8 +235,9 @@ export class TauriBackend implements Backend {
 
   constructor(readonly workspaceId: string) {}
 
-  appInfo(): Promise<AppInfo> {
-    return invoke<AppInfo>('app_info');
+  async appInfo(): Promise<AppInfo> {
+    const info = await invoke<AppInfo>('app_info');
+    return onAndroid() ? { ...info, dataDir: 'Inside Folio on this phone. Uninstalling Folio deletes any notes that aren’t on a server.' } : info;
   }
 
   workspace(): Promise<WorkspaceInfo> {
@@ -251,7 +261,7 @@ export class TauriBackend implements Backend {
   async applyUpdate(docId: string, update: Uint8Array, subscriber?: string): Promise<void> {
     const headers: Record<string, string> = { 'folio-doc-id': docId, 'folio-workspace-id': this.workspaceId };
     if (subscriber) headers['folio-subscriber'] = subscriber;
-    await invoke('apply_update', update, { headers });
+    await invoke('apply_update', rawBody(update), { headers });
   }
 
   async deleteDoc(docId: string): Promise<void> {
@@ -259,7 +269,7 @@ export class TauriBackend implements Backend {
   }
 
   putAttachment(bytes: Uint8Array): Promise<AttachmentInfo> {
-    return invoke<AttachmentInfo>('put_attachment', bytes, { headers: { 'folio-workspace-id': this.workspaceId } });
+    return invoke<AttachmentInfo>('put_attachment', rawBody(bytes), { headers: { 'folio-workspace-id': this.workspaceId } });
   }
 
   attachmentUrl(id: string, fresh = false): string {
@@ -348,7 +358,7 @@ export class TauriBackend implements Backend {
   }
 
   async sendPresence(docId: string, update: Uint8Array): Promise<void> {
-    await invoke('send_presence', update, { headers: { 'folio-doc-id': docId, 'folio-workspace-id': this.workspaceId } });
+    await invoke('send_presence', rawBody(update), { headers: { 'folio-doc-id': docId, 'folio-workspace-id': this.workspaceId } });
   }
 
   onSyncStatus(listener: (status: SyncStatus) => void): () => void {
@@ -375,13 +385,28 @@ export class TauriBackend implements Backend {
     await openUrl(url);
   }
 
-  async setWindowTheme(theme: 'dark' | 'light'): Promise<void> {
-    await getCurrentWindow().setTheme(theme);
+  setWindowTheme(theme: 'dark' | 'light'): Promise<void> {
+    return showTheme(theme);
   }
 
   #args(args: Record<string, unknown> = {}): Record<string, unknown> {
     return { workspaceId: this.workspaceId, ...args };
   }
+}
+
+function rawBody(bytes: Uint8Array): Uint8Array | { base64: string } {
+  return onAndroid() ? { base64: toBase64(bytes) } : bytes;
+}
+
+async function showTheme(theme: 'dark' | 'light'): Promise<void> {
+  if (!onAndroid()) return getCurrentWindow().setTheme(theme);
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  await invoke('set_look', { dark: theme === 'dark', color });
+}
+
+async function showEdges(): Promise<void> {
+  const edges = await invoke<Record<(typeof EDGES)[number], number>>('screen_edges');
+  for (const side of EDGES) document.documentElement.style.setProperty(`--edge-${side}`, `${edges[side]}px`);
 }
 
 async function createLink(command: string, args: Record<string, string>): Promise<CreatedLink> {

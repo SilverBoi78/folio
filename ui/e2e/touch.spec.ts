@@ -388,3 +388,27 @@ test('everything can be tapped, and nothing mentions keys a phone doesn’t have
   await page.getByRole('button', { name: 'Settings' }).tap();
   await noKeys('settings');
 });
+
+test('closing the keyboard puts the writing toolbar away', async ({ page }) => {
+  await page.goto('/');
+  await content(page).locator('p').first().tap();
+  await keyboard(page, true);
+  await expect(writing(page)).toBeVisible();
+  await keyboard(page, false);
+  await expect(writing(page)).toBeHidden();
+  await expect(content(page)).not.toBeFocused();
+});
+
+test('bringing something into view never moves the top bar off the screen', async ({ page }) => {
+  await page.goto('/');
+  await expect(content(page)).toBeVisible();
+  const top = await page.locator('.sheet').evaluate((sheet) => {
+    const tall = document.createElement('div');
+    tall.style.cssText = 'flex: none; height: 3000px';
+    sheet.append(tall);
+    tall.scrollIntoView({ block: 'end' });
+    sheet.scrollTop = 500;
+    return sheet.querySelector('.topbar')!.getBoundingClientRect().top;
+  });
+  expect(top).toBe(0);
+});

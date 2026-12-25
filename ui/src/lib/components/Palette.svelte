@@ -497,7 +497,7 @@
     width: 100%;
     height: 100%;
     max-height: none;
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    padding: var(--safe-top) 0 var(--safe-bottom);
     border: 0;
     border-radius: 0;
     background: var(--bg);

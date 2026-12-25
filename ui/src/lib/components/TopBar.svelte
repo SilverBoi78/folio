@@ -342,8 +342,8 @@
   :global([data-phone]) .topbar {
     gap: 2px;
     height: auto;
-    min-height: calc(var(--topbar-height) + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) 4px 0;
+    min-height: calc(var(--topbar-height) + var(--safe-top));
+    padding: var(--safe-top) 4px 0;
   }
 
   :global([data-phone]) .crumbs {

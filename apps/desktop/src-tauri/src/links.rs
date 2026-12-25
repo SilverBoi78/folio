@@ -27,6 +27,7 @@ pub fn receive<R: Runtime>(app: &AppHandle<R>, urls: &[Url]) {
 
 pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(not(target_os = "android"))]
         let _ = window.unminimize();
         let _ = window.set_focus();
     }

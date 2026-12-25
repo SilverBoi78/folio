@@ -4,6 +4,13 @@
   box-sizing: border-box;
 }
 
+html {
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--edge-top, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--edge-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--edge-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--edge-left, 0px));
+}
+
 html,
 body,
 #app {
@@ -202,10 +209,21 @@ kbd {
 }
 
 @media print {
+  @page {
+    margin: 14mm;
+  }
+
   html,
   body,
-  #app {
+  #app,
+  .shell {
     height: auto;
+    background: #fff !important;
+  }
+
+  .ProseMirror-selectednode,
+  .ProseMirror-selectednode img {
+    outline: none !important;
   }
 
   body {

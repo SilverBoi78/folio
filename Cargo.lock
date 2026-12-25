@@ -1631,6 +1631,7 @@ dependencies = [
 name = "folio-desktop"
 version = "1.0.1"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "folio-core",
  "folio-protocol",

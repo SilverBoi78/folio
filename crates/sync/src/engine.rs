@@ -33,6 +33,7 @@ const PAGES_AT_ONCE: usize = 500;
 const GATHER_FOR: Duration = Duration::from_millis(150);
 const BIG_DOWNLOAD: usize = 50;
 const KEEP_ALIVE: Duration = Duration::from_secs(30);
+const PROVE_WITHIN: Duration = Duration::from_secs(5);
 
 pub struct Target {
     pub workspace: String,
@@ -439,6 +440,7 @@ impl Runner {
         let mut heard = started;
         let mut refresh = interval_at(started + REFRESH_EVERY, REFRESH_EVERY);
         let mut keep_alive = interval_at(started + KEEP_ALIVE, KEEP_ALIVE);
+        let mut prove_by: Option<Instant> = None;
         let mut held_back = None;
         let ended = loop {
             if let Some(event) = held_back.take() {
@@ -456,11 +458,13 @@ impl Runner {
                 }
                 () = sleep_until(self.arrived.since.unwrap_or(started) + GATHER_FOR),
                     if self.arrived.since.is_some() => self.save_pages(),
-                () = sleep_until(heard + IDLE_TIMEOUT) => {
+                () = sleep_until(prove_by.unwrap_or(heard + IDLE_TIMEOUT)) => {
+                    self.client.forget_connections();
                     break Ended::Dropped("The server stopped answering.".into(), started.elapsed());
                 }
                 next = incoming.recv() => {
                     heard = Instant::now();
+                    prove_by = None;
                     match next {
                         None => {
                             break Ended::Dropped("The server closed the connection.".into(), started.elapsed());
@@ -485,6 +489,11 @@ impl Runner {
                 }
                 command = self.rx.recv() => match command {
                     None | Some(Command::Stop) => break Ended::Stopped,
+                    Some(Command::Reconnect) => {
+                        if prove_by.is_none() && self.ask_for_a_sign_of_life() {
+                            prove_by = Some(Instant::now() + PROVE_WITHIN);
+                        }
+                    }
                     Some(command) => {
                         if let Some(ended) = self.online(command) {
                             break ended;

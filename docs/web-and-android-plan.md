@@ -1,6 +1,6 @@
 # Folio on the web and on Android: Build Plan
 
-*Written 2026-12-24. Status: Phases 11 and 12 are built. Phases 13 and 14 aren't started. It continues the phases in
+*Written 2026-12-24. Status: Phases 11, 12 and 13 are built, and so are 14a and 14b. 14c and 14d aren't started. It continues the phases in
 [PLAN.md](../PLAN.md), which ends at Phase 10.*
 
 ## The goal
@@ -215,32 +215,34 @@ Settings that reflow. What's missing is touch.
 **Goal:** install Folio, connect it to your server, and have your notes offline.
 
 *14a. It runs*
-- [ ] Android NDK and Rust targets, `tauri android init`, Android 8 or later
-- [ ] Turn off on Android: the updater, the mirror, folder pickers and window themes
-- [ ] Sign-in tokens in Android's keystore, not the desktop keychain
-- [ ] Certificates: Android's trust store for normal servers, today's pins for local ones
-- [ ] `useHttpsScheme` on from the first release. Changing it later loses what the app has stored
-- [ ] Keep notes and tokens out of Google's automatic app backup; the server is the backup
+- [x] Android NDK and Rust targets, `tauri android init`, Android 8 or later
+- [x] Turn off on Android: the updater, the mirror and window themes. Folders are picked with Android's
+  own picker, so importing Markdown works on a phone too
+- [x] Sign-in tokens encrypted with a key from Android's keystore, not the desktop keychain
+- [x] Certificates: Android's trust store for normal servers, today's pins for local ones
+- [x] `useHttpsScheme` on from the first release. Changing it later loses what the app has stored
+- [x] Keep notes and tokens out of Google's automatic app backup; the server is the backup
 
 *14b. It behaves*
-- [ ] Back closes the open menu, then the sidebar, then goes back a page, then leaves the app
-- [ ] Android stops the app in the background: save on pause, reconnect as soon as it returns
-- [ ] Space for the status bar, camera cutout, gesture bar and keyboard on real phones, since
-  emulators are known to report these differently
+- [x] Back closes the keyboard, then the open menu, then the sidebar, then goes back a page, then leaves the app
+- [x] Android stops the app in the background: save on pause, reconnect as soon as it returns
+- [x] Space for the status bar, camera cutout, gesture bar and keyboard
+- [ ] The same on real phones, since emulators are known to report these differently
 
 *14c. It fits in*
 - [ ] Scan the **Add a device** code from Phase 11. It carries the server's address and fingerprint, since
   nobody can type 64 characters on a phone
 - [ ] Share to Folio: text, links and images from other apps go to today's note or a new page
-- [ ] Take a photo or pick one with the `/` menu; export and print through Android's share sheet
+- [ ] Take a photo, or pick one (picking works); share an export instead of saving it (saving and
+  printing work)
 - [ ] App shortcuts: New page, Today, Search
 
 *14d. It ships*
 - [ ] One release build makes the APK for GitHub and the bundle for Google Play, with the same signing
   key and version number. The key is ours and handed to Play when enrolling, a choice that can be
   made only once. It is backed up outside GitHub
-- [ ] Choose the app's permanent id before the first release. Today's `net.folio-notes.desktop` has a
-  hyphen, which Android ids can't contain
+- [ ] Confirm the app's permanent id before the first release: `io.github.silverboi78.folio`. The desktop
+  id `net.folio-notes.desktop` has a hyphen, which Android ids can't contain
 - [ ] The GitHub version tells you when a newer one exists. The Play version leaves updates to Play
 - [ ] Ready for Play: a privacy policy, the data safety form, account deletion, the Android version Play
   asks for, store pictures, and a demo server for the reviewers
@@ -249,10 +251,11 @@ Settings that reflow. What's missing is touch.
 - [ ] User guide: install, connect, share
 
 **Exit:**
-- Airplane mode on: open the app, find a page, edit it, restart the phone. Reconnect: the edit is on
-  the desktop.
-- A phone connects to a local-network server by scanning the code, with no domain.
-- Installing a newer APK over an older one keeps everything.
+- ✅ Airplane mode on: open the app, find a page, edit it, restart the phone. Reconnect: the edit is on
+  the desktop. (Done on a virtual phone.)
+- A phone connects to a local-network server by scanning the code, with no domain. (Pasting the address
+  works; scanning comes with 14c.)
+- ✅ Installing a newer APK over an older one keeps everything.
 - A week of daily use on at least two different phones without data loss.
 
 ---
