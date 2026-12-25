@@ -8,6 +8,7 @@ import type {
   Accepted,
   AccountInfo,
   AppInfo,
+  Arrival,
   AttachmentInfo,
   Backend,
   Backlink,
@@ -28,6 +29,8 @@ import type {
   Role,
   SearchHit,
   ServerCheck,
+  Shared,
+  ShortcutId,
   SyncStatus,
   TagCount,
   TaskEntry,
@@ -43,11 +46,25 @@ import type {
 
 const EDGES = ['top', 'right', 'bottom', 'left'] as const;
 
+const ARRIVAL_EVENT = 'folio-arrival';
+
+type TakenArrival =
+  | { kind?: undefined }
+  | { kind: 'shortcut'; id: ShortcutId }
+  | (Omit<Shared, 'pictures'> & { pictures: { name: string; file: string }[] });
+
 export const onAndroid = () => /Android/.test(navigator.userAgent);
 
 export class TauriFolio implements Folio {
   readonly kind = 'tauri';
-  readonly can = { privateNotes: true, manyServers: true, mirror: !onAndroid(), backButton: onAndroid() };
+  readonly can = {
+    privateNotes: true,
+    manyServers: true,
+    mirror: !onAndroid(),
+    backButton: onAndroid(),
+    scan: onAndroid(),
+    share: onAndroid(),
+  };
 
   constructor() {
     if (onAndroid()) void showEdges().catch(() => {});
@@ -163,6 +180,26 @@ export class TauriFolio implements Folio {
 
   onLinkOpened(listener: () => void): () => void {
     return subscribe('link-opened', () => listener());
+  }
+
+  async takeArrival(): Promise<Arrival | null> {
+    if (!onAndroid()) return null;
+    const found = await invoke<TakenArrival>('take_arrival');
+    if (found.kind !== 'share') return found.kind ? found : null;
+    const pictures = found.pictures.map(({ name, file }) => ({
+      name,
+      load: async () => new Uint8Array(await invoke<ArrayBuffer>('arrived_picture', { file: Number(file) })),
+    }));
+    return { ...found, pictures };
+  }
+
+  async showKeyboard(): Promise<void> {
+    if (onAndroid()) await invoke('show_keyboard');
+  }
+
+  onArrival(listener: () => void): () => void {
+    window.addEventListener(ARRIVAL_EVENT, listener);
+    return () => window.removeEventListener(ARRIVAL_EVENT, listener);
   }
 
   checkTransfer(workspaceId: string, selection: TransferSelection): Promise<TransferCheck> {
@@ -317,6 +354,10 @@ export class TauriBackend implements Backend {
 
   exportPage(pageId: string, format: ExportFormat): Promise<ExportResult | null> {
     return invoke<ExportResult | null>('export_page', this.#args({ pageId, format }));
+  }
+
+  async sharePage(pageId: string, format: ExportFormat): Promise<void> {
+    await invoke('share_page', this.#args({ pageId, format }));
   }
 
   exportWorkspace(format: ExportFormat): Promise<ExportResult | null> {

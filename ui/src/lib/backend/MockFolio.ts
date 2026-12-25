@@ -2,6 +2,7 @@ import type {
   AcceptAs,
   Accepted,
   AccountInfo,
+  Arrival,
   Backend,
   CreatedInvite,
   CreatedLink,
@@ -30,9 +31,11 @@ const SERVER_NAME = 'Folio server';
 const SYNCED: SyncStatus = { state: 'synced', message: null, retryInMs: null };
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
+const TOUCH = globalThis.matchMedia?.('(pointer: coarse)').matches ?? false;
+
 export class MockFolio implements Folio {
   readonly kind = 'mock';
-  readonly can = { privateNotes: true, manyServers: true, mirror: true, backButton: true };
+  readonly can = { privateNotes: true, manyServers: true, mirror: true, backButton: true, scan: TOUCH, share: TOUCH };
   readonly local: MockBackend;
   #spaces = new Map<string, MockBackend>();
   #accounts: AccountInfo[] = [];
@@ -42,6 +45,8 @@ export class MockFolio implements Folio {
   #accountListeners = new Set<() => void>();
   #linkListeners = new Set<() => void>();
   #openedLink: string | null = null;
+  #arrivalListeners = new Set<() => void>();
+  #arrival: Arrival | null = null;
   #devices: Device[] = [];
   #people: Person[] = [];
 
@@ -259,6 +264,24 @@ export class MockFolio implements Folio {
     const server = this.#spaces.get(workspaceId)?.info.server ?? 'https://notes.example.com';
     const code = `${role === 'viewer' ? 'view' : 'edit'}${Math.random().toString(16).slice(2, 10)}`;
     return { url: `${server}/invite/${code}`, role, expiresAt: Date.now() + WEEK_MS };
+  }
+
+  async takeArrival(): Promise<Arrival | null> {
+    const arrival = this.#arrival;
+    this.#arrival = null;
+    return arrival;
+  }
+
+  async showKeyboard(): Promise<void> {}
+
+  onArrival(listener: () => void): () => void {
+    this.#arrivalListeners.add(listener);
+    return () => this.#arrivalListeners.delete(listener);
+  }
+
+  arrive(arrival: Arrival) {
+    this.#arrival = arrival;
+    for (const listener of this.#arrivalListeners) listener();
   }
 
   async takeOpenedLink(): Promise<string | null> {

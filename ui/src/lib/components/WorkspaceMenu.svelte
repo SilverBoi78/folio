@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeftRight, Check, Cloud, HardDrive, Link2, Plus, Server } from '@lucide/svelte';
+  import { ArrowLeftRight, Check, Cloud, HardDrive, Link2, Plus, ScanQrCode, Server } from '@lucide/svelte';
   import type { WorkspaceInfo } from '../backend';
   import Popover from '../database/Popover.svelte';
   import { hostOf } from '../sync/address';
@@ -33,6 +33,11 @@
     void ui.switchTo(id);
   }
 
+  function scan() {
+    onClose();
+    ui.dialog = { kind: 'invite', scan: true };
+  }
+
   function dialog(kind: 'sign-in' | 'invite' | 'new-workspace' | 'transfer') {
     onClose();
     ui.dialog = { kind };
@@ -64,6 +69,9 @@
   {/each}
   <div class="actions">
     <button type="button" onclick={() => dialog('new-workspace')}><Plus size={16} />New shared workspace</button>
+    {#if ui.can.scan}
+      <button type="button" onclick={scan}><ScanQrCode size={16} />Scan a code</button>
+    {/if}
     <button type="button" onclick={() => dialog('invite')}><Link2 size={16} />Use a link</button>
     {#if ui.can.manyServers}
       <button type="button" onclick={() => dialog('sign-in')}><Server size={16} />Add a server</button>

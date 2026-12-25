@@ -13,6 +13,15 @@ export async function exportPage(ui: AppUi, pageId: string, format: ExportFormat
   }
 }
 
+export async function sharePage(ui: AppUi, pageId: string, format: ExportFormat) {
+  try {
+    await ui.flush();
+    await ui.workspace.backend.sharePage(pageId, format);
+  } catch (e) {
+    ui.notify(`Couldn't share the page: ${message(e)}`);
+  }
+}
+
 export async function exportWorkspace(ui: AppUi, format: ExportFormat) {
   try {
     const result = await ui.workspace.backend.exportWorkspace(format);

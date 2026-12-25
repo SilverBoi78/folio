@@ -169,6 +169,27 @@ Open your server's address in your phone's browser. Everything above works there
   back returns to the page you were on before.
 - **Tabs:** pages opened in a new tab are in a list behind the number at the top.
 
+## On Android
+
+The Folio app for Android keeps your notes on the phone, so they're all there without a connection. Everything
+under **On a phone or tablet** works the same in the app.
+
+- **Install:** download `Folio-android.apk` from the [releases page](../../../releases) on your phone and open it.
+  Android asks once whether your browser may install apps. It needs Android 8 or newer.
+- **Connect it to your server:** on a device that's signed in, open **Settings › Servers and accounts ›
+  Manage… › Add a device**. On the phone, tap **Pages**, then the workspace's name, then **Scan a code**. The code
+  works once and for 10 minutes. If you don't have another device, choose **Add a server** and type its address.
+- **Save things from other apps:** in any app, tap **Share** and pick **Folio**. Text, links and pictures go to
+  today's note, a new page or one of your recent pages.
+- **Take a photo:** tap **+** in the writing toolbar, then **Take a photo**.
+- **Send a page to someone:** the page's **⋯** menu has **Share as text…**, for a message, and **Share as a
+  file…**, which includes the pictures and opens in any browser.
+- **Shortcuts:** hold Folio's icon on the home screen for **New page**, **Today** and **Search**. Drag one out to
+  give it its own icon.
+
+**Notes that are only in *My Notes* live only on the phone.** Uninstalling Folio or losing the phone loses them.
+Copy or move them to a server, or export them, to be safe.
+
 ## Moving notes around
 
 **Copy or move pages**, in the workspace menu, works between any two workspaces: from My Notes to a
@@ -225,22 +246,30 @@ When there's a new version, Folio offers to install it at the bottom right. It c
 that off, or check right away, in **Settings › Updates**. Updates are signed, and Folio refuses one
 whose signature doesn't match.
 
+On Android, Folio tells you when a new version is out and downloads it in your browser. Open the download to
+install it; your notes stay. If you got Folio from Google Play, updates come from there instead.
+
 ## Where your notes are kept
 
 | System | Folder |
 |---|---|
 | Linux | `~/.local/share/net.folio-notes.desktop` |
 | Windows | `%APPDATA%\net.folio-notes.desktop` |
+| Android | inside the app, where no other app can read them |
 
 **Settings** shows the exact folder at the bottom. `folio.db` holds your own notes, `accounts/` holds
 the copies of shared workspaces, and `attachments/` holds images. To back up, copy the whole folder
 while Folio is closed, or use the Markdown mirror.
 
 Sign-in tokens for servers are kept in your system's keychain (GNOME Keyring or KWallet on Linux,
-Credential Manager on Windows), never in a file.
+Credential Manager on Windows, Android's keystore on phones), never in a readable file.
+
+What Folio does with your information is in [privacy.md](privacy.md).
 
 ## When something goes wrong
 
+- **The camera doesn't start when scanning a code.** Allow it in Android's **Settings › Apps › Folio ›
+  Permissions**, or copy the link on the other device and use **Paste a link instead**.
 - **Search, backlinks, tags or tasks look out of date.** **Settings › Help › Rebuild the search
   index.** It rebuilds them from your pages and changes nothing else.
 - **"Folio repaired your notes".** Folio checks its database every time it starts. If it finds damage

@@ -192,6 +192,10 @@ export class WebBackend implements Backend {
     return listen(this.#images, listener);
   }
 
+  async sharePage(): Promise<void> {
+    throw new Error('sharing a page to another app needs the Folio app on your phone');
+  }
+
   async print(): Promise<void> {
     window.print();
   }

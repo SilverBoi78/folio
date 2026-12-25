@@ -5,7 +5,7 @@ import { dropTarget, stepTarget, type DropZone } from './components/tree';
 import { today } from './dates';
 import { message } from './errors';
 import { normalizeTag } from './index/tags';
-import { exportPage, printPage } from './portability';
+import { exportPage, printPage, sharePage } from './portability';
 import { SyncedDoc } from './sync/SyncedDoc';
 import { pagePlace, Tabs, type Place } from './tabs.svelte';
 import { closeTopLayer } from './touch/layers';
@@ -23,7 +23,7 @@ const READ_ONLY = 'You can only view this workspace.';
 
 export type Dialog =
   | { kind: 'sign-in' }
-  | { kind: 'invite'; link?: string }
+  | { kind: 'invite'; link?: string; scan?: boolean }
   | { kind: 'new-workspace' }
   | { kind: 'share' }
   | { kind: 'account'; account: AccountInfo }
@@ -50,6 +50,8 @@ export type PageAction =
   | 'delete-forever'
   | 'export-markdown'
   | 'export-html'
+  | 'share-text'
+  | 'share-file'
   | 'print'
   | 'make-template'
   | 'unmake-template'
@@ -127,7 +129,7 @@ export class AppUi {
   }
 
   get can(): Abilities {
-    return this.folio?.can ?? { privateNotes: true, manyServers: false, mirror: true, backButton: false };
+    return this.folio?.can ?? { privateNotes: true, manyServers: false, mirror: true, backButton: false, scan: false, share: false };
   }
 
   get canEdit(): boolean {
@@ -469,6 +471,12 @@ export class AppUi {
       case 'export-html':
         await exportPage(this, pageId, 'html');
         break;
+      case 'share-text':
+        await sharePage(this, pageId, 'markdown');
+        break;
+      case 'share-file':
+        await sharePage(this, pageId, 'html');
+        break;
       case 'print':
         if (this.currentId === pageId) await printPage(this);
         break;
@@ -500,7 +508,7 @@ export class AppUi {
   }
 }
 
-export const READ_ONLY_ACTIONS: PageAction[] = ['open-in-new-tab', 'export-markdown', 'export-html', 'print', 'transfer'];
+export const READ_ONLY_ACTIONS: PageAction[] = ['open-in-new-tab', 'share-text', 'share-file', 'export-markdown', 'export-html', 'print', 'transfer'];
 
 export function setAppUi(ui: AppUi) {
   setContext(KEY, ui);

@@ -52,6 +52,8 @@ const leftBehind = (page: Page) =>
     return { files, keys, caches: await caches.keys() };
   });
 
+const keepsNotes = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('folio.web') ?? '{}').keep === true);
+
 const context = (browser: Browser): Promise<BrowserContext> => browser.newContext({ baseURL: 'http://localhost:4180' });
 
 test('the sign-in page is accessible and explains a wrong password', async ({ page }) => {
@@ -112,9 +114,10 @@ test('a browser that cannot keep notes says so and still works', async ({ page }
   await synced(page);
 });
 
-test('kept notes open and change without a connection, then sync', async ({ page, context: mine, browser }) => {
+test('kept notes open and change without a connection, then sync', async ({ page, context: mine, browser, browserName }) => {
   const ann = await account(page);
   await signIn(page, ann, true);
+  test.skip(browserName === 'webkit' && !(await keepsNotes(page)), 'This WebKit has no storage for keeping notes');
   await newPage(page, 'Plans', 'first line');
   await synced(page);
   await page.waitForFunction(() => navigator.serviceWorker.ready.then((r) => !!r.active));

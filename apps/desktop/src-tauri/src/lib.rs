@@ -370,6 +370,14 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             phone::screen_edges,
             #[cfg(target_os = "android")]
             phone::set_look,
+            #[cfg(target_os = "android")]
+            phone::show_keyboard,
+            #[cfg(target_os = "android")]
+            phone::take_arrival,
+            #[cfg(target_os = "android")]
+            phone::arrived_picture,
+            #[cfg(target_os = "android")]
+            phone::share_page,
             links::take_opened_link,
             people::devices,
             people::sign_out_device,

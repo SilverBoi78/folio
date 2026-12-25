@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { encode } from 'uqr';
+  import { encodeQR } from 'qr';
 
   interface Props {
     text: string;
@@ -7,14 +7,14 @@
   }
 
   let { text, label }: Props = $props();
-  let code = $derived(encode(text, { border: 2 }));
+  let rows = $derived(encodeQR(text, 'raw', { border: 2, ecc: 'medium' }));
   let path = $derived(
-    code.data.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : []))).join(''),
+    rows.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : []))).join(''),
   );
 </script>
 
-<svg viewBox="0 0 {code.size} {code.size}" role="img" aria-label={label} shape-rendering="crispEdges">
-  <rect width={code.size} height={code.size} fill="#fff" />
+<svg viewBox="0 0 {rows.length} {rows.length}" role="img" aria-label={label} shape-rendering="crispEdges">
+  <rect width={rows.length} height={rows.length} fill="#fff" />
   <path d={path} fill="#000" />
 </svg>
 

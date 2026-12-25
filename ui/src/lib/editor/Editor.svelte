@@ -6,6 +6,7 @@
     Bold,
     CalendarDays,
     CalendarX,
+    Camera,
     Code,
     CopyPlus,
     Database,
@@ -113,6 +114,7 @@
   let linkMenuEl = $state<HTMLDivElement>();
   let blockMenu = $state<HTMLDivElement>();
   let fileInput: HTMLInputElement;
+  let cameraInput = $state<HTMLInputElement>()!;
   let editor = $state.raw<Editor | null>(null);
 
   let tick = $state(0);
@@ -141,6 +143,7 @@
     toggle: ListCollapse,
     table: Table,
     image: ImageIcon,
+    photo: Camera,
     link: FileSymlink,
     database: Database,
     template: LayoutTemplate,
@@ -156,6 +159,7 @@
 
   const slashContext = {
     pickImage: () => fileInput.click(),
+    takePhoto: device.touch ? () => cameraInput.click() : undefined,
     createDatabase: () => createDatabase(),
     templates: () => templates(),
     insertTemplate: (id: string) => insertTemplate(id),
@@ -660,6 +664,13 @@
     buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
   }
 
+  async function onPhotoTaken() {
+    const [photo] = cameraInput.files ?? [];
+    const named = photo && new File([photo], 'Photo.jpg', { type: photo.type || 'image/jpeg' });
+    cameraInput.value = '';
+    if (editor && named) await insertImages(editor, [named]);
+  }
+
   async function onFilePicked() {
     const files = [...(fileInput.files ?? [])];
     fileInput.value = '';
@@ -679,6 +690,18 @@
   bind:this={fileInput}
   onchange={onFilePicked}
 />
+{#if touch}
+  <input
+    class="visually-hidden"
+    type="file"
+    accept="image/*"
+    capture="environment"
+    tabindex="-1"
+    aria-hidden="true"
+    bind:this={cameraInput}
+    onchange={onPhotoTaken}
+  />
+{/if}
 
 {#snippet linkForm()}
   <form class="link-form" novalidate onsubmit={applyLink}>

@@ -13,6 +13,7 @@
     Link2,
     Palette,
     RefreshCw,
+    ScanQrCode,
     Server,
     X,
     type LucideIcon,
@@ -137,7 +138,7 @@
       case 'current':
         return 'You have the newest version.';
       case 'available':
-        return `Folio ${updates.found?.version} is ready to install.`;
+        return updates.found?.download ? `Folio ${updates.found.version} is out.` : `Folio ${updates.found?.version} is ready to install.`;
       case 'downloading':
         return `Downloading Folio ${updates.found?.version}…`;
       case 'installing':
@@ -200,6 +201,11 @@
   function openDialog(kind: 'sign-in' | 'invite' | 'transfer') {
     onClose();
     ui.dialog = { kind };
+  }
+
+  function scan() {
+    onClose();
+    ui.dialog = { kind: 'invite', scan: true };
   }
 
   async function signOut(account: AccountInfo) {
@@ -460,6 +466,9 @@
             {#if ui.can.manyServers}
               <button type="button" class="btn" onclick={() => openDialog('sign-in')}><Server size={14} />Add a server…</button>
             {/if}
+            {#if ui.can.scan}
+              <button type="button" class="btn" onclick={scan}><ScanQrCode size={14} />Scan a code…</button>
+            {/if}
             <button type="button" class="btn" onclick={() => openDialog('invite')}><Link2 size={14} />Use a link…</button>
             <button type="button" class="btn" onclick={() => openDialog('transfer')}><ArrowLeftRight size={14} />Copy or move pages…</button>
           </div>
@@ -527,7 +536,7 @@
           </label>
           <div class="actions">
             {#if updates.phase === 'available'}
-              <button type="button" class="btn primary" onclick={() => updates.install()}><Download size={14} />Restart and update</button>
+              <button type="button" class="btn primary" onclick={() => updates.install()}><Download size={14} />{updates.installLabel}</button>
             {:else}
               <button
                 type="button"

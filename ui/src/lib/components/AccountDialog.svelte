@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { ArrowLeftRight, Cloud, KeyRound, Link2, LoaderCircle, ShieldCheck, Smartphone, Users } from '@lucide/svelte';
+  import { ArrowLeftRight, Cloud, KeyRound, Link2, LoaderCircle, ScanQrCode, ShieldCheck, Smartphone, Users } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import type { AccountInfo, InviteDetails, ServerCheck } from '../backend';
   import { message } from '../errors';
-  import { isFolioLink, isPinned, shownServer } from '../sync/address';
+  import { isFolioLink, isPinned, scannedLink, shownServer } from '../sync/address';
   import { getAppUi, type Dialog } from '../ui.svelte';
+  import CodeScanner from './CodeScanner.svelte';
   import Modal from './Modal.svelte';
 
   interface Props {
@@ -22,12 +23,13 @@
     | { kind: 'sign-up'; server: ServerCheck }
     | { kind: 'signed-in'; account: AccountInfo }
     | { kind: 'invite-link' }
+    | { kind: 'scan' }
     | { kind: 'invite'; link: string; details: InviteDetails; mode: 'new' | 'existing' }
     | { kind: 'new-workspace' };
 
   // svelte-ignore state_referenced_locally
   let step = $state<Step>(
-    dialog.kind === 'sign-in' ? { kind: 'server' } : dialog.kind === 'invite' ? { kind: 'invite-link' } : { kind: 'new-workspace' },
+    dialog.kind === 'sign-in' ? { kind: 'server' } : dialog.kind === 'invite' ? { kind: dialog.scan ? 'scan' : 'invite-link' } : { kind: 'new-workspace' },
   );
   let busy = $state(false);
   let error = $state<string | null>(null);
@@ -53,6 +55,8 @@
         return "You're signed in";
       case 'invite-link':
         return 'Use a link';
+      case 'scan':
+        return 'Scan a code';
       case 'invite':
         return step.details.kind === 'device'
           ? 'Sign in on this device'
@@ -137,6 +141,15 @@
     });
   }
 
+  function onCode(text: string): boolean {
+    const found = scannedLink(text);
+    if (!found) return false;
+    link = found;
+    step = { kind: 'invite-link' };
+    readLink();
+    return true;
+  }
+
   function acceptForUser(e?: SubmitEvent) {
     e?.preventDefault();
     if (step.kind !== 'invite') return;
@@ -214,6 +227,10 @@
         <input bind:value={address} placeholder="notes.example.com" autocomplete="url" inputmode="url" autocapitalize="none" spellcheck="false" />
       </label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if ui.can.scan}
+        <button type="button" class="secondary scan" onclick={() => (step = { kind: 'scan' })}><ScanQrCode size={17} />Scan a code instead</button>
+        <p class="hint">On a device that’s signed in: <b>Settings › Servers and accounts › Manage… › Add a device</b>.</p>
+      {/if}
       <div class="actions">
         <button type="button" class="link" onclick={() => (step = { kind: 'invite-link' })}>I have a link</button>
         <button class="primary" disabled={busy || !address.trim()}>
@@ -296,11 +313,19 @@
       </label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
+        {#if ui.can.scan}
+          <button type="button" class="secondary" onclick={() => (step = { kind: 'scan' })}><ScanQrCode size={15} />Scan a code</button>
+        {/if}
         <button class="primary" disabled={busy || !link.trim()}>
           {#if busy}<LoaderCircle size={15} />{/if}Continue
         </button>
       </div>
     </form>
+  {:else if step.kind === 'scan'}
+    <CodeScanner {onCode} />
+    <div class="actions">
+      <button type="button" class="link" onclick={() => (step = { kind: 'invite-link' })}>Paste a link instead</button>
+    </div>
   {:else if step.kind === 'invite' && step.details.user}
     {@const d = step.details}
     <div class="card">
@@ -420,6 +445,14 @@
     margin-top: -8px;
     color: var(--muted);
     font-size: 0.875em;
+  }
+
+  .scan {
+    align-self: stretch;
+  }
+
+  .scan + .hint {
+    margin-top: -6px;
   }
 
   .choices {

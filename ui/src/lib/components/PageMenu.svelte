@@ -8,11 +8,13 @@
     FileCode,
     FileDown,
     FilePlus,
+    FileUp,
     IndentDecrease,
     IndentIncrease,
     LayoutTemplate,
     Printer,
     RotateCcw,
+    Share2,
     SmilePlus,
     SquarePen,
     Trash,
@@ -76,6 +78,9 @@
       list.push({ action: 'make-template', label: 'Use as template', icon: LayoutTemplate });
     }
     if (ui.folio) list.push({ action: 'transfer', label: 'Copy or move to…', icon: ArrowLeftRight });
+    if (ui.can.share) {
+      list.push({ action: 'share-text', label: 'Share as text…', icon: Share2 }, { action: 'share-file', label: 'Share as a file…', icon: FileUp });
+    }
     list.push(
       { action: 'export-markdown', label: 'Export as Markdown', icon: FileDown },
       { action: 'export-html', label: 'Export as HTML', icon: FileCode },

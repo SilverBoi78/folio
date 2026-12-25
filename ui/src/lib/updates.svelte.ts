@@ -17,6 +17,7 @@ export class Updates {
   progress = $state<number | null>(null);
   error = $state<string | null>(null);
   dismissed = $state(false);
+  installLabel = $derived(this.found?.download ? 'Download' : 'Restart and update');
 
   constructor(private readonly folio: Folio) {}
 
@@ -46,6 +47,7 @@ export class Updates {
 
   async install() {
     if (!this.found) return;
+    if (this.found.download) return this.#download();
     this.phase = 'downloading';
     this.progress = 0;
     this.error = null;
@@ -59,6 +61,17 @@ export class Updates {
         }
       });
       this.phase = 'installing';
+    } catch (e) {
+      this.phase = 'failed';
+      this.error = message(e);
+    }
+  }
+
+  async #download() {
+    try {
+      await this.folio.installUpdate(() => {});
+      this.phase = 'available';
+      this.dismissed = true;
     } catch (e) {
       this.phase = 'failed';
       this.error = message(e);

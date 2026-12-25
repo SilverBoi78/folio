@@ -188,7 +188,7 @@ project is in `apps/desktop/src-tauri/gen/android` and is edited by hand where n
 
 - **`phone.rs`** replaces `files.rs`, and talks to **`PhonePlugin.kt`** for whatever only Android can do:
   choosing where to save or what to import, printing, the size of the status bar, and the color of its icons.
-  There is no mirror and no updater.
+  There is no mirror.
 - **Sign-in tokens** (`Tokens.kt`) are encrypted with a key that never leaves Android's keystore. Notes and
   tokens are kept out of Google's app backup.
 - **Sending bytes.** Android's WebView can't pass binary to Rust, only text. `rawBody` in `TauriBackend.ts`
@@ -197,6 +197,16 @@ project is in `apps/desktop/src-tauri/gen/android` and is edited by hand where n
   isn't reliable. Styles use `--safe-*`, which is the larger of the two.
 - **Sleeping.** On pause everything is saved. On return the sync engine asks each server for a sign of life and
   reconnects if none comes within 5 seconds, because Android drops connections without telling the app.
+- **Things from other apps.** `Arrivals.kt` remembers what was shared to Folio, or which home screen shortcut was
+  used, and tells the page with a `folio-arrival` event. The page fetches it with `takeArrival`, which copies the
+  pictures into the app's cache (HEIC becomes JPEG). `ArrivalDialog.svelte` asks where it goes and
+  `workspace/arrival.ts` writes it, also into a page that's open. Only `content://` files of other apps are read, so
+  no app can make Folio hand over its own files.
+- **The camera.** Scanning (`CodeScanner.svelte`) runs in the page, with `getUserMedia` and the `qr` package, so
+  it needs no Google services and works offline. Photos come from the phone's camera app through a file input with
+  `capture`; leftovers are deleted an hour later.
+- **New versions.** The app reads the same `latest.json` as the desktop updater and opens the APK's download link.
+  It stays quiet if Google Play installed it, or if the build has no `updater` address in its config.
 - **Certificates** come from Android's own store (`crates/sync/src/tls.rs`), plus the fingerprints of servers
   with their own certificate.
 

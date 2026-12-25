@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import type { AppearanceStore } from '../appearance.svelte';
-  import type { AppInfo, Backend, Folio, WorkspaceInfo } from '../backend';
+  import type { AppInfo, Arrival, Backend, Folio, WorkspaceInfo } from '../backend';
   import { buildCommands } from '../commands';
   import { printPage } from '../portability';
   import { browserKey } from '../shortcuts';
@@ -13,6 +13,7 @@
   import { AppUi, setAppUi } from '../ui.svelte';
   import type { Workspace } from '../workspace/workspace.svelte';
   import AccountDialog from './AccountDialog.svelte';
+  import ArrivalDialog from './ArrivalDialog.svelte';
   import BottomBar from './BottomBar.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
   import ManageAccountDialog from './ManageAccountDialog.svelte';
@@ -39,9 +40,11 @@
     workspaces?: WorkspaceInfo[];
     notice?: string | null;
     link?: string | null;
+    arrival?: Arrival | null;
     onSwitch?: (id: string) => Promise<void>;
     onNoticeShown?: () => void;
     onLinkShown?: () => void;
+    onArrivalDone?: () => void;
   }
 
   let {
@@ -52,9 +55,11 @@
     workspaces = [],
     notice = null,
     link = null,
+    arrival = null,
     onSwitch = async () => {},
     onNoticeShown = () => {},
     onLinkShown = () => {},
+    onArrivalDone = () => {},
   }: Props = $props();
   // svelte-ignore state_referenced_locally
   const ui = new AppUi(workspace, {
@@ -152,6 +157,11 @@
   });
 
   $effect(() => {
+    const arrived = arrival;
+    if (arrived) untrack(() => receive(arrived));
+  });
+
+  $effect(() => {
     void ui.currentId;
     void ui.tasksOpen;
     void ui.dialog;
@@ -198,6 +208,18 @@
       ui.onStep = () => {};
       for (const stop of stops) stop();
     };
+  }
+
+  function receive(arrived: Arrival) {
+    if (arrived.kind === 'share') return;
+    onArrivalDone();
+    if (arrived.id === 'new-page') ui.newPage();
+    else if (arrived.id === 'today') void ui.openDaily();
+    else {
+      ui.openSearch();
+      tick().then(() => document.querySelector<HTMLInputElement>('.search input')?.focus());
+    }
+    void folio?.showKeyboard().catch(() => {});
   }
 
   function openTrash() {
@@ -404,6 +426,11 @@
         openShortcuts();
       }}
     />
+  {/if}
+  {#if arrival?.kind === 'share'}
+    {#key arrival}
+      <ArrivalDialog shared={arrival} onClose={onArrivalDone} />
+    {/key}
   {/if}
   {#if shortcutsOpen}
     <ShortcutsDialog onClose={() => (shortcutsOpen = false)} />

@@ -531,3 +531,8 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-12-24 | On Android, bytes travel from the page to Rust as base64 | The WebView can't send binary, so nothing was saved at all. A 12-megapixel photo still appears in under a second |
 | 2026-12-24 | The sheet holding a page uses `overflow: clip`, not `hidden` | Hidden content can still be scrolled by code. Turning a phone with a tall image selected scrolled the top bar off the screen |
 | 2026-12-24 | The Android app id is `io.github.silverboi78.folio` | It can never change after a release, and it needs no domain name |
+| 2026-12-24 | Codes are scanned in the page, with the camera and a small JavaScript decoder | Google's scanner needs Play services, which some phones don't have, and downloads itself on first use. This one also needs no extra Kotlin and is tested like the rest of the UI |
+| 2026-12-24 | Something shared to Folio is shown with a choice of today's note, a new page or a recent page | Saving straight away would hide where it went, and one tap is quick enough |
+| 2026-12-24 | A page is shared as text, or as one HTML file with its pictures inside | Both open on any phone. A Markdown file or a zip doesn't |
+| 2026-12-24 | One Android signing key signs the GitHub APK and the Google Play bundle, and one build decides at run time where updates come from | The two versions can replace each other without losing notes, and there's nothing to keep in step |
+| 2026-12-24 | The Android app links to a new version's download instead of installing it | Installing needs a permission that Google Play restricts |

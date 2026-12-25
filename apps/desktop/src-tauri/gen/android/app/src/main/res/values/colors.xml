@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="page">#212526</color>
+    <color name="shortcut_background">#e2e6e6</color>
+    <color name="shortcut_line">#146189</color>
 </resources>

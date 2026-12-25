@@ -4,6 +4,8 @@ mod attachments;
 mod engine;
 mod platform;
 #[cfg(not(target_family = "wasm"))]
+pub mod releases;
+#[cfg(not(target_family = "wasm"))]
 pub mod tls;
 
 use std::sync::{Arc, Mutex};

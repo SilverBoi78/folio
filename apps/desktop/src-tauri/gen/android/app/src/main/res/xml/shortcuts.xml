@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new-page"
+        android:icon="@drawable/shortcut_new_page"
+        android:shortcutShortLabel="@string/shortcut_new_page">
+        <intent
+            android:action="io.github.silverboi78.folio.shortcut.new-page"
+            android:targetPackage="io.github.silverboi78.folio"
+            android:targetClass="io.github.silverboi78.folio.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="today"
+        android:icon="@drawable/shortcut_today"
+        android:shortcutShortLabel="@string/shortcut_today">
+        <intent
+            android:action="io.github.silverboi78.folio.shortcut.today"
+            android:targetPackage="io.github.silverboi78.folio"
+            android:targetClass="io.github.silverboi78.folio.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:icon="@drawable/shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="io.github.silverboi78.folio.shortcut.search"
+            android:targetPackage="io.github.silverboi78.folio"
+            android:targetClass="io.github.silverboi78.folio.MainActivity" />
+    </shortcut>
+</shortcuts>

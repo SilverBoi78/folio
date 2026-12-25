@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { AppearanceStore } from './lib/appearance.svelte';
-  import type { Folio, WorkspaceInfo } from './lib/backend';
+  import type { Arrival, Folio, WorkspaceInfo } from './lib/backend';
   import Modal from './lib/components/Modal.svelte';
   import Shell from './lib/components/Shell.svelte';
   import SignIn from './lib/components/SignIn.svelte';
   import UpdateBanner from './lib/components/UpdateBanner.svelte';
   import { device } from './lib/touch/device.svelte';
+  import { closeTopLayer } from './lib/touch/layers';
   import { setUpdates, Updates } from './lib/updates.svelte';
   import { welcome } from './lib/workspace/starter';
   import { Workspace } from './lib/workspace/workspace.svelte';
@@ -34,18 +35,21 @@
   let notice = $state<string | null>(null);
   let repairs = $state<string[]>([]);
   let link = $state<string | null>(null);
+  let arrival = $state.raw<Arrival | null>(null);
   let gate = $state<'closed' | 'open' | 'ended'>('closed');
   let switching: Promise<void> = Promise.resolve();
 
   onMount(() => {
     const stop = folio.onWorkspacesChanged(() => void refreshList());
     const stopLinks = folio.onLinkOpened(() => void readLink());
+    const stopArrivals = folio.onArrival(() => void readArrival());
     const stopSession = session?.onEnded(() => void onSessionEnded()) ?? (() => {});
     void start();
     return () => {
       stopSession();
       stop();
       stopLinks();
+      stopArrivals();
       void workspace?.close();
     };
   });
@@ -85,6 +89,7 @@
       notice ??= session?.notice() ?? null;
       repairs = await folio.startupNotices();
       await readLink();
+      await readArrival();
       void updates.start();
     } catch (e) {
       error = message(e);
@@ -93,6 +98,14 @@
 
   async function readLink() {
     link = (await folio.takeOpenedLink().catch(() => null)) ?? link;
+  }
+
+  async function readArrival() {
+    if (!workspace) return;
+    const next = await folio.takeArrival().catch(() => null);
+    if (!next) return;
+    while (closeTopLayer());
+    arrival = next;
   }
 
   async function refreshList() {
@@ -169,9 +182,11 @@
       {workspaces}
       {notice}
       {link}
+      {arrival}
       onSwitch={(id) => switchTo(id)}
       onNoticeShown={() => (notice = null)}
       onLinkShown={() => (link = null)}
+      onArrivalDone={() => (arrival = null)}
     />
   {/key}
 {:else if error}

@@ -17,6 +17,7 @@ export type SlashIcon =
   | 'toggle'
   | 'table'
   | 'image'
+  | 'photo'
   | 'link'
   | 'database'
   | 'template'
@@ -38,6 +39,7 @@ export interface TemplateRef {
 
 export interface SlashContext {
   pickImage: () => void;
+  takePhoto?: () => void;
   createDatabase: () => Promise<string | null>;
   templates?: () => TemplateRef[];
   insertTemplate?: (id: string) => Promise<JSONContent[] | null>;
@@ -107,6 +109,21 @@ export function slashItems(ctx: SlashContext): SlashItem[] {
         ctx.pickImage();
       },
     },
+    ...(ctx.takePhoto
+      ? [
+          {
+            id: 'photo',
+            title: 'Take a photo',
+            hint: '',
+            icon: 'photo' as const,
+            keywords: ['camera', 'picture', 'image'],
+            run: (e: Editor, r: Range) => {
+              chain(e, r).run();
+              ctx.takePhoto?.();
+            },
+          },
+        ]
+      : []),
   ];
 }
 

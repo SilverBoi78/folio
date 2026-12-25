@@ -23,12 +23,12 @@
       {:else if updates.phase === 'failed'}
         Couldn't update: {updates.error}
       {:else}
-        Folio {updates.found.version} is ready.{#if updates.found.notes}
+        Folio {updates.found.version} is {updates.found.download ? 'out' : 'ready'}.{#if updates.found.notes}
           <span class="notes">{updates.found.notes}</span>{/if}
       {/if}
     </p>
     {#if !busy}
-      <button class="primary" onclick={() => updates.install()}>{updates.phase === 'failed' ? 'Try again' : 'Restart and update'}</button>
+      <button class="primary" onclick={() => updates.install()}>{updates.phase === 'failed' ? 'Try again' : updates.installLabel}</button>
       <button class="icon-btn" aria-label="Not now" title="Not now" onclick={() => (updates.dismissed = true)}><X size={16} /></button>
     {/if}
     {#if updates.phase === 'downloading' && updates.progress !== null}

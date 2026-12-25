@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { encodeQR } from 'qr';
 
 const WIDTH = 360;
 const HEIGHT = 740;
@@ -411,4 +412,131 @@ test('bringing something into view never moves the top bar off the screen', asyn
     return sheet.querySelector('.topbar')!.getBoundingClientRect().top;
   });
   expect(top).toBe(0);
+});
+
+type Mock = { arrive: (arrival: unknown) => void; local: { shares: { format: string }[] } };
+
+const arrive = (page: Page, arrival: unknown) =>
+  page.evaluate((a) => (window as unknown as { folioMock: Mock }).folioMock.arrive(a), arrival);
+
+test('things shared from other apps go where you choose', async ({ page }) => {
+  await page.goto('/');
+  await expect(title(page)).toBeVisible();
+  const link = { kind: 'share', title: 'Best pancakes', text: 'https://example.com/pancakes', pictures: [], skipped: 0 };
+  await main(page).getByRole('button', { name: 'Search' }).tap();
+  await arrive(page, { ...link, title: 'Replaced by the next one' });
+  await arrive(page, link);
+  const dialog = page.getByRole('dialog', { name: 'Add to Folio' });
+  await expect(dialog).toContainText('Best pancakes');
+  await check(page, 'adding something shared');
+  await dialog.getByRole('button', { name: 'Today’s note' }).tap();
+  await expect(dialog).toHaveCount(0);
+  await expect(title(page)).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  await expect(content(page).getByRole('link', { name: 'Best pancakes' })).toHaveAttribute('href', link.text);
+
+  await arrive(page, { ...link, title: '', text: 'Eggs' });
+  await dialog.getByRole('button', { name: 'Today’s note' }).tap();
+  await expect(content(page)).toContainText('Eggs');
+  await expect(content(page).getByRole('link', { name: 'Best pancakes' })).toBeVisible();
+
+  await arrive(page, { ...link, title: 'Camping', text: 'Tent\nPegs' });
+  await dialog.getByRole('button', { name: 'New page' }).tap();
+  await expect(title(page)).toHaveValue('Camping');
+  await expect(content(page).locator('p')).toHaveText(['Tent', 'Pegs']);
+
+  await arrive(page, { ...link, title: '', text: 'Stove' });
+  await dialog.getByRole('group', { name: 'Recent pages' }).getByRole('button', { name: 'Camping' }).tap();
+  await expect(content(page).locator('p')).toHaveText(['Tent', 'Pegs', 'Stove']);
+
+  await arrive(page, { ...link, title: '', text: '' });
+  await expect(dialog).toContainText('something else');
+  await dialog.getByRole('button', { name: 'OK' }).tap();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('shortcuts on the home screen icon open the right place', async ({ page }) => {
+  await page.goto('/');
+  await expect(title(page)).toBeVisible();
+  await main(page).getByRole('button', { name: 'Pages' }).tap();
+  await expect(tree(page)).toBeVisible();
+  await arrive(page, { kind: 'shortcut', id: 'new-page' });
+  await expect(tree(page)).toBeHidden();
+  await expect(title(page)).toBeFocused();
+  await expect(title(page)).toHaveValue('');
+  await arrive(page, { kind: 'shortcut', id: 'today' });
+  await expect(title(page)).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  await arrive(page, { kind: 'shortcut', id: 'search' });
+  await expect(page.locator('.search input')).toBeFocused();
+});
+
+test('scan a code to sign in on a local network', async ({ page }) => {
+  const pin = 'ab'.repeat(32);
+  const show = async (text: string) => {
+    const rows = encodeQR(text, 'raw', { border: 4 });
+    await page.evaluate((r) => ((window as unknown as { code: boolean[][] }).code = r), rows);
+  };
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 });
+      const paint = canvas.getContext('2d')!;
+      setInterval(() => {
+        paint.fillStyle = '#888';
+        paint.fillRect(0, 0, 640, 480);
+        const rows = (window as unknown as { code?: boolean[][] }).code ?? [];
+        const size = 380 / rows.length;
+        rows.forEach((row, y) =>
+          row.forEach((dark, x) => {
+            paint.fillStyle = dark ? '#111' : '#eee';
+            paint.fillRect(130 + x * size, 50 + y * size, size + 0.5, size + 0.5);
+          }),
+        );
+      }, 50);
+      return canvas.captureStream();
+    };
+  });
+  await page.goto('/');
+  await main(page).getByRole('button', { name: 'Pages' }).tap();
+  await page.getByRole('button', { name: /My Notes/ }).tap();
+  await page.getByRole('button', { name: 'Add a server' }).tap();
+  await page.getByRole('button', { name: 'Scan a code instead' }).tap();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveAccessibleName('Scan a code');
+  await show('WIFI:S:home;;');
+  await expect(dialog).toContainText('isn’t from Folio');
+  await check(page, 'scanning a code');
+  await show(`https://192.168.1.20:8443/invite/device42#pin=${pin}`);
+  await expect(dialog).toHaveAccessibleName('Sign in on this device');
+  await dialog.getByRole('button', { name: 'Sign in' }).tap();
+  await expect(dialog).toHaveAccessibleName("You're signed in");
+});
+
+test('the camera being off is explained', async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotAllowedError'));
+  });
+  await page.goto('/');
+  await main(page).getByRole('button', { name: 'Pages' }).tap();
+  await page.getByRole('button', { name: /My Notes/ }).tap();
+  await page.getByRole('button', { name: 'Scan a code' }).tap();
+  await expect(page.getByRole('alert')).toContainText('isn’t allowed to use the camera');
+  await page.getByRole('button', { name: 'Paste a link instead' }).tap();
+  await expect(page.getByRole('textbox', { name: 'Link' })).toBeVisible();
+});
+
+test('take a photo into a page and share the page', async ({ page }) => {
+  await page.goto('/');
+  await newPage(page, 'Whiteboard');
+  await page.keyboard.press('Enter');
+  await keyboard(page, true);
+  await writing(page).getByRole('button', { name: 'Add a block' }).tap();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('group', { name: 'Add a block' }).getByRole('button', { name: 'Take a photo' }).tap();
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await (await chooser).setFiles({ name: 'JPEG_2026.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  await expect(content(page).getByRole('img', { name: 'Photo' })).toBeVisible();
+  await keyboard(page, false);
+
+  await page.getByRole('button', { name: 'Page options' }).tap();
+  await page.getByRole('menuitem', { name: 'Share as text…' }).tap();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { folioMock: Mock }).folioMock.local.shares)).toMatchObject([{ format: 'markdown' }]);
 });

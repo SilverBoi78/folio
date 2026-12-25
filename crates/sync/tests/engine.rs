@@ -1013,3 +1013,30 @@ fn state_vectors_encode_like_yjs() {
         doc.transact().state_vector()
     );
 }
+
+#[tokio::test]
+async fn a_newer_release_is_found() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 2048]).await;
+            let body = r#"{"version":"1.2.0","notes":"Faster","platforms":{}}"#;
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(answer.as_bytes()).await;
+        }
+    });
+    let found = folio_sync::releases::newer_than("1.1.9", &url)
+        .await
+        .unwrap();
+    assert_eq!(found.unwrap().notes.as_deref(), Some("Faster"));
+    let found = folio_sync::releases::newer_than("1.2.0", &url)
+        .await
+        .unwrap();
+    assert_eq!(found, None);
+}

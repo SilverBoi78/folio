@@ -1,17 +1,20 @@
 package io.github.silverboi78.folio
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.print.PrintManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
+import androidx.core.content.FileProvider
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -28,7 +31,8 @@ import java.io.IOException
 import java.util.Locale
 import kotlin.concurrent.thread
 
-private const val BIGGEST_FILE = 25L * 1024 * 1024
+private const val KEYBOARD_DELAY_MS = 250L
+private const val PHOTO_KEPT_MS = 60L * 60 * 1000
 private val USEFUL = setOf("md", "markdown", "png", "jpg", "jpeg", "gif", "webp", "avif")
 
 @InvokeArg
@@ -50,6 +54,14 @@ class PickArgs {
 }
 
 @InvokeArg
+class ShareArgs {
+  lateinit var title: String
+  var text: String? = null
+  var mime: String? = null
+  var path: String? = null
+}
+
+@InvokeArg
 class LookArgs {
   var dark = true
   lateinit var color: String
@@ -58,6 +70,7 @@ class LookArgs {
 @TauriPlugin
 class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   private val tokens = Tokens(activity)
+  private val arrivals = Arrivals(activity)
   private var webView: WebView? = null
   private var edges = Insets.NONE
   private var background = Color.TRANSPARENT
@@ -74,6 +87,21 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(content)
+    arrivals.note(activity.intent)
+    thread { forgetTakenPhotos() }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    if (arrivals.note(intent)) {
+      webView?.evaluateJavascript("window.dispatchEvent(new Event('folio-arrival'))", null)
+    }
+  }
+
+  private fun forgetTakenPhotos() {
+    val old = System.currentTimeMillis() - PHOTO_KEPT_MS
+    activity.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+      ?.listFiles { file -> file.lastModified() < old }
+      ?.forEach { it.delete() }
   }
 
   private fun edgesInPage(): Map<String, Double> {
@@ -110,6 +138,15 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       }
       invoke.resolve()
     }
+  }
+
+  @Command
+  fun keyboard(invoke: Invoke) {
+    activity.window.decorView.postDelayed({
+      webView?.requestFocus()
+      WindowCompat.getInsetsController(activity.window, activity.window.decorView).show(WindowInsetsCompat.Type.ime())
+    }, KEYBOARD_DELAY_MS)
+    invoke.resolve()
   }
 
   @Command
@@ -169,7 +206,45 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     inBackground(invoke) {
       val out = activity.contentResolver.openOutputStream(target, "wt") ?: throw IOException("that place can't be written to")
       out.use { File(args.path).inputStream().use { source -> source.copyTo(it) } }
-      JSObject().apply { put("name", nameOf(target) ?: args.name) }
+      JSObject().apply { put("name", activity.contentResolver.nameOf(target) ?: args.name) }
+    }
+  }
+
+  @Command
+  fun takeArrival(invoke: Invoke) {
+    val into = File(invoke.parseArgs(PickArgs::class.java).into)
+    inBackground(invoke) { arrivals.take(into) }
+  }
+
+  @Command
+  fun share(invoke: Invoke) {
+    val args = invoke.parseArgs(ShareArgs::class.java)
+    val intent = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_SUBJECT, args.title)
+    val path = args.path
+    if (path == null) {
+      intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT, args.text.orEmpty())
+    } else {
+      val file = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", File(path))
+      intent.setType(args.mime).putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      intent.clipData = ClipData.newUri(activity.contentResolver, args.title, file)
+    }
+    activity.runOnUiThread {
+      activity.startActivity(Intent.createChooser(intent, null))
+      invoke.resolve()
+    }
+  }
+
+  @Command
+  fun installer(invoke: Invoke) {
+    attempt(invoke) {
+      val packages = activity.packageManager
+      val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        packages.getInstallSourceInfo(activity.packageName).installingPackageName
+      } else {
+        @Suppress("DEPRECATION")
+        packages.getInstallerPackageName(activity.packageName)
+      }
+      JSObject().apply { put("name", name) }
     }
   }
 
@@ -183,7 +258,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     inBackground(invoke) {
       val root = DocumentsContract.getTreeDocumentId(tree)
       copyFolder(tree, root, into)
-      val name = nameOf(DocumentsContract.buildDocumentUriUsingTree(tree, root))
+      val name = activity.contentResolver.nameOf(DocumentsContract.buildDocumentUriUsingTree(tree, root))
       JSObject().apply { put("name", name ?: "Imported notes") }
     }
   }
@@ -216,11 +291,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       }
     }
   }
-
-  private fun nameOf(document: Uri): String? =
-    activity.contentResolver.query(document, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-      if (it.moveToFirst()) it.getString(0) else null
-    }
 
   private fun chosen(result: ActivityResult): Uri? =
     if (result.resultCode == Activity.RESULT_OK) result.data?.data else null

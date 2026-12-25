@@ -71,6 +71,7 @@ export class MockBackend implements Backend {
   #peers = new Map<number, { awareness: Awareness; docs: string[] }>();
   #seeding = false;
   readonly exports: { target: string; format: ExportFormat }[] = [];
+  readonly shares: { target: string; format: ExportFormat }[] = [];
   readonly sentPresence: { docId: string; update: Uint8Array }[] = [];
 
   constructor({ blank = false, info = localInfo(), seed = null }: { blank?: boolean; info?: WorkspaceInfo; seed?: MockSeed | null } = {}) {
@@ -403,6 +404,10 @@ export class MockBackend implements Backend {
     const title = readPages(meta).find((p) => p.id === pageId)?.title.trim() || 'Untitled';
     this.exports.push({ target: pageId, format });
     return { path: `${MOCK_FOLDER}/${title}.${format === 'markdown' ? 'md' : 'html'}`, pages: 1, images: 0 };
+  }
+
+  async sharePage(pageId: string, format: ExportFormat): Promise<void> {
+    this.shares.push({ target: pageId, format });
   }
 
   async exportWorkspace(format: ExportFormat): Promise<ExportResult | null> {

@@ -2,7 +2,7 @@
 
 A local-first notes app that sits between a plain doc and Notion: pages, links, simple databases and tasks, with
 real-time collaboration through a small server you host yourself. It works fully offline and runs natively on
-Linux and Windows.
+Linux, Windows and Android, and in any browser from your own server.
 
 ## Install
 
@@ -20,6 +20,10 @@ curl -fsSL https://github.com/SilverBoi78/folio/releases/latest/download/install
 ```powershell
 irm https://github.com/SilverBoi78/folio/releases/latest/download/install.ps1 | iex
 ```
+
+**Android** (8 or newer): download
+[Folio-android.apk](https://github.com/SilverBoi78/folio/releases/latest/download/Folio-android.apk) on your phone
+and open it.
 
 Or download an installer from the [releases page](../../releases): an AppImage or .deb for Linux, a
 setup .exe for Windows. Folio keeps itself up to date (**Settings › Updates** turns that off).
@@ -50,6 +54,7 @@ Both are covered step by step in [self-hosting.md](docs/self-hosting.md).
 - [User guide](docs/user-guide.md): everything Folio does, and what to do when something goes wrong.
 - [Self-hosting](docs/self-hosting.md): run a server so a team or friends can share notes, on your
   own network or on a VPS.
+- [Privacy](docs/privacy.md): what Folio stores and where.
 - [Contributing](CONTRIBUTING.md) and [how Folio is built](docs/architecture.md).
 - [PLAN.md](PLAN.md): the build plan, what is done, and why things are the way they are.
 

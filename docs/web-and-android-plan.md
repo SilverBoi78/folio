@@ -1,7 +1,7 @@
 # Folio on the web and on Android: Build Plan
 
-*Written 2026-12-24. Status: Phases 11, 12 and 13 are built, and so are 14a and 14b. 14c and 14d aren't started. It continues the phases in
-[PLAN.md](../PLAN.md), which ends at Phase 10.*
+*Written 2026-12-24. Status: every phase is built. Still open: real phones, a week of daily use, and the steps
+only the owner can do at Google. It continues the phases in [PLAN.md](../PLAN.md), which ends at Phase 10.*
 
 ## The goal
 
@@ -230,31 +230,34 @@ Settings that reflow. What's missing is touch.
 - [ ] The same on real phones, since emulators are known to report these differently
 
 *14c. It fits in*
-- [ ] Scan the **Add a device** code from Phase 11. It carries the server's address and fingerprint, since
+- [x] Scan the **Add a device** code from Phase 11. It carries the server's address and fingerprint, since
   nobody can type 64 characters on a phone
-- [ ] Share to Folio: text, links and images from other apps go to today's note or a new page
-- [ ] Take a photo, or pick one (picking works); share an export instead of saving it (saving and
-  printing work)
-- [ ] App shortcuts: New page, Today, Search
+- [x] Share to Folio: text, links, text files and images from other apps go to today's note, a new page or a
+  recent page, in any workspace
+- [x] Take a photo, or pick one; share a page as text or as a file instead of saving it
+- [x] App shortcuts: New page, Today, Search
 
 *14d. It ships*
-- [ ] One release build makes the APK for GitHub and the bundle for Google Play, with the same signing
+- [x] One release build makes the APK for GitHub and the bundle for Google Play, with the same signing
   key and version number. The key is ours and handed to Play when enrolling, a choice that can be
-  made only once. It is backed up outside GitHub
-- [ ] Confirm the app's permanent id before the first release: `io.github.silverboi78.folio`. The desktop
+  made only once
+- [ ] The key is backed up outside GitHub and the computer that made it
+- [x] The app's permanent id is `io.github.silverboi78.folio`, confirmed on 2026-12-24. The desktop
   id `net.folio-notes.desktop` has a hyphen, which Android ids can't contain
-- [ ] The GitHub version tells you when a newer one exists. The Play version leaves updates to Play
-- [ ] Ready for Play: a privacy policy, the data safety form, account deletion, the Android version Play
-  asks for, store pictures, and a demo server for the reviewers
+- [x] The GitHub version tells you when a newer one exists. The Play version leaves updates to Play. The
+  notice needs this repository to be public, since phones can't see a private one's releases
+- [x] Ready for Play: a [privacy policy](privacy.md), store pictures, and the answers to Google's questions, in
+  [google-play.md](google-play.md)
+- [ ] A Play developer account, and an account on a server for Google's reviewers
 - [ ] New personal Play accounts must first run a closed test with 12 people for 14 days
 - [ ] Register the app with Google (see the risks) before its rule reaches direct installs
-- [ ] User guide: install, connect, share
+- [x] User guide: install, connect, share
 
 **Exit:**
 - ✅ Airplane mode on: open the app, find a page, edit it, restart the phone. Reconnect: the edit is on
   the desktop. (Done on a virtual phone.)
-- A phone connects to a local-network server by scanning the code, with no domain. (Pasting the address
-  works; scanning comes with 14c.)
+- ✅ A phone connects to a local-network server by scanning the code, with no domain. (Done on a virtual
+  phone, whose camera was shown a picture of the code.)
 - ✅ Installing a newer APK over an older one keeps everything.
 - A week of daily use on at least two different phones without data loss.
 

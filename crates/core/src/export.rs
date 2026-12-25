@@ -517,6 +517,30 @@ pub fn single_page(
     })
 }
 
+pub fn page_text(
+    store: &DocStore,
+    attachments: &AttachmentStore,
+    workspace_id: &str,
+    page_id: &str,
+) -> Result<(String, String)> {
+    let title = load_entries(store, workspace_id)?
+        .into_iter()
+        .find(|e| e.id == page_id)
+        .map(|e| display_title(&e.title).to_owned())
+        .unwrap_or_default();
+    let page = single_page(store, attachments, workspace_id, page_id, Format::Markdown)?;
+    let (_, body) = frontmatter::split(&page.text);
+    let is_image =
+        |block: &&str| block.starts_with("![") && block.contains(&format!("]({ATTACHMENTS_DIR}/"));
+    let body: Vec<&str> = body
+        .trim()
+        .split("\n\n")
+        .filter(|block| !is_image(block))
+        .collect();
+    let text = format!("{title}\n\n{}", body.join("\n\n"));
+    Ok((title, text.trim().to_owned()))
+}
+
 pub fn zip_bundle(
     files: &[(String, String)],
     images: &BTreeSet<String>,

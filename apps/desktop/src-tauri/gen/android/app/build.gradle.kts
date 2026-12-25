@@ -13,6 +13,8 @@ val appVersion = providers.fileContents(layout.projectDirectory.file("../../../.
     .substringBefore('"')
 val (major, minor, patch) = appVersion.substringBefore('-').split('.').map { it.toInt() }
 
+val keystore = System.getenv("FOLIO_ANDROID_KEYSTORE").orEmpty()
+
 android {
     compileSdk = 37
     namespace = "io.github.silverboi78.folio"
@@ -23,6 +25,16 @@ android {
         targetSdk = 37
         versionCode = major * 1_000_000 + minor * 1_000 + patch
         versionName = appVersion
+    }
+    signingConfigs {
+        if (keystore.isNotEmpty()) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("FOLIO_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = "folio"
+                keyPassword = storePassword
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -38,6 +50,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                enable = true
             }

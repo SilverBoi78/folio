@@ -45,7 +45,8 @@ npm run tauri android dev                                          # on a connec
 npm run tauri android build -- --debug --apk --target aarch64      # an APK to copy to a phone
 ```
 
-The page inside a debug build can be inspected from `chrome://inspect`.
+The page inside a debug build can be inspected from `chrome://inspect`. A release build is unsigned unless
+`FOLIO_ANDROID_KEYSTORE` and `FOLIO_ANDROID_KEYSTORE_PASSWORD` are set, and an unsigned APK can't be installed.
 
 ## Checks
 
@@ -111,6 +112,18 @@ first release:
    - the secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its password
    - the variable `FOLIO_UPDATE_PUBKEY`: the contents of `~/.tauri/folio.key.pub`
 
+3. Make the Android signing key. **Back up the file and its password somewhere outside GitHub and this
+   computer:** without them no installed copy of the Android app can ever be updated, and Google Play enrolls
+   this key only once.
+
+   ```sh
+   keytool -genkeypair -keystore ~/.tauri/folio-android.jks -storetype PKCS12 -alias folio \
+     -keyalg RSA -keysize 4096 -validity 18250 -dname "CN=Folio"
+   ```
+
+   Then add the secrets `FOLIO_ANDROID_KEYSTORE_BASE64` (`base64 -w0 ~/.tauri/folio-android.jks`) and
+   `FOLIO_ANDROID_KEYSTORE_PASSWORD`.
+
 For each release:
 
 1. Set the new version in `[workspace.package]` in `Cargo.toml` (the app takes its version from
@@ -118,12 +131,15 @@ For each release:
 2. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`.
 3. The workflow checks that the tag matches the version, builds the Linux (AppImage, .deb) and Windows
    (NSIS) installers, signs them for the updater, builds the static server binaries for x86-64 and
-   ARM64 and the Windows server, attaches the install scripts from `install/`, and puts everything in
+   ARM64, the Windows server, `Folio-android.apk` and `Folio-google-play.aab`, attaches the install scripts from `install/`, and puts everything in
    a **draft** release with `latest.json`.
 4. Install the draft's installers on fresh Linux and Windows virtual machines. Check that an older
    version offers the update and installs it.
-5. Publish the release. Installed copies see it within a day, and publishing also pushes the server
+5. Install the APK on a real phone over the previous version, and check that the notes are still there.
+6. Publish the release. Installed copies see it within a day, and publishing also pushes the server
    image to `ghcr.io/<owner>/folio-server` (`.github/workflows/publish-image.yml`).
+
+Google Play is covered in [docs/google-play.md](docs/google-play.md).
 
 The Windows installer isn't Authenticode-signed, so Windows SmartScreen warns about it the first time.
 

@@ -137,9 +137,27 @@ export interface UpdateInfo {
   version: string;
   current: string;
   notes: string | null;
+  download?: boolean;
 }
 
 export type UpdateProgress = { kind: 'downloading'; done: number; total: number | null } | { kind: 'installing' };
+
+export interface SharedPicture {
+  name: string;
+  load: () => Promise<Uint8Array>;
+}
+
+export interface Shared {
+  kind: 'share';
+  title: string;
+  text: string;
+  pictures: SharedPicture[];
+  skipped: number;
+}
+
+export type ShortcutId = 'new-page' | 'today' | 'search';
+
+export type Arrival = Shared | { kind: 'shortcut'; id: ShortcutId };
 
 export interface AttachmentInfo {
   id: string;
@@ -240,6 +258,8 @@ export interface Backend {
 
   exportPage(pageId: string, format: ExportFormat): Promise<ExportResult | null>;
 
+  sharePage(pageId: string, format: ExportFormat): Promise<void>;
+
   exportWorkspace(format: ExportFormat): Promise<ExportResult | null>;
 
   importFolder(): Promise<ImportResult | null>;
@@ -276,6 +296,8 @@ export interface Abilities {
   manyServers: boolean;
   mirror: boolean;
   backButton: boolean;
+  scan: boolean;
+  share: boolean;
 }
 
 export interface WebSession {
@@ -360,6 +382,12 @@ export interface Folio {
   takeOpenedLink(): Promise<string | null>;
 
   onLinkOpened(listener: () => void): () => void;
+
+  takeArrival(): Promise<Arrival | null>;
+
+  showKeyboard(): Promise<void>;
+
+  onArrival(listener: () => void): () => void;
 
   checkTransfer(workspaceId: string, selection: TransferSelection): Promise<TransferCheck>;
 

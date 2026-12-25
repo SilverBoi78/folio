@@ -353,6 +353,13 @@ fn single_pages_export_with_their_images() {
         html.text
     );
     assert!(html.images.is_empty());
+
+    let (title, text) =
+        export::page_text(ws.hub.lock().unwrap().store(), &ws.attachments, &ws.id, id).unwrap();
+    assert_eq!(title, "Pancakes");
+    assert!(text.starts_with("Pancakes\n\n"), "{text}");
+    assert!(!text.contains("_attachments"), "{text}");
+    assert!(!text.contains("created:"), "{text}");
 }
 
 #[test]

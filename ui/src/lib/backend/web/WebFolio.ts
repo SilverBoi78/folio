@@ -3,6 +3,7 @@ import type {
   Accepted,
   AccountInfo,
   AppInfo,
+  Arrival,
   Backend,
   CreatedInvite,
   CreatedLink,
@@ -66,7 +67,7 @@ const CONNECTING: SyncStatus = { state: 'connecting', message: null, retryInMs: 
 
 export class WebFolio implements Folio {
   readonly kind = 'web';
-  readonly can = { privateNotes: false, manyServers: false, mirror: false, backButton: true };
+  readonly can = { privateNotes: false, manyServers: false, mirror: false, backButton: true, scan: false, share: false };
   readonly origin = location.origin;
   readonly images = new Map<string, string>();
   readonly session: WebSession;
@@ -291,6 +292,16 @@ export class WebFolio implements Folio {
   }
 
   onLinkOpened(): () => void {
+    return () => {};
+  }
+
+  async takeArrival(): Promise<Arrival | null> {
+    return null;
+  }
+
+  async showKeyboard(): Promise<void> {}
+
+  onArrival(): () => void {
     return () => {};
   }
 

@@ -38,7 +38,7 @@ web-sys = { version = "0.3", features = ["BinaryType", "CloseEvent", "console", 
 folio-server = { path = "../server" }
 rusqlite.workspace = true
 tempfile.workspace = true
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

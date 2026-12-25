@@ -5,9 +5,10 @@ use folio_core::import;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, Response};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::AppState;
 use crate::accounts::TokenStore;
@@ -18,7 +19,11 @@ use crate::mirror::MirrorStatus;
 
 const PACKAGE: &str = "io.github.silverboi78.folio";
 const NO_MIRROR: &str = "the Markdown mirror needs a computer. Use Export instead";
-const NO_UPDATER: &str = "this copy of Folio doesn't update itself";
+const PLAY_STORE: &str = "com.android.vending";
+const LATEST_JSON: &str = "latest.json";
+const APK: &str = "Folio-android.apk";
+const NO_UPDATER: &str = "this copy of Folio gets new versions from wherever you got it";
+const LONGEST_SHARED_TEXT: usize = 100_000;
 
 struct Phone<R: Runtime>(PluginHandle<R>);
 
@@ -103,6 +108,11 @@ pub async fn set_look<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn show_keyboard<R: Runtime>(app: AppHandle<R>) -> CommandResult<()> {
+    ask(&app, "keyboard", json!({})).await
+}
+
+#[tauri::command]
 pub async fn print_page<R: Runtime>(app: AppHandle<R>) -> CommandResult<()> {
     ask(&app, "print", json!({})).await
 }
@@ -130,12 +140,14 @@ async fn save<R: Runtime>(
     Ok(saved?.name)
 }
 
-fn scratch<R: Runtime>(app: &AppHandle<R>, name: &str) -> CommandResult<PathBuf> {
-    let dir = app
-        .path()
+fn cache<R: Runtime>(app: &AppHandle<R>) -> CommandResult<PathBuf> {
+    app.path()
         .app_cache_dir()
-        .map_err(|e| CommandError::Platform(e.to_string()))?
-        .join(name);
+        .map_err(|e| CommandError::Platform(e.to_string()))
+}
+
+fn scratch<R: Runtime>(app: &AppHandle<R>, name: &str) -> CommandResult<PathBuf> {
+    let dir = cache(app)?.join(name);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
@@ -257,17 +269,102 @@ pub async fn open_mirror_folder() -> CommandResult<()> {
 }
 
 #[tauri::command]
-pub fn updates_enabled() -> bool {
-    false
+pub async fn take_arrival<R: Runtime>(
+    app: AppHandle<R>,
+) -> CommandResult<serde_json::Map<String, serde_json::Value>> {
+    let into = scratch(&app, "arrivals")?;
+    ask(&app, "takeArrival", json!({ "into": into })).await
 }
 
 #[tauri::command]
-pub async fn check_for_update() -> CommandResult<Option<()>> {
-    Err(CommandError::BadRequest(NO_UPDATER.into()))
+pub async fn arrived_picture<R: Runtime>(app: AppHandle<R>, file: u32) -> CommandResult<Response> {
+    let path = cache(&app)?.join("arrivals").join(file.to_string());
+    Ok(Response::new(std::fs::read(path)?))
 }
 
 #[tauri::command]
-pub async fn install_update(on_progress: Channel<()>) -> CommandResult<()> {
+pub async fn share_page<R: Runtime>(
+    app: AppHandle<R>,
+    workspace_id: String,
+    page_id: String,
+    format: ExportFormat,
+    state: State<'_, AppState>,
+) -> CommandResult<()> {
+    let ws = state.workspaces.get(&workspace_id)?;
+    let (title, text) = export::page_text(ws.hub()?.store(), &state.attachments, &ws.id, &page_id)?;
+    if matches!(format, ExportFormat::Markdown) && text.len() <= LONGEST_SHARED_TEXT {
+        return ask(&app, "share", json!({ "title": title, "text": text })).await;
+    }
+    let page = export::single_page(
+        ws.hub()?.store(),
+        &state.attachments,
+        &ws.id,
+        &page_id,
+        format.into(),
+    )?;
+    let (mime, content) = match format {
+        ExportFormat::Markdown => ("text/plain", text),
+        ExportFormat::Html => ("text/html", page.text),
+    };
+    let file = scratch(&app, "shared")?.join(page.file_name);
+    std::fs::write(&file, content)?;
+    ask(
+        &app,
+        "share",
+        json!({ "title": title, "mime": mime, "path": file }),
+    )
+    .await
+}
+
+fn releases<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let updater = app.config().plugins.0.get("updater")?;
+    let url = updater.get("endpoints")?.get(0)?.as_str()?;
+    url.strip_suffix(LATEST_JSON).map(str::to_owned)
+}
+
+#[tauri::command]
+pub async fn updates_enabled<R: Runtime>(app: AppHandle<R>) -> CommandResult<bool> {
+    if releases(&app).is_none() {
+        return Ok(false);
+    }
+    let installer: Saved = ask(&app, "installer", json!({})).await?;
+    Ok(installer.name.as_deref() != Some(PLAY_STORE))
+}
+
+#[derive(Serialize)]
+pub struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: Option<String>,
+    download: bool,
+}
+
+#[tauri::command]
+pub async fn check_for_update<R: Runtime>(app: AppHandle<R>) -> CommandResult<Option<UpdateInfo>> {
+    let Some(releases) = releases(&app) else {
+        return Err(CommandError::BadRequest(NO_UPDATER.into()));
+    };
+    let current = app.package_info().version.to_string();
+    let found =
+        folio_sync::releases::newer_than(&current, &format!("{releases}{LATEST_JSON}")).await?;
+    Ok(found.map(|release| UpdateInfo {
+        version: release.version,
+        current,
+        notes: release.notes.filter(|n| !n.trim().is_empty()),
+        download: true,
+    }))
+}
+
+#[tauri::command]
+pub async fn install_update<R: Runtime>(
+    app: AppHandle<R>,
+    on_progress: Channel<()>,
+) -> CommandResult<()> {
     drop(on_progress);
-    Err(CommandError::BadRequest(NO_UPDATER.into()))
+    let Some(releases) = releases(&app) else {
+        return Err(CommandError::BadRequest(NO_UPDATER.into()));
+    };
+    app.opener()
+        .open_url(format!("{releases}{APK}"), None::<&str>)
+        .map_err(|e| CommandError::Platform(e.to_string()))
 }

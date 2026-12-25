@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">"Folio"</string>
     <string name="main_activity_title">"Folio"</string>
+    <string name="shortcut_new_page">New page</string>
+    <string name="shortcut_today">Today</string>
+    <string name="shortcut_search">Search</string>
 </resources>

@@ -398,7 +398,7 @@ async fn check(res: reqwest::Response) -> Result<reqwest::Response> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn http_client(pin: Option<&str>) -> Result<reqwest::Client> {
+pub(crate) fn http_client(pin: Option<&str>) -> Result<reqwest::Client> {
     crate::install_crypto();
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)

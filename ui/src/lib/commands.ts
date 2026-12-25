@@ -10,6 +10,7 @@ import {
   FileCode,
   FileDown,
   FilePlus,
+  FileUp,
   FolderInput,
   FolderSync,
   Keyboard,
@@ -25,9 +26,11 @@ import {
   Printer,
   RefreshCw,
   RotateCcw,
+  ScanQrCode,
   Search,
   Server,
   Settings,
+  Share2,
   Smile,
   Sun,
   TextSearch,
@@ -40,7 +43,7 @@ import {
 } from '@lucide/svelte';
 import type { AppearanceStore } from './appearance.svelte';
 import type { Style, ThemePreference } from './appearance';
-import { exportPage, exportWorkspace, importFolder, printPage } from './portability';
+import { exportPage, exportWorkspace, importFolder, printPage, sharePage } from './portability';
 import type { AppUi } from './ui.svelte';
 import { addStarterTemplates } from './workspace/starter';
 import { databaseOf } from './workspace/pages';
@@ -151,6 +154,13 @@ function pageCommands({ ui }: CommandContext): Command[] {
       keywords: ['template', 'reuse', 'copy'],
       run: () => ui.run('make-template', page),
     });
+  }
+  if (ui.can.share) {
+    const keywords = ['send', 'message', 'mail', 'copy'];
+    list.push(
+      { id: 'share-page-text', group, icon: Share2, title: 'Share this page as text…', keywords, run: () => sharePage(ui, page, 'markdown') },
+      { id: 'share-page-file', group, icon: FileUp, title: 'Share this page as a file…', keywords, run: () => sharePage(ui, page, 'html') },
+    );
   }
   list.push(
     {
@@ -359,6 +369,20 @@ function workspaceCommands({ ui }: CommandContext): Command[] {
         ui.dialog = { kind: 'invite' };
       },
     },
+    ...(ui.can.scan
+      ? [
+          {
+            id: 'scan',
+            group,
+            icon: ScanQrCode,
+            title: 'Scan a code to sign in…',
+            keywords: ['qr', 'camera', 'device', 'connect', 'server', 'invite'],
+            run: () => {
+              ui.dialog = { kind: 'invite', scan: true };
+            },
+          },
+        ]
+      : []),
     {
       id: 'transfer',
       group,
