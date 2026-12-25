@@ -102,7 +102,7 @@ The editor's nodes and marks, how they map to Markdown, and what the indexer rea
 [docs/schema.md](docs/schema.md). After changing the editor schema, regenerate the shared test fixtures with
 `UPDATE_FIXTURES=1 npm test`, then `UPDATE_FIXTURES=1 cargo test -p folio-core --test golden`.
 
-Checks, the same ones GitHub runs on a pull request:
+Checks, the same ones the CI workflow runs when asked:
 
 ```sh
 npm run check && npm test             # UI type check and unit tests

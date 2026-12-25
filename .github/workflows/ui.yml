@@ -1,16 +1,6 @@
 name: UI
 
 on:
-  push:
-    branches: [main]
-    paths: &paths
-      - 'ui/**'
-      - 'crates/core/fixtures/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/ui.yml'
-  pull_request:
-    paths: *paths
   workflow_call:
 
 permissions:

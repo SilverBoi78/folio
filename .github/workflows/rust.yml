@@ -1,17 +1,6 @@
 name: Rust
 
 on:
-  push:
-    branches: [main]
-    paths: &paths
-      - 'crates/**'
-      - 'apps/desktop/src-tauri/**'
-      - '!apps/desktop/src-tauri/gen/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/rust.yml'
-  pull_request:
-    paths: *paths
   workflow_call:
 
 permissions:

@@ -61,16 +61,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-GitHub runs them on pull requests and on `main`, but only the half a change touches: `ui.yml` for the interface,
-`rust.yml` for the crates and the desktop app. A change to the documentation runs nothing. Each takes about three
-minutes; the Rust one takes about eight when its cache is gone, which happens after a week without a run.
-
-The slow checks only run when you ask, from the **CI** workflow's *Run workflow* button or with
-`gh workflow run ci.yml --ref <branch> -f what=browsers`:
+GitHub runs nothing on a push or a pull request. Run the checks from the **CI** workflow's *Run workflow* button, or with
+`gh workflow run ci.yml --ref <branch> -f what=tests`:
 
 | `what` | Runs |
 |---|---|
-| `tests` | the same as a pull request, both halves |
+| `tests` | everything above, in about four minutes |
 | `browsers` | the web app against a real server, in Chromium, Firefox and WebKit |
 | `servers` | the static Linux and Windows server binaries and the Docker image |
 | `android` | an unsigned APK |
@@ -146,7 +142,7 @@ For each release:
 
 1. Set the new version in `[workspace.package]` in `Cargo.toml` (the app takes its version from
    there), run `cargo check` to update `Cargo.lock`, and commit.
-2. Run the CI workflow with `what=browsers` and wait for it to pass. The release workflow builds but doesn't test.
+2. Run the CI workflow with `what=tests` and `what=browsers`, and wait for both to pass. The release workflow builds but doesn't test.
 3. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`.
 4. The workflow checks that the tag matches the version, builds the Linux (AppImage, .deb) and Windows
    (NSIS) installers, signs them for the updater, builds the static server binaries for x86-64 and

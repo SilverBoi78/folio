@@ -537,3 +537,4 @@ Each phase ends with **exit criteria**. Don't start the next phase until they pa
 | 2026-12-24 | One Android signing key signs the GitHub APK and the Google Play bundle, and one build decides at run time where updates come from | The two versions can replace each other without losing notes, and there's nothing to keep in step |
 | 2026-12-24 | The Android app links to a new version's download instead of installing it | Installing needs a permission that Google Play restricts |
 | 2026-12-24 | Pull requests and `main` run only the interface or Rust checks, whichever the change touches. Browsers, server builds, Android and installers run when asked | A full run took about half an hour for every change, and the release workflow builds all of them anyway |
+| 2026-12-24 | CI runs only when asked, not on pushes or pull requests. This replaces the row above | Every push could send a failure email. The checks run locally, and on GitHub before a release |
