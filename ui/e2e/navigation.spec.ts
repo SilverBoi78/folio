@@ -8,6 +8,7 @@ const tree = (page: Page) => page.getByRole('tree', { name: 'Pages' });
 const row = (page: Page, name: string) => tree(page).getByRole('treeitem', { name, exact: true });
 
 async function newPage(page: Page, name: string) {
+  await expect(page.getByRole('main')).toBeVisible();
   await page.keyboard.press('Control+n');
   await expect(title(page)).toBeFocused();
   await expect(title(page)).toHaveValue('');
@@ -128,6 +129,7 @@ test('the sidebar can be resized by dragging or from the keyboard, and keeps its
 
 test('settings sections can be reached from the list on the left', async ({ page }) => {
   await page.goto('/?blank');
+  await expect(page.getByRole('main')).toBeVisible();
   await page.keyboard.press('Control+,');
   const settings = page.getByRole('dialog', { name: 'Settings' });
   const sections = settings.getByRole('navigation', { name: 'Settings sections' });

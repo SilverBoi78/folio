@@ -77,6 +77,7 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: 'jsdom',
+      isolate: false,
       include: ['src/**/*.test.ts'],
     },
   };

@@ -50,7 +50,7 @@ The page inside a debug build can be inspected from `chrome://inspect`. A releas
 
 ## Checks
 
-CI runs all of these, and a pull request should pass them:
+A pull request should pass all of these:
 
 ```sh
 npm run check && npm test             # UI type check and unit tests
@@ -60,6 +60,24 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+GitHub runs them on pull requests and on `main`, but only the half a change touches: `ui.yml` for the interface,
+`rust.yml` for the crates and the desktop app. A change to the documentation runs nothing. Each takes about three
+minutes; the Rust one takes about eight when its cache is gone, which happens after a week without a run.
+
+The slow checks only run when you ask, from the **CI** workflow's *Run workflow* button or with
+`gh workflow run ci.yml --ref <branch> -f what=browsers`:
+
+| `what` | Runs |
+|---|---|
+| `tests` | the same as a pull request, both halves |
+| `browsers` | the web app against a real server, in Chromium, Firefox and WebKit |
+| `servers` | the static Linux and Windows server binaries and the Docker image |
+| `android` | an unsigned APK |
+| `installers` | the Linux and Windows installers. Windows minutes count double |
+| `everything` | all of it, and the install scripts |
+
+Run `npm run test:web -w ui` yourself after changing the web app or the server: nothing else tests them together.
 
 `cargo test --release -p folio-core --test perf -- --ignored --nocapture` prints timings for a
 10,000-page store.
@@ -128,15 +146,16 @@ For each release:
 
 1. Set the new version in `[workspace.package]` in `Cargo.toml` (the app takes its version from
    there), run `cargo check` to update `Cargo.lock`, and commit.
-2. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`.
-3. The workflow checks that the tag matches the version, builds the Linux (AppImage, .deb) and Windows
+2. Run the CI workflow with `what=browsers` and wait for it to pass. The release workflow builds but doesn't test.
+3. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`.
+4. The workflow checks that the tag matches the version, builds the Linux (AppImage, .deb) and Windows
    (NSIS) installers, signs them for the updater, builds the static server binaries for x86-64 and
    ARM64, the Windows server, `Folio-android.apk` and `Folio-google-play.aab`, attaches the install scripts from `install/`, and puts everything in
    a **draft** release with `latest.json`.
-4. Install the draft's installers on fresh Linux and Windows virtual machines. Check that an older
+5. Install the draft's installers on fresh Linux and Windows virtual machines. Check that an older
    version offers the update and installs it.
-5. Install the APK on a real phone over the previous version, and check that the notes are still there.
-6. Publish the release. Installed copies see it within a day, and publishing also pushes the server
+6. Install the APK on a real phone over the previous version, and check that the notes are still there.
+7. Publish the release. Installed copies see it within a day, and publishing also pushes the server
    image to `ghcr.io/<owner>/folio-server` (`.github/workflows/publish-image.yml`).
 
 Google Play is covered in [docs/google-play.md](docs/google-play.md).

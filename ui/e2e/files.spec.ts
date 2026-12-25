@@ -10,6 +10,7 @@ async function newPage(page: Page, title: string) {
 }
 
 async function runCommand(page: Page, name: string) {
+  await expect(page.getByRole('main')).toBeVisible();
   await page.keyboard.press('Control+Shift+P');
   const input = page.getByRole('combobox');
   await input.fill(`>${name}`);

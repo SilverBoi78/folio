@@ -9,6 +9,7 @@ const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', {
 const PIN = 'ab'.repeat(32);
 
 async function newPage(page: Page, name: string, parent?: string) {
+  await expect(page.getByRole('main')).toBeVisible();
   if (parent) {
     await tree(page).getByRole('treeitem', { name: parent }).hover();
     await tree(page).getByRole('treeitem', { name: parent }).getByRole('button', { name: 'Add a page inside' }).click();

@@ -225,8 +225,8 @@ service listening on `127.0.0.1:8080`. Then continue with Caddy below.
 
 Every release also has the static binaries on their own, `folio-server-linux-x86_64` and
 `folio-server-linux-aarch64` (for ARM servers), each with a `.sha256` file to check it against
-(`sha256sum -c folio-server-linux-x86_64.sha256`). CI also builds the x86-64 binary on every push
-(the `folio-server-linux-x86_64` artifact).
+(`sha256sum -c folio-server-linux-x86_64.sha256`). The CI workflow also builds the x86-64
+binary when it's run with `what=servers` (the `folio-server-linux-x86_64` artifact).
 
 On the server, install it and create the account it runs as:
 

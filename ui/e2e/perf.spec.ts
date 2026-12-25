@@ -68,3 +68,46 @@ test('a 5k-block page types without lag', async ({ page }) => {
   expect(Math.max(0, ...slow)).toBeLessThan(KEY_BUDGET_MS);
   expect(over).toBeLessThanOrEqual(words.length / 10);
 });
+
+test('a 500-row database scrolls smoothly', async ({ page }) => {
+  const names = page.locator('[data-row] .title-text');
+  await page.goto('/?blank');
+  await page.evaluate(() =>
+    (window as unknown as { folioMock: { seedDatabase: (t: string, n: number) => Promise<string> } }).folioMock.seedDatabase(
+      'Big list',
+      500,
+    ),
+  );
+  await page.getByRole('tree', { name: 'Pages' }).getByRole('treeitem', { name: 'Big list', exact: true }).click();
+  await expect(page.locator('[data-row]')).toHaveCount(500);
+  await expect(names.first()).toHaveText('Item 001');
+
+  const timing = await page.evaluate(async () => {
+    const scroller = document.querySelector<HTMLElement>('.db-scroll');
+    if (!scroller) throw new Error('no scroller');
+    const longTasks: number[] = [];
+    const observer = new PerformanceObserver((list) => longTasks.push(...list.getEntries().map((e) => e.duration)));
+    observer.observe({ type: 'longtask' });
+    const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
+    let last = await frame();
+    let worst = 0;
+    const steps = 90;
+    for (let i = 1; i <= steps; i++) {
+      scroller.scrollTop = ((scroller.scrollHeight - scroller.clientHeight) * i) / steps;
+      const now = await frame();
+      worst = Math.max(worst, now - last);
+      last = now;
+    }
+    observer.disconnect();
+    return { worst, longTasks, atBottom: scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2 };
+  });
+  expect(timing.atBottom).toBe(true);
+  expect(timing.worst).toBeLessThan(100);
+  expect(Math.max(0, ...timing.longTasks)).toBeLessThan(100);
+  await expect(names.last()).toBeInViewport();
+
+  await page.getByRole('button', { name: 'Sort' }).click();
+  await page.getByRole('dialog', { name: 'Sort' }).getByRole('combobox', { name: 'Sort by' }).selectOption({ label: 'Points' });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: /^Points of / }).first()).toHaveText('0');
+});

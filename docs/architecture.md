@@ -237,6 +237,6 @@ a draft GitHub release. [CONTRIBUTING.md](../CONTRIBUTING.md) explains how to ma
 | `crates/core/fixtures` | Files shared by the Rust and TypeScript tests (the golden page, queries, tree cycles), so both sides agree. |
 | `crates/core/tests/perf.rs` | Timing of a 10,000-page store. Ignored by default. |
 | `ui/src/**/*.test.ts` | vitest unit tests. |
-| `ui/e2e-web` | Playwright against a real server with the web app: offline, several tabs, two people, a phone, signing out. Runs in Chromium, Firefox and, in CI, WebKit. |
+| `ui/e2e-web` | Playwright against a real server with the web app: offline, several tabs, two people, a phone, signing out. Runs in Chromium, Firefox and WebKit, on GitHub only when asked (`ci.yml` with `what=browsers`). |
 | `ui/e2e` | Playwright against a production build with `MockBackend`: flows, an axe accessibility audit of every view, color contrast in every theme, touch on a 360 px phone (`touch.spec.ts`), and performance budgets (`perf.spec.ts`). |
 | `apps/desktop/src-tauri/src/lib.rs` | IPC tests through Tauri's mock runtime, including the desktop commands against a live server. |

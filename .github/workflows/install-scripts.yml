@@ -1,0 +1,34 @@
+name: Install scripts
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'install/**'
+      - '.github/workflows/install-scripts.yml'
+  pull_request:
+    paths: *paths
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  install-scripts:
+    name: Install scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck install/*.sh
+      - name: PowerShell scripts parse and pass the analyzer
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem install/*.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors; exit 1 }
+          }
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $found = Invoke-ScriptAnalyzer -Path install -Severity Error
+          if ($found) { $found; exit 1 }
