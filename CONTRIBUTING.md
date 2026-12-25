@@ -74,7 +74,7 @@ The slow checks only run when you ask, from the **CI** workflow's *Run workflow*
 | `browsers` | the web app against a real server, in Chromium, Firefox and WebKit |
 | `servers` | the static Linux and Windows server binaries and the Docker image |
 | `android` | an unsigned APK |
-| `installers` | the Linux and Windows installers. Windows minutes count double |
+| `installers` | the Linux and Windows installers |
 | `everything` | all of it, and the install scripts |
 
 Run `npm run test:web -w ui` yourself after changing the web app or the server: nothing else tests them together.

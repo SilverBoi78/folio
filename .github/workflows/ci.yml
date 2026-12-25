@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: What to check. Everything takes well over an hour of Actions minutes.
+        description: What to check. Everything takes about half an hour.
         type: choice
         default: tests
         options:
